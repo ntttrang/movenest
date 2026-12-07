@@ -93,4 +93,9 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MAX_DIFF_CHARS: '100000'
-        run: node scripts/openai-pr-review.mjs
+        run: |
+          if [ ! -f scripts/openai-pr-review.mjs ]; then
+            echo "::notice::scripts/openai-pr-review.mjs is not on the default branch yet; skipping until this change is merged."
+            exit 0
+          fi
+          node scripts/openai-pr-review.mjs
