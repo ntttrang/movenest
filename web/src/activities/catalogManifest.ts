@@ -29,6 +29,10 @@ export async function loadDefinitionByKey(
         unknown
       >
     }
+    case 'game:rooftop-rush': {
+      const mod = await import('./rooftop/activity')
+      return mod.rooftopActivity() as ActivityDefinition<unknown, unknown>
+    }
     case 'game:duck-jump': {
       const { dodgeActivity } = await import('./dodgeActivity')
       return definitionFromLegacy(dodgeActivity, LEGACY_META.dodge) as ActivityDefinition<

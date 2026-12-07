@@ -546,7 +546,11 @@ async function finishCatalog(): Promise<void> {
       v: 2,
       catalogVersion: 1,
       metrics: outcome.perSlot[i]?.metrics,
-      context: sequenceId ? { mode: 'solo', sequenceId } : undefined,
+      context: sequenceId
+        ? { mode: 'solo', sequenceId }
+        : activityChoice.key === 'game:rooftop-rush'
+          ? { mode: outcome.perSlot.filter((slot) => slot?.score).length > 1 ? 'versus' : 'vs-ai' }
+          : undefined,
     })
     for (const block of outcome.perSlot[i]?.blocks ?? []) {
       await store.save({

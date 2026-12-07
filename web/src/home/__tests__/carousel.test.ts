@@ -41,7 +41,8 @@ describe('catalog cards', () => {
     expect(cardFromKey('exercise:squat').playable).toBe(true)
     expect(cardFromKey('game:dumpling-catch').playable).toBe(true)
     expect(cardFromKey('party:nest-party').playable).toBe(true)
-    expect(cardFromKey('game:rooftop-rush').playable).toBe(false)
+    expect(cardFromKey('game:rooftop-rush').playable).toBe(true)
+    expect(cardFromKey('game:comet-patrol').playable).toBe(false)
     expect(PLAYABLE_KEYS.has('pose:tree')).toBe(true)
   })
 

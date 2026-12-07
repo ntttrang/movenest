@@ -36,3 +36,11 @@ Substitutions and deferrals made while implementing the roadmap. Each phase appe
 - **Evals.** Three fixture families: yoga-only, party-kid, workout-cues. Offline `npm run eval:coach` is the CI path. A live Haiku call was not run here (no Bedrock credentials in this environment). The model id stays configurable.
 - **Docs.** README parity section, three ADRs, `docs/DEMO-SCRIPT.md`, `docs/PERF.md`. A full 3-minute recording is not in this commit; the script and the Playwright shots cover the beats.
 - **Bundle.** Unchanged from Phase 6. No web code in this phase. First load stays under the 55 kB gate.
+
+## Phase 8 — Rooftop Rush
+
+- **No jog boost.** Owner decision 5. Jump and duck only. The sim has no sprint.
+- **Track.** One seeded obstacle list is shared by both lanes (hurdle, crate, fan, gem). A stumble pauses the runner. The race ends at 400 m or 60 s. Score is `time`, and the leaderboard already ranks lower times first.
+- **AI.** Easy 70%, normal 85%, hard 95%, measured within 5 points over 1000 obstacles. The opponent is Tock’s plan, not a second skeleton.
+- **3D.** Real Three.js (0.170), procedural boxes, lazy chunk. Rooftop chunks sum to **115.91 kB gzip** (budget 160). The view sits on the right of the stage so the skeleton stays visible on the left. WebGL context loss returns home. A laptop FPS measurement was not available here.
+- **Bundle.** First load stays under the 55 kB gate.

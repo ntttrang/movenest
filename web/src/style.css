@@ -1017,6 +1017,25 @@ body.play-compact .panels {
 #yoga-outline li[data-match='1'] {
   background: #3dd6c6;
 }
+.rooftop-canvas {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 72%;
+  height: 100%;
+  z-index: 1;
+}
+#rooftop-loading {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 2;
+  margin: 0;
+  color: #14202b;
+  background: #3dd6c6;
+  border-radius: 999px;
+  padding: 4px 10px;
+}
 #gym-cue,
 #workout-summary {
   position: absolute;

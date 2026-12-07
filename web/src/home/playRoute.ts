@@ -36,6 +36,7 @@ export function choiceFromPlayKey(key: string): ActivityChoice | null {
     case 'game:dumpling-catch':
     case 'game:jelly-bonk':
     case 'game:statue-stop':
+    case 'game:rooftop-rush':
       return { id: 'catalog', key }
     default:
       if (GYM_ROUTE_KEYS.has(key)) return { id: 'catalog', key: key as ActivityKey }

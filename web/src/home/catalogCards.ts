@@ -46,6 +46,7 @@ export const PLAYABLE_KEYS = new Set<ActivityKey>([
   'game:dumpling-catch',
   'game:jelly-bonk',
   'game:statue-stop',
+  'game:rooftop-rush',
   'party:nest-party',
   'pose:tree',
   'pose:warrior2',

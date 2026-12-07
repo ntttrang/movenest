@@ -210,4 +210,23 @@ test.describe('MoveNest smoke', () => {
     await expect(page.locator('#history')).toContainText(/Jumping Jack|Squat/)
     await shot(page, 'phase6-wakeup-summary.png')
   })
+
+  test('Rooftop Rush finishes against Tock and with two players', async ({ page }) => {
+    await page.goto('/?camera=fixture:squat&timeScale=16#/play/game%3Arooftop-rush')
+    await expect(page.locator('#round-summary')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('#round-summary')).toContainText(/Rooftop Rush|Kip/)
+    await expect(page.locator('#history')).toContainText(/Rooftop Rush/)
+    await shot(page, 'phase8-rooftop-summary.png')
+
+    await page.goto('/?camera=fixture:duo&timeScale=16#/play/game%3Arooftop-rush')
+    await expect(page.locator('#round-summary')).toBeVisible({ timeout: 30_000 })
+  })
+
+  test('a lost rooftop graphics context returns home', async ({ page }) => {
+    await page.goto('/?camera=fixture:standing&timeScale=1#/play/game%3Arooftop-rush')
+    const canvas = page.locator('#rooftop-canvas')
+    await expect(canvas).toBeVisible({ timeout: 20_000 })
+    await canvas.dispatchEvent('webglcontextlost')
+    await expect(page.getByRole('listbox', { name: 'Games' })).toBeVisible({ timeout: 10_000 })
+  })
 })
