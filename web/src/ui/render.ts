@@ -32,6 +32,14 @@ function choiceValue(choice: ActivityChoice): string {
   return choice.id
 }
 
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
 export function parseActivityChoice(value: string): ActivityChoice {
   if (value.startsWith('yoga:')) {
     const pose = value.slice(5)
@@ -239,11 +247,11 @@ export function renderActivityHud(
   container.innerHTML = players
     .map(
       (p) => `
-      <article class="player-card" style="--player-color: ${p.color}">
-        <p class="player-label">${p.label}</p>
-        <p class="player-reps">${p.primary}</p>
-        <p class="player-cue">${p.cue}</p>
-        <p class="player-angle">${p.detail ?? ''}</p>
+      <article class="player-card" style="--player-color: ${escapeHtml(p.color)}">
+        <p class="player-label">${escapeHtml(p.label)}</p>
+        <p class="player-reps">${escapeHtml(p.primary)}</p>
+        <p class="player-cue">${escapeHtml(p.cue)}</p>
+        <p class="player-angle">${escapeHtml(p.detail ?? '')}</p>
       </article>
     `,
     )
@@ -271,7 +279,7 @@ export function renderPlayerSelect(
   select.innerHTML = players
     .map(
       (p) =>
-        `<option value="${p.id}" ${p.id === activeId ? 'selected' : ''}>${p.name}</option>`,
+        `<option value="${escapeHtml(p.id)}" ${p.id === activeId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`,
     )
     .join('')
 }
@@ -288,10 +296,10 @@ export function showRoundSummary(
   body.innerHTML = rows
     .map(
       (r) => `
-      <article class="summary-row" style="--player-color: ${r.color}">
-        <p class="player-label">${r.label}</p>
-        <p class="player-reps">${r.primary}</p>
-        <p class="player-angle">${r.detail ?? ''}</p>
+      <article class="summary-row" style="--player-color: ${escapeHtml(r.color)}">
+        <p class="player-label">${escapeHtml(r.label)}</p>
+        <p class="player-reps">${escapeHtml(r.primary)}</p>
+        <p class="player-angle">${escapeHtml(r.detail ?? '')}</p>
       </article>`,
     )
     .join('')

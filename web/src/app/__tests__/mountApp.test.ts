@@ -39,4 +39,11 @@ describe('mountApp routing helpers', () => {
       pose: 'tree',
     })
   })
+
+  it('does not fall back to squat for unknown or future routes', () => {
+    expect(activityFromRoute({ name: 'play', key: 'party:nest-party' })).toBeNull()
+    expect(activityFromRoute({ name: 'play', key: 'game:nope' })).toBeNull()
+    expect(activityFromRoute({ name: 'party' })).toBeNull()
+    expect(activityFromRoute({ name: 'gym', workoutId: 'core' })).toBeNull()
+  })
 })

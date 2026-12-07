@@ -148,7 +148,6 @@ let sessionStartedAt: string | null = null
 let activePlayerCount = 0
 /** Max players observed during the current round (survives brief dropouts). */
 let sessionPlayerCount = 1
-let saving = false
 let familyPlayers: Player[] = []
 let activePlayerId: string | null = null
 let guestPlayerIds = [asPlayerId('player-1'), asPlayerId('player-2')]
@@ -164,7 +163,9 @@ let homeMount: { destroy: () => void } | null = null
 let playBootGen = 0
 let selectingActivity = false
 let refreshGen = 0
+let refreshChain: Promise<void> = Promise.resolve()
 let saveGen = 0
+let saveChain: Promise<void> = Promise.resolve()
 let shellActionsWired = false
 const identity = createIdentityTracker(MAX_PLAYERS)
 const perf = new PerfMonitor()
@@ -312,37 +313,44 @@ async function refreshLists(): Promise<void> {
   const leaderboardEl = $maybe('leaderboard')
   if (!periodEl || !actEl || !historyEl || !leaderboardEl) return
   const gen = ++refreshGen
-  const period = periodEl.value as 'week' | 'all'
-  const act = actEl.value as LeaderboardActivityValue
-  try {
-    await Promise.all([
-      renderHistory(historyEl, store, {
-        recordings,
-        onReplay: (session) => {
-          void (async () => {
-            const recording = await recordings.get(session.id)
-            if (!recording) return
-            // Replay lives on the play root — show play so the modal is visible.
-            if (appFrame) appFrame.setView('play')
-            if (!replayModal && appFrame) {
-              replayModal = mountReplayModal(appFrame.playRoot)
-            }
-            replayModal?.open(
-              `${formatActivityShort(session)} · ${session.playerId}`,
-              recording,
-            )
-          })()
-        },
-      }),
-      renderLeaderboard(leaderboardEl, store, period, act),
-    ])
-  } catch (err) {
+  // Serialize refreshes and skip superseded gens so stale filters never win.
+  const run = async () => {
     if (gen !== refreshGen) return
-    const msg = err instanceof Error ? err.message : 'Could not load history'
-    if (historyEl) historyEl.innerHTML = `<p class="panel-status">${msg}</p>`
-    if (leaderboardEl) leaderboardEl.innerHTML = `<p class="panel-status">${msg}</p>`
-    console.warn('refreshLists failed', err)
+    const period = periodEl.value as 'week' | 'all'
+    const act = actEl.value as LeaderboardActivityValue
+    try {
+      await Promise.all([
+        renderHistory(historyEl, store, {
+          recordings,
+          onReplay: (session) => {
+            void (async () => {
+              const recording = await recordings.get(session.id)
+              if (!recording) return
+              // Replay lives on the play root — show play so the modal is visible.
+              if (appFrame) appFrame.setView('play')
+              if (!replayModal && appFrame) {
+                replayModal = mountReplayModal(appFrame.playRoot)
+              }
+              replayModal?.open(
+                `${formatActivityShort(session)} · ${session.playerId}`,
+                recording,
+              )
+            })()
+          },
+        }),
+        renderLeaderboard(leaderboardEl, store, period, act),
+      ])
+    } catch (err) {
+      if (gen !== refreshGen) return
+      const msg = err instanceof Error ? err.message : 'Could not load history'
+      historyEl.innerHTML = `<p class="panel-status">${msg}</p>`
+      leaderboardEl.innerHTML = `<p class="panel-status">${msg}</p>`
+      console.warn('refreshLists failed', err)
+    }
   }
+  const p = refreshChain.then(run, run)
+  refreshChain = p.catch(() => {})
+  await p
 }
 
 function formatActivityShort(s: { activity: SessionResult['activity'] }): string {
@@ -412,28 +420,31 @@ async function startActivity(nowMs = performance.now()): Promise<void> {
 }
 
 async function persistSessionSnapshot(opts?: { keepalive?: boolean }): Promise<void> {
-  if (!sessionStartedAt || saving) return
-  saving = true
+  if (!sessionStartedAt) return
+  // Capture round data synchronously so an in-flight older save cannot drop this one.
   const gen = ++saveGen
   const startedAt = sessionStartedAt
-  try {
-    const endedAt = new Date().toISOString()
-    const snapshot = recordingBuffer.isEmpty() ? null : recordingBuffer.snapshot()
-    const saves: Promise<void>[] = []
-    const n = Math.max(1, Math.min(MAX_PLAYERS, sessionPlayerCount || activePlayerCount || 1))
-    for (let i = 0; i < n; i++) {
-      const score = activity.result(activityState, i)
-      if (!score) continue
-      const record: SessionResult = {
-        id: asSessionId(ulid()),
-        playerId: playerIdForIndex(i),
-        activity: activity.activityFor(activityState, i),
-        score,
-        startedAt,
-        endedAt,
-      }
-      saves.push(
-        (async () => {
+  const endedAt = new Date().toISOString()
+  const snapshot = recordingBuffer.isEmpty() ? null : recordingBuffer.snapshot()
+  const n = Math.max(1, Math.min(MAX_PLAYERS, sessionPlayerCount || activePlayerCount || 1))
+  const records: SessionResult[] = []
+  for (let i = 0; i < n; i++) {
+    const score = activity.result(activityState, i)
+    if (!score) continue
+    records.push({
+      id: asSessionId(ulid()),
+      playerId: playerIdForIndex(i),
+      activity: activity.activityFor(activityState, i),
+      score,
+      startedAt,
+      endedAt,
+    })
+  }
+
+  const run = async () => {
+    try {
+      await Promise.all(
+        records.map(async (record) => {
           await store.save(record, { keepalive: opts?.keepalive })
           if (snapshot && !opts?.keepalive) {
             try {
@@ -442,23 +453,25 @@ async function persistSessionSnapshot(opts?: { keepalive?: boolean }): Promise<v
               console.warn('recording save failed', err)
             }
           }
-        })(),
+        }),
       )
+      // Only clear state if this save still owns the round (no newer save/start).
+      if (gen === saveGen && sessionStartedAt === startedAt) {
+        sessionStartedAt = null
+        recordingBuffer.reset()
+      }
+      if (debugRecord && snapshot && !opts?.keepalive) {
+        downloadRecordingSnapshot()
+      }
+      if (!opts?.keepalive) await refreshLists()
+    } finally {
+      syncDownloadButton()
     }
-    await Promise.all(saves)
-    // Only clear state if this save still owns the round (no newer save/start).
-    if (gen === saveGen && sessionStartedAt === startedAt) {
-      sessionStartedAt = null
-      recordingBuffer.reset()
-    }
-    if (debugRecord && snapshot && !opts?.keepalive) {
-      downloadRecordingSnapshot()
-    }
-    if (!opts?.keepalive) await refreshLists()
-  } finally {
-    if (gen === saveGen) saving = false
-    syncDownloadButton()
   }
+
+  const p = saveChain.then(run, run)
+  saveChain = p.catch(() => {})
+  await p
 }
 
 function openRoundSummary(): void {
@@ -1222,16 +1235,24 @@ async function boot(): Promise<void> {
   if (route0.name === 'home' && !location.hash) {
     navigate({ name: 'home' })
   } else if (route0.name === 'play' && parseFixtureCameraParam(location.search)) {
-    ensurePlayHash(activityFromRoute(route0))
+    const choice0 = activityFromRoute(route0) ?? { id: 'squat' as const }
+    ensurePlayHash(choice0)
   }
 
   const applyRoute = async () => {
     const route = initialRoute()
     const kind = viewKindForRoute(route)
     if (kind === 'play') {
+      const choice = activityFromRoute(route)
+      if (!choice) {
+        // Unknown play key (Nest Party / Nest Gym / typo) — stay on home.
+        navigate({ name: 'home' })
+        await showHomeView('home')
+        return
+      }
       homeMount?.destroy()
       homeMount = null
-      await ensurePlayBooted(activityFromRoute(route))
+      await ensurePlayBooted(choice)
       return
     }
     // Leaving play: stop camera/demo/fixture and save with recordings (not keepalive).

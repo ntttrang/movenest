@@ -80,9 +80,10 @@ export function viewKindForRoute(route: AppRoute): ViewKind {
   return 'home'
 }
 
-export function activityFromRoute(route: AppRoute): ActivityChoice {
+/** Map a playable route to an activity. Returns null for unknown / future routes. */
+export function activityFromRoute(route: AppRoute): ActivityChoice | null {
   if (route.name === 'play') {
-    return choiceFromPlayKey(route.key) ?? { id: 'squat' }
+    return choiceFromPlayKey(route.key)
   }
   if (route.name === 'yoga') {
     const pose = route.sessionId
@@ -90,7 +91,8 @@ export function activityFromRoute(route: AppRoute): ActivityChoice {
       return { id: 'yoga', pose }
     }
   }
-  return { id: 'squat' }
+  // party / gym / unknown — do not silently record as squat
+  return null
 }
 
 export function ensurePlayHash(choice: ActivityChoice): void {
