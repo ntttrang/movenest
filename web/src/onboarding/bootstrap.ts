@@ -48,14 +48,20 @@ export async function beginReadySession(opts: {
   })
   if (!run) return { session: null, skipped: true, baseline: opts.lastBaseline }
 
+  const playersParam = new URLSearchParams(opts.search ?? location.search).get('players')
+  const playersNeeded: 1 | 2 = playersParam === '2' ? 2 : 1
+
   let state: ReadyCheckState | null = createReadyCheck(
     {
       framing: framingForChoice(opts.choice),
-      playersNeeded: 1,
+      playersNeeded,
+      // Soften "step closer" for laptop / small-room framing (roadmap PR 3.2).
+      beginner: true,
       familyPlayers: opts.familyPlayers.map((p) => ({ id: p.id, name: p.name })),
       activePlayerId: opts.activePlayerId,
     },
-    opts.nowMs ?? performance.now(),
+    // Always wall-clock so fixture timeScale cannot invent a "future" baseline.
+    performance.now(),
     { lastBaseline: opts.lastBaseline },
   )
 
@@ -78,19 +84,23 @@ export async function beginReadySession(opts: {
     getState: () => state,
     onFrame: (input) => {
       if (!state || state.phase === 'done') return false
-      drawFramingSilhouette(input.ctx, input.width, input.height, state.config.framing)
+      if (state.phase !== 'privacy') {
+        drawFramingSilhouette(input.ctx, input.width, input.height, state.config.framing)
+      }
       const luma = input.isFixture ? 0.5 : meanVideoLuma(input.video) ?? undefined
+      // Pose landmarks are normalized 0..1 — keep aspect=1 so left/right limits stay symmetric.
       state = tickReadyCheck(state, {
-        nowMs: input.nowMs,
+        nowMs: performance.now(),
         poses: input.poses,
         meanLuma: luma,
-        aspect: input.width / Math.max(1, input.height),
+        aspect: 1,
       })
       mount?.update(state)
       return state.phase === 'done'
     },
     handleKey: (key, code) => {
       if (!state || state.phase === 'done') return 'ignore'
+      if (key === 'Escape') return 'ignore'
       if (key !== 'Enter' && code !== 'Space') return 'handled'
       if (state.phase === 'privacy') {
         acceptPrivacy()

@@ -172,6 +172,8 @@ test.describe('MoveNest smoke', () => {
         return title
       }, { timeout: 25_000 })
       .toBe('confirmed')
+    // Enter must dismiss the gate — not just fire without effect.
+    await expect(page.locator('#ready-check')).toBeHidden({ timeout: 10_000 })
     await expect(page.locator('#mode-badge')).toContainText(/Fixture/i, { timeout: 20_000 })
   })
 })
