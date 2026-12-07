@@ -412,8 +412,14 @@ async function refreshLists(): Promise<void> {
     } catch (err) {
       if (gen !== refreshGen) return
       const msg = err instanceof Error ? err.message : 'Could not load history'
-      historyEl.innerHTML = `<p class="panel-status">${msg}</p>`
-      leaderboardEl.innerHTML = `<p class="panel-status">${msg}</p>`
+      const paintErr = (host: HTMLElement) => {
+        const p = document.createElement('p')
+        p.className = 'panel-status'
+        p.textContent = msg
+        host.replaceChildren(p)
+      }
+      paintErr(historyEl)
+      paintErr(leaderboardEl)
       console.warn('refreshLists failed', err)
     }
   }

@@ -16,24 +16,36 @@ const PHASE_TITLE: Record<ReadyPhase, string> = {
   done: 'Go!',
 }
 
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Record<string, string | boolean | undefined> = {},
+  ...kids: Array<Node | string>
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag)
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === false) continue
+    if (k === 'className') node.className = String(v)
+    else if (k === 'text') node.textContent = String(v)
+    else if (v === true) node.setAttribute(k, '')
+    else node.setAttribute(k, String(v))
+  }
+  for (const kid of kids) {
+    node.append(typeof kid === 'string' ? document.createTextNode(kid) : kid)
+  }
+  return node
 }
 
 export function mountReadyCheck(
   host: HTMLElement,
   opts: { onAcceptPrivacy?: () => void } = {},
 ): ReadyCheckMount {
-  const root = document.createElement('div')
-  root.className = 'ready-check'
-  root.id = 'ready-check'
-  root.setAttribute('role', 'dialog')
-  root.setAttribute('aria-modal', 'true')
-  root.setAttribute('aria-labelledby', 'ready-check-title')
+  const root = el('div', {
+    className: 'ready-check',
+    id: 'ready-check',
+    role: 'dialog',
+    'aria-modal': 'true',
+    'aria-labelledby': 'ready-check-title',
+  })
   host.appendChild(root)
 
   let lastSig = ''
@@ -51,24 +63,31 @@ export function mountReadyCheck(
     if (sig === lastSig) return
     lastSig = sig
 
+    root.replaceChildren()
+
     if (state.phase === 'privacy') {
-      root.innerHTML = `
-        <div class="ready-card">
-          <p class="brand ready-brand">MoveNest</p>
-          <h2 id="ready-check-title">${PHASE_TITLE.privacy}</h2>
-          <p class="ready-copy">${PRIVACY_COPY}</p>
-          <button type="button" class="btn primary" id="ready-privacy-ok">Got it</button>
-        </div>
-      `
-      root.querySelector('#ready-privacy-ok')?.addEventListener('click', () => {
-        opts.onAcceptPrivacy?.()
+      const btn = el('button', {
+        type: 'button',
+        className: 'btn primary',
+        id: 'ready-privacy-ok',
+        text: 'Got it',
       })
+      btn.addEventListener('click', () => opts.onAcceptPrivacy?.())
+      root.append(
+        el(
+          'div',
+          { className: 'ready-card' },
+          el('p', { className: 'brand ready-brand', text: 'MoveNest' }),
+          el('h2', { id: 'ready-check-title', text: PHASE_TITLE.privacy }),
+          el('p', { className: 'ready-copy', text: PRIVACY_COPY }),
+          btn,
+        ),
+      )
       return
     }
 
-    const calibrated =
-      state.phase === 'raise-hand' || state.phase === 'lobby'
-    const checks = [
+    const calibrated = state.phase === 'raise-hand' || state.phase === 'lobby'
+    const checks: Array<[string, boolean]> = [
       ['Framing', state.framingOk],
       ['Lighting', !state.messages.includes('more light')],
       [
@@ -76,38 +95,58 @@ export function mountReadyCheck(
         calibrated || (state.phase === 'calibrating' && !!state.stillSinceMs),
       ],
       ['Hand', state.phase === 'lobby'],
-    ] as const
+    ]
 
-    root.innerHTML = `
-      <div class="ready-card ready-card-live">
-        <p class="brand ready-brand">MoveNest</p>
-        <h2 id="ready-check-title">${PHASE_TITLE[state.phase]}</h2>
-        <p class="ready-status" role="status" aria-live="polite">${escapeHtml(msg)}</p>
-        <ul class="ready-checklist" aria-label="Ready check progress">
-          ${checks
-            .map(
-              ([label, ok]) =>
-                `<li class="${ok ? 'is-ok' : ''}"><span>${ok ? '✓' : '·'}</span> ${label}</li>`,
-            )
-            .join('')}
-        </ul>
-        ${
-          state.phase === 'lobby'
-            ? `<div class="ready-lobby" aria-label="Player slots">
-                ${state.slots
-                  .map(
-                    (s) =>
-                      `<div class="ready-slot" style="--slot:${escapeHtml(s.color)}">
-                        <span class="ready-slot-name">${escapeHtml(s.name)}</span>
-                        <span class="ready-slot-meta">${s.slot === 0 ? 'Left · Kip' : 'Right · Pia'}</span>
-                      </div>`,
-                  )
-                  .join('')}
-              </div>`
-            : ''
-        }
-      </div>
-    `
+    const checklist = el('ul', {
+      className: 'ready-checklist',
+      'aria-label': 'Ready check progress',
+    })
+    for (const [label, ok] of checks) {
+      checklist.append(
+        el(
+          'li',
+          { className: ok ? 'is-ok' : undefined },
+          el('span', { text: ok ? '✓' : '·' }),
+          ` ${label}`,
+        ),
+      )
+    }
+
+    const card = el(
+      'div',
+      { className: 'ready-card ready-card-live' },
+      el('p', { className: 'brand ready-brand', text: 'MoveNest' }),
+      el('h2', { id: 'ready-check-title', text: PHASE_TITLE[state.phase] }),
+      el('p', {
+        className: 'ready-status',
+        role: 'status',
+        'aria-live': 'polite',
+        text: msg,
+      }),
+      checklist,
+    )
+
+    if (state.phase === 'lobby') {
+      const lobby = el('div', {
+        className: 'ready-lobby',
+        'aria-label': 'Player slots',
+      })
+      for (const s of state.slots) {
+        const slot = el('div', { className: 'ready-slot' })
+        slot.style.setProperty('--slot', s.color)
+        slot.append(
+          el('span', { className: 'ready-slot-name', text: s.name }),
+          el('span', {
+            className: 'ready-slot-meta',
+            text: s.slot === 0 ? 'Left · Kip' : 'Right · Pia',
+          }),
+        )
+        lobby.append(slot)
+      }
+      card.append(lobby)
+    }
+
+    root.append(card)
   }
 
   return {
