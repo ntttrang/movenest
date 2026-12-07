@@ -86,6 +86,13 @@ describe('workflow shape', () => {
     assert.doesNotMatch(yml, /^\s*pull_request_target:/m)
   })
 
+  it('never copies the PR-head reviewer into the credentialed trusted path', () => {
+    assert.doesNotMatch(yml, /cp scripts\/openai-pr-review\.mjs/)
+    assert.doesNotMatch(yml, /using workspace copy for bootstrap/)
+    assert.match(yml, /Trusted OpenAI reviewer is not on/)
+    assert.match(yml, /skipping credentialed review/)
+  })
+
   it('/ai-review triggers only when the comment starts with it', () => {
     assert.doesNotMatch(yml, /contains\(github\.event\.comment\.body, '\/ai-review'\)/)
     assert.equal((yml.match(/startsWith\(github\.event\.comment\.body, '\/ai-review'\)/g) || []).length, 2)

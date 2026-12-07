@@ -53,13 +53,9 @@ const LABEL_STOPWORDS = new Set([
  * significant tokens from expected.label appearing in the finding text.
  */
 export function findingDescribesDefect(finding, expected) {
-  const hay = [
-    finding.title,
-    finding.why,
-    finding.category,
-    finding.evidence,
-    finding.suggested_fix,
-  ]
+  // Diagnosis only — do not score quoted source evidence (it often contains
+  // identifiers from the correct line without describing the defect).
+  const hay = [finding.title, finding.why, finding.category, finding.suggested_fix]
     .map((s) => String(s || '').toLowerCase())
     .join(' ')
   if (expected.match) {

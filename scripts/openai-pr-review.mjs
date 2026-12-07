@@ -166,7 +166,9 @@ export function buildDiffMap(files, maxChars) {
   let truncated = false
   const summaryLines = []
 
-  const skip = (file, reason, label = reason) => {
+  // skippedFiles = truly unavailable (coverage-exempt). Lockfile summaries and
+  // retained over-budget patches stay off that list so get_diff is still required.
+  const skipUnavailable = (file, reason, label = reason) => {
     skipped.push(`${file} (${label})`)
     skippedFiles.push({ file, reason })
   }
@@ -183,30 +185,38 @@ export function buildDiffMap(files, maxChars) {
     ) {
       summaryLines.push(`- ${path} (${stat}, secret-like path; content withheld)`)
       withheldFiles.push(path)
-      skip(path, 'secret-like path: content withheld from the model', 'secret-like path; content withheld')
+      skipUnavailable(
+        path,
+        'secret-like path: content withheld from the model',
+        'secret-like path; content withheld',
+      )
       continue
     }
     if (isLockfilePath(path)) {
-      summaryLines.push(`- ${path} (lockfile, ${stat})`)
+      summaryLines.push(`- ${path} (lockfile summary available via get_diff, ${stat})`)
       patches.set(path, summarizeLockfilePatch(path, file.patch, file))
-      skip(path, 'lockfile: summarized diff stat only', 'lockfile summary only')
+      skipped.push(`${path} (lockfile summary only — still call get_diff)`)
       continue
     }
     if (shouldExcludePath(path)) {
-      skip(path, 'generated/binary/vendored', 'excluded')
+      skipUnavailable(path, 'generated/binary/vendored', 'excluded')
       continue
     }
     summaryLines.push(
       `- ${path} (${stat}${file.patch ? '' : ', no patch'})`,
     )
     if (!file.patch) {
-      skip(path, 'no textual patch (binary or too large)', 'no textual patch')
+      skipUnavailable(path, 'no textual patch (binary or too large)', 'no textual patch')
       continue
     }
     if (used + file.patch.length > maxChars) {
       truncated = true
-      skipped.push(`${path} (diff budget; per-file patch may still be kept)`)
-      if (file.patch.length <= 40_000) patches.set(path, file.patch)
+      if (file.patch.length <= 40_000) {
+        patches.set(path, file.patch)
+        skipped.push(`${path} (diff budget; patch retained — still call get_diff)`)
+      } else {
+        skipUnavailable(path, 'diff budget exceeded; patch too large to retain', 'diff budget')
+      }
       continue
     }
     patches.set(path, file.patch)
@@ -279,13 +289,13 @@ export async function runReview(opts) {
     '## PR body (untrusted)',
     truncatePrBody(pr.body?.trim() || '(empty)'),
     '',
-    '## Changed files (call get_diff on each)',
+    '## Changed files (call get_diff on each available file)',
     changedFiles.map((f) => `- ${f}`).join('\n') || '- (none)',
     '',
     '## Changed files summary',
     summary || '(none)',
     '',
-    '## Skipped from bulk map',
+    '## Unavailable / notes (secret, binary, or generated are unavailable; lockfile summaries and retained patches still need get_diff)',
     skipped.length ? skipped.map((s) => `- ${s}`).join('\n') : '- (none)',
   ].join('\n')
 
@@ -467,10 +477,10 @@ export async function main(deps = {}) {
     return
   }
 
-  const files = await paginateFiles(owner, repo, prNumber, token, apiUrl)
-  const client = createOpenAIClient({ apiKey, ...(deps.clientOptions || {}) })
-
   try {
+    const files = await paginateFiles(owner, repo, prNumber, token, apiUrl)
+    const client = createOpenAIClient({ apiKey, ...(deps.clientOptions || {}) })
+
     const result = await runReview({
       root,
       client,

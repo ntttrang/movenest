@@ -265,6 +265,51 @@ describe('P0-1 main(): API failure posts a failure note and stays green', () => 
     assert.match(posted[0], /openai-ai-review/)
     assert.doesNotMatch(posted[0], /sk-test-key/)
   })
+
+  it('posts a failure summary when changed-files pagination fails after PR lookup', async () => {
+    const posted = []
+    const sha = 'b'.repeat(40)
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url)
+      const method = init.method || 'GET'
+      const reply = (data, status = 200) => ({
+        ok: status < 400,
+        status,
+        text: async () => JSON.stringify(data),
+      })
+      if (method === 'GET' && /\/pulls\/17$/.test(u)) {
+        return reply({
+          state: 'open',
+          draft: false,
+          title: 't',
+          body: '',
+          head: { sha, repo: { full_name: 'o/r' } },
+        })
+      }
+      if (method === 'GET' && /\/pulls\/17\/files/.test(u)) {
+        return reply({ message: 'API rate limit' }, 502)
+      }
+      if (method === 'GET' && /\/issues\/17\/comments/.test(u)) return reply([])
+      if (method === 'POST' && /\/issues\/17\/comments$/.test(u)) {
+        posted.push(JSON.parse(init.body).body)
+        return reply({ id: 2 }, 201)
+      }
+      return reply({}, 404)
+    }
+    Object.assign(process.env, {
+      OPENAI_API_KEY: 'sk-test-key-123456',
+      GITHUB_TOKEN: 'ghs_testtoken1234567890',
+      GITHUB_REPOSITORY: 'o/r',
+      PR_NUMBER: '17',
+      REPO_ROOT: repoRoot,
+    })
+    delete process.env.EXPECTED_HEAD_SHA
+    const exitCodeBefore = process.exitCode
+    await main({ clientOptions: { sleepImpl: async () => {} } })
+    assert.equal(process.exitCode, exitCodeBefore)
+    assert.equal(posted.length, 1)
+    assert.match(posted[0], /Review failed/i)
+  })
 })
 
 describe('P0-3 per-run nonce fencing of untrusted content', () => {
@@ -435,8 +480,13 @@ describe('lockfile summary and withheld secret files', () => {
     assert.ok(!map.patches.has('backend/.env'))
     assert.doesNotMatch(JSON.stringify([...map.patches.values()]), /hunter2/)
     assert.deepEqual(map.withheldFiles, ['backend/.env'])
-    assert.ok(map.skippedFiles.some((s) => s.file === 'package-lock.json' && /lockfile/.test(s.reason)))
-    assert.match(map.summary, /package-lock\.json \(lockfile, modified, \+11\/-2\)/)
+    // Lockfile summaries remain available via get_diff — not coverage-exempt.
+    assert.ok(!map.skippedFiles.some((s) => s.file === 'package-lock.json'))
+    assert.ok(map.patches.has('package-lock.json'))
+    assert.match(
+      map.summary,
+      /package-lock\.json \(lockfile summary available via get_diff, modified, \+11\/-2\)/,
+    )
     assert.doesNotMatch(map.summary, /hunter2/)
   })
 
@@ -670,7 +720,8 @@ describe('Q4 prompt and .coderabbit.yaml guidance', () => {
     assert.match(text, /Verify before reporting/)
     assert.match(text, /read_file \(not only the diff\)/)
     for (const sev of ['critical:', 'high:', 'medium:', 'low:']) assert.ok(text.includes(sev), sev)
-    assert.match(text, /get_diff on EVERY changed file/)
+    assert.match(text, /get_diff on EVERY changed file that still has an available patch/)
+    assert.match(text, /Lockfile summaries and over-budget retained patches ARE available/)
     assert.match(text, /listed under Coverage as skipped/)
     assert.match(text, /web\/src\/engine\/\*\* — mirror/)
     assert.match(text, /id="TAG1"/)
@@ -692,14 +743,19 @@ describe('Q7 coverage and budget', () => {
       { tool: 'list_dir', args: { path: 'scripts' } },
       { tool: 'read_file', args: { path: 'b.ts' } },
     ]
-    const cov = coverageFromEvidence(evidence, ['a.ts', 'b.ts', 'scripts/c.ts', 'package-lock.json'], {
-      skippedFiles: [{ file: 'package-lock.json', reason: 'lockfile' }],
-      stoppedReason: 'token_budget',
-    })
+    const cov = coverageFromEvidence(
+      evidence,
+      ['a.ts', 'b.ts', 'scripts/c.ts', 'package-lock.json', 'dist/out.js'],
+      {
+        skippedFiles: [{ file: 'dist/out.js', reason: 'generated/binary/vendored' }],
+        stoppedReason: 'token_budget',
+      },
+    )
     assert.deepEqual(cov.covered, ['a.ts', 'b.ts'])
-    assert.deepEqual(cov.missing, ['scripts/c.ts'])
+    // Lockfiles are available via get_diff — missing unless inspected.
+    assert.deepEqual(cov.missing, ['scripts/c.ts', 'package-lock.json'])
     assert.match(cov.missingDetail[0].reason, /budget \(token_budget\)/)
-    assert.deepEqual(cov.skipped, [{ file: 'package-lock.json', reason: 'lockfile' }])
+    assert.deepEqual(cov.skipped, [{ file: 'dist/out.js', reason: 'generated/binary/vendored' }])
   })
 
   it('cached input is excluded from the budget and discounted in cost', () => {
@@ -776,6 +832,32 @@ describe('Q7 coverage and budget', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+
+  it('maps AbortSignal timeouts to OpenAIDeadlineError for wrap-up', async () => {
+    const { createOpenAIClient, isOpenAIDeadlineError, OpenAIDeadlineError } =
+      await import('./lib/openai-review/client.mjs')
+    let calls = 0
+    const client = createOpenAIClient({
+      apiKey: 'sk-test',
+      sleepImpl: async () => {},
+      now: () => 0,
+      fetchImpl: async (_url, init) => {
+        calls += 1
+        const err = new Error('The operation was aborted due to timeout')
+        err.name = 'TimeoutError'
+        // Simulate AbortSignal.timeout firing with no remaining deadline budget.
+        if (init?.signal) {
+          Object.defineProperty(init.signal, 'aborted', { value: true })
+        }
+        throw err
+      },
+    })
+    await assert.rejects(
+      () => client.createResponse({ model: 'm', input: 'x' }, { deadlineMs: 1_000, maxAttempts: 1 }),
+      (err) => isOpenAIDeadlineError(err) && err instanceof OpenAIDeadlineError,
+    )
+    assert.equal(calls, 1)
   })
 
   it('caps investigation deadlines at the 85% loop cutoff and treats deadline errors as budget stops', async () => {

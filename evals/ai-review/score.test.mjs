@@ -50,7 +50,7 @@ describe('eval scoring', () => {
     const expected = {
       file: 'backend/src/api/router.ts',
       lines: [23, 30],
-      match: 'IDOR|ownership|familyId',
+      match: 'IDOR|ownership|authoriz|auth(z|n)|belongs.?to|access.?control',
       label: 'family taken from URL, no ownership check (IDOR)',
     }
     assert.equal(
@@ -72,6 +72,20 @@ describe('eval scoring', () => {
           line: 25,
           title: 'Response formatting',
           why: 'prefer application/json charset',
+        },
+        expected,
+      ),
+      false,
+    )
+    // Quoting the right line without describing the defect must not count.
+    assert.equal(
+      findingMatches(
+        {
+          file: 'backend/src/api/router.ts',
+          line: 25,
+          title: 'Naming nit',
+          why: 'prefer camelCase for locals',
+          evidence: 'const familyId = req.params.familyId',
         },
         expected,
       ),

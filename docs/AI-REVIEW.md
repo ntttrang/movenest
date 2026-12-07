@@ -84,7 +84,7 @@ Both stay green when the key is missing. API failures after the PR is loaded ups
 
 ### Secret exposure (accepted risk)
 
-The workflow prefers the **runner script and `.coderabbit.yaml` from the default branch** when present. That helps for `issue_comment` / `workflow_dispatch` (which already run the default-branch YAML).
+The credentialed review step runs **only** the reviewer script and `.coderabbit.yaml` from the **default branch**. If those files are missing on the default branch, the job **skips green** — it never copies the PR-head script into the trusted path (that would expose `OPENAI_API_KEY` / `GITHUB_TOKEN` to untrusted code). Land / merge the reviewer to the default branch before relying on live reviews.
 
 On `pull_request` / `pull_request_review_comment`, GitHub still evaluates the **workflow YAML from the PR’s merge ref**. Anyone with **push access** to this repository can edit that YAML on a branch and read `OPENAI_API_KEY` (for example by echoing it to an external URL). Loading the script from `main` does **not** prevent that. This is an accepted residual risk for a solo / write-access-only repo:
 

@@ -227,16 +227,13 @@ jobs:
           rm -rf "$TRUSTED"
           mkdir -p "$TRUSTED/scripts/lib/openai-review"
           git fetch --depth=1 origin "$DEFAULT_BRANCH"
-          if git cat-file -e "origin/${DEFAULT_BRANCH}:scripts/openai-pr-review.mjs" 2>/dev/null; then
-            git show "origin/${DEFAULT_BRANCH}:scripts/openai-pr-review.mjs" > "$TRUSTED/scripts/openai-pr-review.mjs"
-            while IFS= read -r f; do
-              git show "origin/${DEFAULT_BRANCH}:scripts/lib/openai-review/${f}" > "$TRUSTED/scripts/lib/openai-review/${f}"
-            done < <(git ls-tree --name-only "origin/${DEFAULT_BRANCH}:scripts/lib/openai-review" 2>/dev/null || true)
-            git show "origin/${DEFAULT_BRANCH}:.coderabbit.yaml" > "$TRUSTED/.coderabbit.yaml" 2>/dev/null || true
-          else
-            echo "::notice::Trusted reviewer not on default branch yet; using workspace copy for bootstrap."
-            cp scripts/openai-pr-review.mjs "$TRUSTED/scripts/openai-pr-review.mjs"
-            cp -r scripts/lib/openai-review/. "$TRUSTED/scripts/lib/openai-review/"
-            cp .coderabbit.yaml "$TRUSTED/.coderabbit.yaml" 2>/dev/null || true
+          if ! git cat-file -e "origin/${DEFAULT_BRANCH}:scripts/openai-pr-review.mjs" 2>/dev/null; then
+            echo "::notice::Trusted OpenAI reviewer is not on ${DEFAULT_BRANCH} yet; skipping credentialed review (no PR-head script fallback)."
+            exit 0
           fi
+          git show "origin/${DEFAULT_BRANCH}:scripts/openai-pr-review.mjs" > "$TRUSTED/scripts/openai-pr-review.mjs"
+          while IFS= read -r f; do
+            git show "origin/${DEFAULT_BRANCH}:scripts/lib/openai-review/${f}" > "$TRUSTED/scripts/lib/openai-review/${f}"
+          done < <(git ls-tree --name-only "origin/${DEFAULT_BRANCH}:scripts/lib/openai-review" 2>/dev/null || true)
+          git show "origin/${DEFAULT_BRANCH}:.coderabbit.yaml" > "$TRUSTED/.coderabbit.yaml" 2>/dev/null || true
           node "$TRUSTED/scripts/openai-pr-review.mjs"

@@ -4,6 +4,32 @@
 
 export const RETRYABLE_STATUS = new Set([408, 409, 429, 500, 502, 503, 504])
 
+/** Distinct error when the overall call deadline is spent (vs retryable per-attempt timeouts). */
+export class OpenAIDeadlineError extends Error {
+  constructor(message = 'OpenAI call deadline exceeded') {
+    super(message)
+    this.name = 'OpenAIDeadlineError'
+  }
+}
+
+export function isOpenAIDeadlineError(err) {
+  return (
+    err instanceof OpenAIDeadlineError ||
+    err?.name === 'OpenAIDeadlineError' ||
+    /^OpenAI call deadline exceeded/i.test(String(err?.message || ''))
+  )
+}
+
+function isAbortTimeoutError(err) {
+  const name = String(err?.name || '')
+  const msg = String(err?.message || err || '')
+  return (
+    name === 'TimeoutError' ||
+    name === 'AbortError' ||
+    /aborted|timed out|timeout/i.test(msg)
+  )
+}
+
 export function extractOutputText(response) {
   if (typeof response?.output_text === 'string' && response.output_text.trim()) {
     return response.output_text.trim()
@@ -86,7 +112,7 @@ export function createOpenAIClient(opts) {
     for (let attempt = 1; ; attempt++) {
       const remaining = deadline - now()
       if (!(remaining > 0)) {
-        throw new Error('OpenAI call deadline exceeded')
+        throw new OpenAIDeadlineError()
       }
       const timeoutMs = Math.max(1_000, Math.min(perCallMs, remaining))
       const payload = { ...body, max_output_tokens: maxOut, store: false }
@@ -107,9 +133,17 @@ export function createOpenAIClient(opts) {
         text = await res.text()
       } catch (err) {
         const left = deadline - now()
+        // Per-attempt timeouts remain retryable while overall deadline remains.
         if (attempt < maxAttempts && left > 1_500) {
           await sleepImpl(Math.min(backoffMs(attempt), Math.max(0, left - 500)))
           continue
+        }
+        if (!(left > 0) || isAbortTimeoutError(err)) {
+          throw new OpenAIDeadlineError(
+            left > 0
+              ? `OpenAI call deadline exceeded (${err?.message || err})`
+              : 'OpenAI call deadline exceeded',
+          )
         }
         throw err
       }
