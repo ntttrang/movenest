@@ -143,4 +143,35 @@ test.describe('MoveNest smoke', () => {
     await expect(page.getByRole('button', { name: 'Get report' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Demo family' })).toBeVisible()
   })
+
+  test('Ready Check runs on fixture when ready=1', async ({ page }) => {
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem('movenest.privacyAccepted', '1')
+      } catch {
+        /* ignore */
+      }
+    })
+    await page.goto('/?camera=fixture:standing&timeScale=8&ready=1#/play/exercise:squat')
+    await expect(page.locator('#ready-check')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('#ready-check-title')).toBeVisible()
+    // Standing fixture should pass framing and reach raise-hand / calibrating.
+    await expect
+      .poll(async () => (await page.locator('#ready-check-title').textContent()) ?? '', {
+        timeout: 20_000,
+      })
+      .toMatch(/Calibrating|Ready\?|Find your frame/)
+    // Accessibility confirm during raise-hand (fixture has no raised wrist).
+    await expect
+      .poll(async () => {
+        const title = (await page.locator('#ready-check-title').textContent()) ?? ''
+        if (/Ready\?/.test(title)) {
+          await page.keyboard.press('Enter')
+          return 'confirmed'
+        }
+        return title
+      }, { timeout: 25_000 })
+      .toBe('confirmed')
+    await expect(page.locator('#mode-badge')).toContainText(/Fixture/i, { timeout: 20_000 })
+  })
 })
