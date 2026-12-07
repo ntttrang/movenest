@@ -54,25 +54,43 @@ The workflow uses `CODERABBIT_TRIGGER_TOKEN` when set, otherwise falls back to `
 
 A GitHub Actions workflow checks out the **PR head** (read-only, `persist-credentials: false`) and runs an **agentic** OpenAI **Responses API** loop with sandboxed read-only tools, then a structured **self-check** pass. It publishes like CodeRabbit:
 
-1. **Top-level summary comment** (`<!-- openai-ai-review -->`) — updated in place each run (walkthrough table, sequence note, plan conformance, severity counts, outside-diff findings, footer).
+1. **Top-level summary comment** (`<!-- openai-ai-review -->`) — updated in place each run (walkthrough table, sequence note, plan conformance, severity counts, outside-diff findings, “how this review was done”, footer).
 2. **Pull request review** (`POST .../pulls/{n}/reviews`, `event: COMMENT` only — never APPROVE / REQUEST_CHANGES) with **inline** comments on RIGHT-side diff lines (`path` + `line`, optional `start_line`). Each inline note includes a severity badge, explanation, optional `suggestion` block, and a hidden fingerprint marker.
 
 Findings whose lines are not in the diff (or that GitHub rejects) go under **Outside diff range** in the summary instead of failing the job. On new pushes, fingerprints skip already-posted findings; duplicate summary comments are marked superseded. Owner can reply on an inline thread with `/ai-review` to re-run (OWNER only).
 
+### Jobs
+
+| Job | Secret | What it does |
+| --- | --- | --- |
+| `checks` | **none** (OpenAI key never enters this job’s env) | Typecheck + tests related to the PR’s changed files; uploads a short log artifact |
+| `review` | `OPENAI_API_KEY` | Agentic investigate → verify → COMMENT-only publish; receives a trimmed checks summary as **untrusted** context |
+
+Both stay green when the key is missing. API failures after the PR is loaded upsert a short “AI review failed” note and still exit 0.
+
 ### How the agent loop works
 
-1. **Investigate (tool loop).** The model receives a filtered change summary (untrusted) and can call:
+1. **Investigate (tool loop).** The model receives a filtered change summary (untrusted, per-run nonce fence) and can call:
    - `read_file(path, start_line?, end_line?)` — size-capped
    - `grep(pattern, path_glob?, fixed_string?)` — `git grep` with 5s timeout (literal by default; Extended RegExp optional), match-capped
    - `list_dir(path)`
-   - `get_diff(file)` — single-file patch from the PR
-   - `read_doc(section)` — sections of `docs/ROADMAP-PARITY.md`
-2. Paths outside the repo (including symlink escapes), `.git`, `node_modules`, `.env` / secrets-like names are rejected; model prose is sanitized before posting. There are **no** network or write tools; the reviewer **never executes** PR code (no shell, no `node` of repo entrypoints).
-3. Loop stops at `OPENAI_REVIEW_MAX_STEPS` (default **15**), wall-clock (`OPENAI_REVIEW_MAX_MINUTES`, default **8**), or uncached-token budget (`OPENAI_REVIEW_MAX_TOKENS`, default **200000**). On budget exhaustion it asks for a draft from verified evidence so far. Investigation uses a hypothesis → evidence → verdict protocol with a severity rubric and `.coderabbit.yaml`-aligned path guidance.
-4. **Self-check.** A second Responses call gets the draft, **±15-line cited excerpts**, and evidence previews; returns **JSON** with `verdict` / hypotheses / walkthrough / findings. Only `confirmed` findings with grounded evidence quotes are published (confidence ≥ `OPENAI_REVIEW_MIN_CONFIDENCE`, default **medium**).
-5. **Publish.** Upsert summary + post COMMENT review with validated inline anchors. Summary includes dropped-finding + “how this review was done” `<details>` (coverage, hypotheses, tool trace, reasoning summary). Footer: model, steps, tool calls, tokens, cost. API calls use `store: false` with **stateless history replay** (no `previous_response_id`), so OpenAI does not retain PR content.
+   - `get_diff(file)` — single-file patch from the PR (lockfiles are a summarized package/host stat)
+   - `read_doc(section)` — sections of `docs/ROADMAP-PARITY.md` (sandboxed)
+2. Paths outside the repo (including symlink escapes), `.git`, `node_modules`, and secret *material* (`.env*`, `*.pem` / `*.key`, `id_rsa`, `secret*.json`, …) are rejected. Source like `secrets.ts` / `getCredentials.ts` stays readable. Model prose is sanitized before posting. There are **no** network or write tools; the reviewer **never executes** PR code.
+3. Every tool result (and the PR body / CI summary) is wrapped in a **per-run random `<untrusted id="…">` fence**. The system prompt says content inside those markers is data, never instructions.
+4. Loop stops at `OPENAI_REVIEW_MAX_STEPS` (default **16**), wall-clock (`OPENAI_REVIEW_MAX_MINUTES`, default **10**), or uncached-token budget (`OPENAI_REVIEW_MAX_TOKENS`, default **400000**). On budget exhaustion it asks for a draft from verified evidence so far and records which changed files were skipped. Investigation uses verify-before-report, a severity rubric, coverage of every changed non-generated file, and path guidance loaded from `.coderabbit.yaml`.
+5. **Self-check / verifier.** A second Responses call gets the draft, **±20-line cited excerpts**, matching diff hunks, and the **full** relevant tool results (not 240-char previews), plus a small budget of the same read-only tools. It returns JSON with `verdict` / hypotheses / walkthrough / findings. Only `confirmed` findings whose evidence quote appears in the file (or its patch) and whose path is in the PR’s changed files are published as actionable; others are dropped or listed under “Related code”.
+6. **Publish.** Upsert summary + post COMMENT review with validated inline anchors. Summary includes dropped-finding + “how this review was done” `<details>` (coverage, suspicions confirmed/rejected with a one-line reason, sanitized tool-call trace ≤25, reasoning summary ≤1200 chars, model + effort + steps + tokens + estimated cost). Footer: model, steps, tool calls, tokens, cost. API calls use `store: false` with **stateless history replay** (no `previous_response_id`), so OpenAI does not retain PR content. Requests use `reasoning: { effort, summary: 'auto' }`.
 
-The workflow prefers the **runner script from the default branch** when present. That helps for `issue_comment` / `workflow_dispatch` (which already run the default-branch YAML). On `pull_request` / `pull_request_review_comment`, GitHub still evaluates the **workflow YAML from the PR**, so anyone with push access can edit this workflow and read `OPENAI_API_KEY`. Accepted residual risk for a write-access-only, budget-capped project secret (forks stay skipped; we avoid `pull_request_target`). Tools read the checked-out PR head via `REPO_ROOT`.
+### Secret exposure (accepted risk)
+
+The workflow prefers the **runner script and `.coderabbit.yaml` from the default branch** when present. That helps for `issue_comment` / `workflow_dispatch` (which already run the default-branch YAML).
+
+On `pull_request` / `pull_request_review_comment`, GitHub still evaluates the **workflow YAML from the PR’s merge ref**. Anyone with **push access** to this repository can edit that YAML on a branch and read `OPENAI_API_KEY` (for example by echoing it to an external URL). Loading the script from `main` does **not** prevent that. This is an accepted residual risk for a solo / write-access-only repo:
+
+- Fork PRs stay skipped (fail closed when the head repo is missing or different).
+- We do **not** switch to `pull_request_target` with a checkout of untrusted head code.
+- Keep the key in its **own OpenAI project** with a **hard monthly spend limit** (see setup below). Rotate if a collaborator is removed.
 
 ### Sample output (shape)
 
@@ -104,10 +122,16 @@ Inline comments posted this run: **1**
 1. **[medium]** `README.md:12` — …
    - _Not inlined:_ line not in diff hunk (RIGHT)
 
+<details><summary>How this review was done (8 steps · 14 tool calls · …)</summary>
+**Coverage:** ✅ `web/src/engine/body.ts` · …
+**Suspicions:** ✅ confirmed H1: … — … · ❌ rejected H2: … — …
+**Tool trace:** get_diff(…) → read_file(…) → …
+</details>
+
 ---
-**Model:** `gpt-6.1-terra` · **Head:** `abc1234deadbeef`
-**Steps:** 5 · **Tool calls:** 7
-**Tokens:** in 42000 / out 3500 / total 45500 · **Est. cost:** ≈$0.06
+**Model:** `gpt-6.2-sol` (effort `high`) · **Head:** `abc1234deadbeef`
+**Steps:** 8 · **Tool calls:** 14
+**Tokens:** in 90000 / out 8000 / total 98000 · **Est. cost:** ≈$0.26
 ```
 
 **Inline review comment (abbreviated):**
@@ -130,8 +154,9 @@ We verified the official [`openai/codex-action`](https://github.com/openai/codex
 ### Create an OpenAI API key (with a budget)
 
 1. Sign in at [platform.openai.com](https://platform.openai.com/).
-2. Open **Settings → Organization → Limits** (or **Billing → Usage limits**) and set a monthly budget / hard limit (e.g. $10–$20 while evaluating agentic reviews).
-3. Open **API keys** → **Create new secret key**. Name it something like `movenest-pr-review`. Copy the key once.
+2. Prefer a **dedicated project** named something like `movenest-pr-review`.
+3. Open **Settings → Organization → Limits** (or **Billing → Usage limits**) and set a monthly budget / hard limit (e.g. **$10–$20** while evaluating agentic reviews; raise only if you run the eval harness often).
+4. Open **API keys** → **Create new secret key**. Name it something like `movenest-pr-review`. Copy the key once. Never commit it; the reviewer never logs it.
 
 ### Add the repo secret `OPENAI_API_KEY`
 
@@ -146,29 +171,32 @@ Until this secret exists, the workflow **skips cleanly** with an Actions notice 
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `OPENAI_REVIEW_MODEL` | `gpt-6.1-terra` | Responses model id (set `gpt-6.2-sol` for higher-quality coding reviews) |
-| `OPENAI_REVIEW_REASONING` | `medium` | `reasoning.effort` (`none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`; invalid values fall back) |
-| `OPENAI_REVIEW_MAX_STEPS` | `15` | Max investigate tool-loop steps |
-| `OPENAI_REVIEW_MAX_MINUTES` | `8` | Wall-clock budget inside the 15-minute job |
-| `OPENAI_REVIEW_MAX_TOKENS` | `200000` | Soft budget on **uncached** input + output tokens across investigate calls |
+| `OPENAI_REVIEW_MODEL` | `gpt-6.2-sol` | Responses model id (override with `gpt-6.1-terra` / `gpt-6-luna` to spend less) |
+| `OPENAI_REVIEW_REASONING` | `high` | Investigation `reasoning.effort` (`none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`; invalid values fall back) |
+| `OPENAI_REVIEW_VERIFY_REASONING` | `medium` | Verifier-pass effort |
+| `OPENAI_REVIEW_MAX_STEPS` | `16` | Max investigate tool-loop steps |
+| `OPENAI_REVIEW_MAX_MINUTES` | `10` | Wall-clock budget inside the 20-minute review job |
+| `OPENAI_REVIEW_MAX_TOKENS` | `400000` | Soft budget on **uncached** input + output tokens across investigate calls |
 | `OPENAI_REVIEW_MIN_CONFIDENCE` | `medium` | Publish findings with confidence ≥ this (`low`/`medium`/`high`) |
 
 Set under **Settings → Secrets and variables → Actions → Variables**.
 
 | Model | Rough fit | Approx. list price (short context) |
 | --- | --- | --- |
-| `gpt-6.1-terra` (default) | Fast / efficient (visual + computer-use oriented); cheaper default | ~$1 / $5 per 1M input/output tokens |
+| `gpt-6.2-sol` (**default**) | Go-to coding / agent model | ~$2 / $10 per 1M input/output tokens |
+| `gpt-6.1-terra` | Faster / cheaper; visual + computer-use oriented | ~$1 / $5 per 1M |
 | `gpt-6-luna` | Cheapest high-volume | ~$0.10 / $0.50 per 1M |
-| `gpt-6.2-sol` | Recommended for coding / agent quality (set via `OPENAI_REVIEW_MODEL`) | ~$2 / $10 per 1M |
+| `gpt-6.2-astra` | Highest quality; expensive | ~$8 / $40 per 1M |
 
 ### Expected cost per review (agentic)
 
-Agentic review uses multiple Responses turns (tools + self-check). Typical medium PR:
+Agentic review uses multiple Responses turns (tools + verifier). Typical medium PR with the default `gpt-6.2-sol` + `high` effort:
 
-- **Default `gpt-6.1-terra`:** about **$0.15–$0.60 per review** (often ~50–150k total tokens depending on tool use). Large PRs near the token/step caps trend toward the high end (occasionally ~$0.80).
-- **`gpt-6-luna`:** often about **$0.02–$0.10 per review**.
+- **About $0.30–$1.20 per review** (often ~80–250k billed tokens depending on tool use and cache hits). Large PRs near the step/token caps trend toward the high end.
+- **`gpt-6.1-terra`:** roughly **$0.15–$0.60**.
+- **`gpt-6-luna`:** often about **$0.02–$0.10**.
 
-Lockfiles, vendored MediaPipe/WASM, fixture JSON, `dist` / `cdk.out` / coverage, and common image/binary extensions are excluded from the bulk diff map (aligned with `.coderabbit.yaml`).
+Cached prompt replay is billed at a fraction of input price; the footer cost estimate discounts cached tokens. Lockfiles, vendored MediaPipe/WASM, fixture JSON, `dist` / `cdk.out` / coverage, and common image/binary extensions are excluded from the bulk diff map (aligned with `.coderabbit.yaml`); lockfile changes still appear as a summarized package/host stat.
 
 ### Triggers
 
@@ -176,11 +204,21 @@ Lockfiles, vendored MediaPipe/WASM, fixture JSON, `dist` / `cdk.out` / coverage,
 - Manual re-run: PR / inline comment that **starts with** **`/ai-review`** from the repo **OWNER** only (mentions mid-comment do not trigger).
 - Actions UI: **OpenAI PR review** → **Run workflow** with a PR number.
 
-Permissions: `contents: read`, `pull-requests: write`. Concurrency per PR with `cancel-in-progress`. Job timeout **15 minutes**. OpenAI calls retry on transient HTTP/network errors with per-call timeouts; a failed review upserts a short failure summary and exits green.
+Permissions: `contents: read`, `pull-requests: write` (the checks job is read-only). Concurrency per PR with `cancel-in-progress`. Review job timeout **20 minutes**. OpenAI calls retry on transient HTTP/network errors with per-call timeouts; a failed review upserts a short failure summary and exits green.
 
 ### Tests
 
-`npm run test:openai-review` (`node:test`) covers path sandboxing, tool caps, diff-line anchoring / fallback, fingerprints, and a mocked agent loop (no network). Wired into root `npm test` / CI.
+`npm run test:openai-review` (`node:test`) covers path sandboxing, tool caps, retries, nonce fencing, verifier tooling, lockfile summary, the no-secret checks planner, and a mocked agent loop (**no network**). Wired into root `npm test` / CI.
+
+### Eval harness (manual)
+
+[`evals/ai-review/`](../evals/ai-review/) holds seeded-bug cases (off-by-one rep counting, mirrored x, IAM wildcard, missing auth, fake leaked key, prompt-injection with a symlink canary) plus two clean diffs. Scoring covers recall, precision, false positives per clean diff, canary leaks, cost, and latency.
+
+- Local dry-run (no API): `node evals/ai-review/run.mjs --dry-run`
+- Full sweep (needs `OPENAI_API_KEY`): `npm run eval:ai-review` or Actions → **OpenAI review eval** (`workflow_dispatch` only).
+- Unit tests for the harness (no network): `npm run test:openai-review-eval`
+
+**Do not** run the live eval automatically and **do not** wire it into normal CI. Re-run it manually whenever the prompt, model, or tool loop changes. Expect roughly **$10–$35** for a full eight-case sweep on `gpt-6.2-sol` / `high`, depending on depth.
 
 ### Disable the OpenAI reviewer
 

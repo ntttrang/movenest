@@ -206,6 +206,7 @@ jobs:
           EXPECTED_HEAD_SHA: ${{ needs.checks.outputs.head_sha }}
           REPO_ROOT: ${{ github.workspace }}
           CHECKS_SUMMARY_FILE: ${{ runner.temp }}/ai-review-checks/checks-summary.json
+          REVIEW_GUIDANCE_FILE: /tmp/movenest-openai-review/.coderabbit.yaml
           MAX_DIFF_CHARS: '100000'
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
