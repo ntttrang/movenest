@@ -89,3 +89,11 @@ Substitutions and deferrals made while implementing the roadmap. Each phase appe
 - **Not run here.** A real phone on the same Wi-Fi cannot be attached to this environment, so the ≥ 24 Hz manual test was not run. Signaling, expiry, single use, family isolation, and the two screens are covered by unit tests and a fixture Playwright pass.
 - **Metrics.** `PairingStarted` fires when the code is minted. `PairingConnected` fires when the answer is stored (signaling finished, not ICE success). The dashboard widget is titled “Phone Cam”.
 - **Bundle.** First load **53.73 kB gzip** (entry 27.15 + zod 26.58). The phone sender, receiver, and signaling client are lazy chunks.
+
+## Phase 14 — docs and the parity table
+
+- **Inventory.** Every row in roadmap §2.3 links to the pull request that landed it. Phases 4–13 point at PR #18 plus the phase commit. Earlier rows point at PRs #3, #5, #6, #8, #14, and #15. Floor push-up, plank, and glute bridge are listed as the standing substitutions.
+- **README.** The parity table covers party, yoga, gym, Rooftop Rush, Comet Patrol, the coach, and Phone Cam. The architecture diagram shows the phone stream staying on the laptop. Unit tests: **515** (`shared` 40, `web` 392, `backend` 83), above the 500 target. Playwright fixture smokes are separate.
+- **Cost.** `PLAN.md` keeps the ≈ $3–7 monthly estimate. Phone Cam adds no TURN and no WebSocket API. The token alarm is the $1/day guard already priced from Haiku 4.5 input tokens.
+- **Demo.** `docs/DEMO-SCRIPT.md` adds the full-parity beats. A family camera recording was not produced here. The fixture screenshots are the stand-in.
+- **Bundle.** Unchanged from Phase 13: **53.73 kB gzip**. This commit is documentation only.
