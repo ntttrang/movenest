@@ -80,6 +80,19 @@ describe('Ready Check machine', () => {
     expect(s.phase).toBe('done')
   })
 
+  it('rejects future baselines from scaled clocks', () => {
+    const baseline: Baseline = {
+      L0: 0.25,
+      W0: 0.18,
+      hipY: 0.6,
+      shoulderY: 0.35,
+      noseY: 0.2,
+      kneeY: [0.75, 0.75],
+      capturedAtMs: 50_000,
+    }
+    expect(shouldSkipReadyCheck(baseline, 1_000)).toBe(false)
+  })
+
   it('surfaces dark / off-center / sideways framing messages', () => {
     expect(
       tickReadyCheck(createReadyCheck(cfg, 0, { privacyAccepted: true }), {

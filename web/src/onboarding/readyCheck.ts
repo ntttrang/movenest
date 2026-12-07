@@ -70,7 +70,10 @@ export function shouldSkipReadyCheck(
   skipMs = READY_SKIP_MS,
 ): boolean {
   if (!baseline) return false
-  return nowMs - baseline.capturedAtMs <= skipMs
+  const age = nowMs - baseline.capturedAtMs
+  // Reject "future" baselines (e.g. fixture timeScale artifacts).
+  if (age < 0) return false
+  return age <= skipMs
 }
 
 export function createReadyCheck(
@@ -81,9 +84,7 @@ export function createReadyCheck(
     lastBaseline?: Baseline | null
   } = {},
 ): ReadyCheckState {
-  const privacyOk =
-    opts.privacyAccepted ??
-    (typeof localStorage !== 'undefined' ? hasAcceptedPrivacy() : false)
+  const privacyOk = opts.privacyAccepted ?? hasAcceptedPrivacy()
 
   if (shouldSkipReadyCheck(opts.lastBaseline, nowMs)) {
     return {

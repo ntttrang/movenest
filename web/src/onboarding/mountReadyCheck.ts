@@ -16,6 +16,14 @@ const PHASE_TITLE: Record<ReadyPhase, string> = {
   done: 'Go!',
 }
 
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
 export function mountReadyCheck(
   host: HTMLElement,
   opts: { onAcceptPrivacy?: () => void } = {},
@@ -28,13 +36,21 @@ export function mountReadyCheck(
   root.setAttribute('aria-labelledby', 'ready-check-title')
   host.appendChild(root)
 
+  let lastSig = ''
+
   const paint = (state: ReadyCheckState) => {
     if (state.phase === 'done') {
       root.hidden = true
+      lastSig = 'done'
       return
     }
     root.hidden = false
     const msg = state.message ?? state.messages[0] ?? ''
+    const sig = `${state.phase}|${msg}|${state.framingOk}|${state.stillSinceMs ?? ''}|${state.slots.map((s) => s.name).join(',')}`
+    // Avoid tearing down the privacy button (and other controls) every frame.
+    if (sig === lastSig) return
+    lastSig = sig
+
     if (state.phase === 'privacy') {
       root.innerHTML = `
         <div class="ready-card">
@@ -66,7 +82,7 @@ export function mountReadyCheck(
       <div class="ready-card ready-card-live">
         <p class="brand ready-brand">MoveNest</p>
         <h2 id="ready-check-title">${PHASE_TITLE[state.phase]}</h2>
-        <p class="ready-status" role="status" aria-live="polite">${msg}</p>
+        <p class="ready-status" role="status" aria-live="polite">${escapeHtml(msg)}</p>
         <ul class="ready-checklist" aria-label="Ready check progress">
           ${checks
             .map(
@@ -81,8 +97,8 @@ export function mountReadyCheck(
                 ${state.slots
                   .map(
                     (s) =>
-                      `<div class="ready-slot" style="--slot:${s.color}">
-                        <span class="ready-slot-name">${s.name}</span>
+                      `<div class="ready-slot" style="--slot:${escapeHtml(s.color)}">
+                        <span class="ready-slot-name">${escapeHtml(s.name)}</span>
                         <span class="ready-slot-meta">${s.slot === 0 ? 'Left · Kip' : 'Right · Pia'}</span>
                       </div>`,
                   )

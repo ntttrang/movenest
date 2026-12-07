@@ -873,7 +873,8 @@ body.play-compact .panels {
   display: grid;
   place-items: end center;
   padding: 1.25rem;
-  pointer-events: none;
+  /* Block clicks to play controls underneath while gating. */
+  pointer-events: auto;
   background: linear-gradient(
     180deg,
     rgba(10, 14, 28, 0.15) 0%,
