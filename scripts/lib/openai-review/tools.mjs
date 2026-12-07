@@ -5,7 +5,6 @@ import {
   existsSync,
 } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { join } from 'node:path'
 import { resolveRepoPath, truncateText, redactSecrets } from './paths.mjs'
 
 export const DEFAULT_TOOL_CAPS = Object.freeze({
@@ -15,6 +14,7 @@ export const DEFAULT_TOOL_CAPS = Object.freeze({
   maxListEntries: 200,
   maxDiffChars: 40_000,
   maxDocChars: 20_000,
+  maxEvidenceChars: 12_000,
 })
 
 export const TOOL_DEFINITIONS = [
@@ -111,10 +111,12 @@ export function createToolRunner(opts) {
   const evidence = []
 
   function record(name, args, result) {
+    const text = typeof result === 'string' ? result : String(result)
     evidence.push({
       tool: name,
       args,
-      preview: typeof result === 'string' ? result.slice(0, 500) : String(result).slice(0, 500),
+      preview: text.slice(0, 500),
+      output: text.slice(0, caps.maxEvidenceChars),
     })
   }
 
@@ -231,9 +233,12 @@ export function createToolRunner(opts) {
   }
 
   function read_doc({ section }) {
-    const docPath = join(root, 'docs', 'ROADMAP-PARITY.md')
-    if (!existsSync(docPath)) return 'ERROR: docs/ROADMAP-PARITY.md missing'
-    const text = readFileSync(docPath, 'utf8')
+    const resolved = resolveRepoPath(root, 'docs/ROADMAP-PARITY.md')
+    if (!resolved.ok) return `ERROR: ${resolved.error}`
+    if (!existsSync(resolved.abs) || !statSync(resolved.abs).isFile()) {
+      return 'ERROR: docs/ROADMAP-PARITY.md missing'
+    }
+    const text = readFileSync(resolved.abs, 'utf8')
     const needle = String(section || '').trim().toLowerCase()
     let slice = text
     if (needle === 'decisions' || needle.includes('decision')) {

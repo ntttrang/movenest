@@ -12,12 +12,27 @@ export const BLOCKED_PATH_SEGMENTS = new Set([
 
 /** Block secret *material* files — not source like secrets.ts / getCredentials.ts. */
 const BLOCKED_BASENAME_REGEXES = [
-  /^\.env(\..+)?$/i,
+  /^\.env(\.(?!(example|sample|template)$).+)?$/i,
   /secret.*\.(json|ya?ml|txt|env)$/i,
   /^credentials(\.json)?$/i,
-  /id_rsa/i,
-  /\.pem$/i,
+  /id_(rsa|dsa|ecdsa|ed25519)/i,
+  /\.(pem|key|p12|pfx|keystore|jks)$/i,
+  /^\.(npmrc|netrc|pgpass)$/i,
 ]
+
+/**
+ * True when a repo-relative path names secret material (checked lexically,
+ * without touching the filesystem). Used to withhold such patches from the model.
+ * @param {string} rel
+ */
+export function isSecretMaterialPath(rel) {
+  const parts = String(rel ?? '')
+    .split(/[/\\]/)
+    .filter(Boolean)
+  return parts.some(
+    (p) => BLOCKED_PATH_SEGMENTS.has(p) || BLOCKED_BASENAME_REGEXES.some((re) => re.test(p)),
+  )
+}
 
 function pathPartsBlocked(parts) {
   for (const part of parts) {
@@ -152,7 +167,9 @@ export function fenceFor(body) {
 }
 
 export function escapePathForMarkdown(path) {
-  return String(path || '').replace(/`/g, "'")
+  return String(path || '')
+    .replace(/[`<>\r\n]/g, "'")
+    .slice(0, 200)
 }
 
 /**

@@ -5,7 +5,6 @@
  * Tool loop → self-check → CodeRabbit-style summary comment + COMMENT review
  * with inline notes on changed lines.
  */
-import { randomUUID } from 'node:crypto'
 import { dirname, join, extname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createOpenAIClient } from './lib/openai-review/client.mjs'
@@ -13,9 +12,30 @@ import { createToolRunner } from './lib/openai-review/tools.mjs'
 import {
   runAgentLoop,
   normalizeReasoningEffort,
+  DEFAULT_MAX_STEPS,
+  DEFAULT_MAX_TOKENS,
+  DEFAULT_REASONING,
 } from './lib/openai-review/agent.mjs'
-import { pathGuidanceForFiles } from './lib/openai-review/path-guidance.mjs'
-import { runSelfCheck } from './lib/openai-review/self-check.mjs'
+import {
+  loadPathInstructions,
+  pathGuidanceForFiles,
+} from './lib/openai-review/path-guidance.mjs'
+import {
+  runSelfCheck,
+  DEFAULT_VERIFY_REASONING,
+  DEFAULT_VERIFY_STEPS,
+} from './lib/openai-review/self-check.mjs'
+import {
+  newUntrustedTag,
+  wrapUntrusted,
+  truncatePrBody,
+} from './lib/openai-review/untrusted.mjs'
+import {
+  isLockfilePath,
+  summarizeLockfilePatch,
+} from './lib/openai-review/lockfile.mjs'
+import { isSecretMaterialPath, redactSecrets } from './lib/openai-review/paths.mjs'
+import { loadChecksSummary } from './lib/openai-review/checks-summary.mjs'
 import {
   COMMENT_MARKER,
   renderFailureComment,
@@ -28,7 +48,7 @@ import {
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_ROOT = join(__dirname, '..')
-const DEFAULT_MODEL = 'gpt-6.1-terra'
+export const DEFAULT_MODEL = 'gpt-6.2-sol'
 const DEFAULT_MAX_DIFF_CHARS = 100_000
 
 const EXCLUDE_PATH_REGEXES = [
@@ -73,27 +93,7 @@ export function fail(message) {
   process.exit(1)
 }
 
-/** Cap author-controlled PR body so the investigate budget stays for tools. */
-export function truncatePrBody(body, maxChars = 4_000) {
-  const text = String(body ?? '')
-  if (text.length <= maxChars) return text
-  return `${text.slice(0, maxChars)}\n… truncated ${text.length - maxChars} chars from PR body`
-}
-
-/**
- * Fence untrusted text with a per-run nonce so authors cannot close the fence early.
- * @param {string} label
- * @param {string} content
- * @param {string} [tag]
- */
-export function wrapUntrusted(label, content, tag = randomUUID()) {
-  const safe = String(content ?? '').split(tag).join('[stripped]')
-  return [
-    `<untrusted id="${tag}" label="${label}">`,
-    safe,
-    `</untrusted id="${tag}">`,
-  ].join('\n')
-}
+export { wrapUntrusted, truncatePrBody }
 
 function requiredEnv(name) {
   const value = process.env[name]
@@ -157,21 +157,44 @@ export function buildDiffMap(files, maxChars) {
   /** @type {Map<string, string>} */
   const patches = new Map()
   const skipped = []
+  /** @type {Array<{ file: string, reason: string }>} */
+  const skippedFiles = []
+  /** @type {string[]} */
+  const withheldFiles = []
   let used = 0
   let truncated = false
   const summaryLines = []
 
+  const skip = (file, reason, label = reason) => {
+    skipped.push(`${file} (${label})`)
+    skippedFiles.push({ file, reason })
+  }
+
   for (const file of files) {
     const path = file.filename
+    const stat = `${file.status}, +${file.additions}/-${file.deletions}`
+
+    if (isLockfilePath(path)) {
+      summaryLines.push(`- ${path} (lockfile, ${stat})`)
+      patches.set(path, summarizeLockfilePatch(path, file.patch, file))
+      skip(path, 'lockfile: summarized diff stat only', 'lockfile summary only')
+      continue
+    }
+    if (isSecretMaterialPath(path)) {
+      summaryLines.push(`- ${path} (${stat}, secret-like path; content withheld)`)
+      withheldFiles.push(path)
+      skip(path, 'secret-like path: content withheld from the model', 'secret-like path; content withheld')
+      continue
+    }
     if (shouldExcludePath(path)) {
-      skipped.push(`${path} (excluded)`)
+      skip(path, 'generated/binary/vendored', 'excluded')
       continue
     }
     summaryLines.push(
-      `- ${path} (${file.status}, +${file.additions}/-${file.deletions}${file.patch ? '' : ', no patch'})`,
+      `- ${path} (${stat}${file.patch ? '' : ', no patch'})`,
     )
     if (!file.patch) {
-      skipped.push(`${path} (no textual patch)`)
+      skip(path, 'no textual patch (binary or too large)', 'no textual patch')
       continue
     }
     if (used + file.patch.length > maxChars) {
@@ -184,7 +207,15 @@ export function buildDiffMap(files, maxChars) {
     used += file.patch.length
   }
 
-  return { patches, skipped, truncated, used, summary: summaryLines.join('\n') }
+  return {
+    patches,
+    skipped,
+    skippedFiles,
+    withheldFiles,
+    truncated,
+    used,
+    summary: summaryLines.join('\n'),
+  }
 }
 
 /**
@@ -198,19 +229,33 @@ export async function runReview(opts) {
     files,
     model,
     maxDiffChars,
-    maxSteps,
+    maxSteps = DEFAULT_MAX_STEPS,
     maxWallMs,
-    maxTotalTokens,
+    maxTotalTokens = DEFAULT_MAX_TOKENS,
     minConfidence,
-    reasoningEffort,
+    reasoningEffort = DEFAULT_REASONING,
+    verifyReasoningEffort = DEFAULT_VERIFY_REASONING,
+    maxVerifySteps = DEFAULT_VERIFY_STEPS,
+    guidanceConfigPath,
+    checksSummaryFile,
   } = opts
 
-  const { patches, skipped, truncated, summary } = buildDiffMap(files, maxDiffChars)
+  const { patches, skipped, skippedFiles, withheldFiles, truncated, summary } = buildDiffMap(
+    files,
+    maxDiffChars,
+  )
   const tools = createToolRunner({ root, filePatches: patches })
+  const verifyTools = createToolRunner({ root, filePatches: patches })
   const changedFiles = files.map((f) => f.filename)
-  const pathGuidance = pathGuidanceForFiles(changedFiles)
+  const pathGuidance = pathGuidanceForFiles(
+    changedFiles,
+    loadPathInstructions(guidanceConfigPath || join(DEFAULT_ROOT, '.coderabbit.yaml')),
+  )
+  const checks = loadChecksSummary(checksSummaryFile)
 
-  const untrustedTag = randomUUID()
+  // One crypto-random marker fences every piece of untrusted text in this run:
+  // PR body, diff summaries, every tool result, CI output, and the draft handed to the verifier.
+  const untrustedTag = newUntrustedTag()
   const untrustedBlob = [
     `# PR #${pr.number}: ${pr.title}`,
     '',
@@ -229,6 +274,13 @@ export async function runReview(opts) {
 
   const input = [
     wrapUntrusted('pr', untrustedBlob, untrustedTag),
+    ...(checks.text
+      ? [
+          '',
+          'Typecheck / related-test results from a separate no-secret CI job (untrusted, may be incomplete):',
+          wrapUntrusted('ci-results', checks.text, untrustedTag),
+        ]
+      : []),
     '',
     'Use tools to inspect files and docs/ROADMAP-PARITY.md before reporting findings.',
     'When citing a finding, prefer a line number that appears on the RIGHT side of the file diff.',
@@ -242,6 +294,8 @@ export async function runReview(opts) {
     input,
     pathGuidance,
     changedFiles,
+    skippedFiles,
+    untrustedTag,
     reasoningEffort,
     maxSteps,
     maxWallMs,
@@ -257,17 +311,25 @@ export async function runReview(opts) {
     changedFiles,
     root,
     minConfidence,
-    reasoningEffort: 'medium',
+    reasoningEffort: verifyReasoningEffort,
+    maxVerifySteps,
+    patches,
+    tools: verifyTools,
+    untrustedTag,
+    checksSummary: checks.text,
   })
 
   const inputTokens =
     Number(agent.inputTokens || 0) + Number(checked.usage?.input_tokens || 0)
   const outputTokens =
     Number(agent.outputTokens || 0) + Number(checked.usage?.output_tokens || 0)
-  const totalTokens = agent.totalTokens + Number(checked.usage?.total_tokens || 0)
+  const cachedTokens =
+    Number(agent.cachedTokens || 0) + Number(checked.usage?.cached_tokens || 0)
+  const totalTokens = inputTokens + outputTokens || agent.totalTokens
   const estimatedCostUsd = estimateCostUsd(model, {
     input_tokens: inputTokens || Math.round(totalTokens * 0.7),
     output_tokens: outputTokens || Math.round(totalTokens * 0.3),
+    cached_tokens: cachedTokens,
   })
 
   return {
@@ -277,27 +339,47 @@ export async function runReview(opts) {
     estimatedCostUsd,
     meta: {
       model,
+      reasoningEffort,
       headSha: pr.head?.sha,
       stoppedReason: agent.stoppedReason,
       stoppedNote: checked.stoppedNote,
       stepsUsed: agent.stepsUsed,
       toolCalls: agent.toolCalls,
+      verifySteps: checked.verifySteps,
+      verifyToolCalls: checked.verifyToolCalls,
       inputTokens: inputTokens || undefined,
       outputTokens: outputTokens || undefined,
+      cachedTokens: cachedTokens || undefined,
       totalTokens,
       estimatedCostUsd,
       truncatedDiff: truncated,
       coverage: agent.coverage,
       hypotheses: checked.hypotheses,
       evidence: agent.evidence,
+      verifyEvidence: checked.verifyEvidence,
       reasoningSummaries: agent.reasoningSummaries,
       droppedFindings: checked.droppedFindings,
       relatedFindings: checked.relatedFindings,
+      withheldFiles,
+      checksHeadline: checks.headline,
     },
   }
 }
 
-async function main() {
+function reasoningFromEnv(name, fallback) {
+  const raw = process.env[name]?.trim()
+  if (!raw) return fallback
+  const effort = normalizeReasoningEffort(raw, fallback)
+  if (effort !== raw.toLowerCase()) {
+    notice(`Invalid ${name}=${raw}; falling back to ${effort}`)
+  }
+  return effort
+}
+
+/**
+ * @param {{ clientOptions?: Record<string, unknown> }} [deps] test seams (no network in unit tests)
+ */
+export async function main(deps = {}) {
   const apiKey = process.env.OPENAI_API_KEY
   if (!apiKey) {
     notice('OPENAI_API_KEY is not set; skipping OpenAI PR review (CI stays green).')
@@ -318,20 +400,19 @@ async function main() {
   const maxDiffChars =
     Number(process.env.MAX_DIFF_CHARS || DEFAULT_MAX_DIFF_CHARS) ||
     DEFAULT_MAX_DIFF_CHARS
-  const maxSteps = Number(process.env.OPENAI_REVIEW_MAX_STEPS || 15) || 15
-  const maxMinutes = Number(process.env.OPENAI_REVIEW_MAX_MINUTES || 8) || 8
+  const maxSteps =
+    Number(process.env.OPENAI_REVIEW_MAX_STEPS || DEFAULT_MAX_STEPS) || DEFAULT_MAX_STEPS
+  const maxMinutes = Number(process.env.OPENAI_REVIEW_MAX_MINUTES || 10) || 10
   const maxWallMs = maxMinutes * 60 * 1000
   const maxTotalTokens =
-    Number(process.env.OPENAI_REVIEW_MAX_TOKENS || 200_000) || 200_000
+    Number(process.env.OPENAI_REVIEW_MAX_TOKENS || DEFAULT_MAX_TOKENS) || DEFAULT_MAX_TOKENS
   const minConfidence =
     process.env.OPENAI_REVIEW_MIN_CONFIDENCE?.trim() || 'medium'
-  const rawReasoning = process.env.OPENAI_REVIEW_REASONING?.trim() || 'medium'
-  const reasoningEffort = normalizeReasoningEffort(rawReasoning, 'medium')
-  if (reasoningEffort !== rawReasoning.toLowerCase()) {
-    notice(
-      `Invalid OPENAI_REVIEW_REASONING=${rawReasoning}; falling back to ${reasoningEffort}`,
-    )
-  }
+  const reasoningEffort = reasoningFromEnv('OPENAI_REVIEW_REASONING', DEFAULT_REASONING)
+  const verifyReasoningEffort = reasoningFromEnv(
+    'OPENAI_REVIEW_VERIFY_REASONING',
+    DEFAULT_VERIFY_REASONING,
+  )
   const apiUrl = (process.env.GITHUB_API_URL || 'https://api.github.com').replace(
     /\/$/,
     '',
@@ -369,11 +450,7 @@ async function main() {
   }
 
   const files = await paginateFiles(owner, repo, prNumber, token, apiUrl)
-  const client = createOpenAIClient({
-    apiKey,
-    // Keep enough headroom inside the job for publish + retries.
-    // Per-call timeout / deadline are applied inside createResponse.
-  })
+  const client = createOpenAIClient({ apiKey, ...(deps.clientOptions || {}) })
 
   try {
     const result = await runReview({
@@ -388,6 +465,9 @@ async function main() {
       maxTotalTokens,
       minConfidence,
       reasoningEffort,
+      verifyReasoningEffort,
+      guidanceConfigPath: process.env.REVIEW_GUIDANCE_FILE?.trim() || undefined,
+      checksSummaryFile: process.env.CHECKS_SUMMARY_FILE?.trim() || undefined,
     })
 
     const fresh = await callGh(`/repos/${owner}/${repo}/pulls/${prNumber}`)
@@ -425,7 +505,7 @@ async function main() {
         body: renderFailureComment({
           model,
           headSha: reviewedHeadSha,
-          error: message,
+          error: redactSecrets(message),
         }),
         headSha: reviewedHeadSha,
         notice,

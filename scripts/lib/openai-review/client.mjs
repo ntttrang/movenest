@@ -28,11 +28,14 @@ export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-/** Exponential backoff with light jitter: ~2s, 4s, 8s… */
-export function backoffMs(attempt, baseMs = 2000) {
+/** Exponential backoff with up to +25% random jitter: ~2s, 4s, 8s… */
+export function backoffMs(attempt, baseMs = 2000, random = Math.random) {
   const exp = baseMs * 2 ** Math.max(0, attempt - 1)
-  return exp + Math.floor(Math.random() * 250)
+  return exp + Math.floor(random() * exp * 0.25)
 }
+
+/** Longest server-requested Retry-After we will honor (the call deadline still caps it). */
+export const MAX_RETRY_AFTER_MS = 60_000
 
 /**
  * @param {{ apiKey: string, fetchImpl?: typeof fetch, sleepImpl?: typeof sleep, now?: () => number }} opts
@@ -105,13 +108,18 @@ export function createOpenAIClient(opts) {
       }
 
       if (!res.ok) {
-        if (RETRYABLE_STATUS.has(res.status) && attempt < maxAttempts) {
+        if (
+          RETRYABLE_STATUS.has(res.status) &&
+          attempt < maxAttempts &&
+          remaining > 1_500
+        ) {
           const raHeader =
             typeof res.headers?.get === 'function'
               ? res.headers.get('retry-after')
               : null
           const ra = Number(raHeader) * 1000
-          const wait = Number.isFinite(ra) && ra > 0 ? ra : backoffMs(attempt)
+          const wait =
+            Number.isFinite(ra) && ra > 0 ? Math.min(ra, MAX_RETRY_AFTER_MS) : backoffMs(attempt)
           await sleepImpl(Math.min(wait, Math.max(0, remaining - 500)))
           continue
         }

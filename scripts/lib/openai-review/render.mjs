@@ -71,56 +71,67 @@ export function renderInlineComment({ finding, fingerprint }) {
 }
 
 /**
- * Top-level walkthrough / summary comment (upserted).
+ * Collapsed "How this review was done" block. Every string is sanitized and length-capped;
+ * it lists paths and short reasons only (never file contents).
  */
 export function renderHowThisReviewWasDone({
   stepsUsed,
   toolCalls,
+  verifySteps,
+  verifyToolCalls,
   coverage,
   hypotheses = [],
   evidence = [],
+  verifyEvidence = [],
   reasoningSummaries = [],
+  checksHeadline = '',
 }) {
   const covered = coverage?.covered || []
-  const missing = coverage?.missing || []
-  const changedCount = covered.length + missing.length
+  const missingDetail =
+    coverage?.missingDetail || (coverage?.missing || []).map((file) => ({ file, reason: 'not inspected' }))
+  const skipped = coverage?.skipped || []
+  const changedCount = covered.length + missingDetail.length + skipped.length
   const covLine = [
     ...covered.map((f) => `✅ \`${escapePathForMarkdown(f)}\``),
-    ...missing.map((f) => `⚠️ \`${escapePathForMarkdown(f)}\` (not inspected)`),
+    ...missingDetail.map(
+      (m) => `⚠️ \`${escapePathForMarkdown(m.file)}\` (not inspected: ${sanitizeProse(m.reason, 60)})`,
+    ),
+    ...skipped.map(
+      (s) => `⏭️ \`${escapePathForMarkdown(s.file)}\` (skipped: ${sanitizeProse(s.reason, 60)})`,
+    ),
   ]
-    .slice(0, 40)
+    .slice(0, 60)
     .join(' · ')
 
-  const hypLines = (hypotheses || [])
-    .slice(0, 20)
-    .map((h) => {
-      const status = String(h.status || '').toLowerCase()
-      const mark =
-        status === 'confirmed' ? '✅' : status === 'refuted' ? '❌' : '❔'
-      return `${mark} ${sanitizeProse(h.id || 'H?', 20)}: ${sanitizeProse(h.claim, 160)}`
-    })
+  const mark = (status) =>
+    status === 'confirmed' ? '✅ confirmed' : status === 'refuted' ? '❌ rejected' : '❔ inconclusive'
+  const hypLines = (hypotheses || []).slice(0, 20).map((h) => {
+    const status = String(h.status || '').toLowerCase()
+    const reason = h.evidence ? ` — ${sanitizeProse(oneLine(h.evidence), 140)}` : ''
+    return `${mark(status)} ${sanitizeProse(h.id || 'H?', 20)}: ${sanitizeProse(oneLine(h.claim), 160)}${reason}`
+  })
 
-  const trace = (evidence || [])
-    .slice(0, 25)
-    .map((e) => {
+  const traceOf = (list, limit, prefix = '') =>
+    (list || []).slice(0, limit).map((e) => {
       const args = e.args || {}
       const target = args.path || args.file || args.path_glob || args.pattern || ''
-      return `${sanitizeProse(e.tool, 40)}(${sanitizeProse(String(target), 80)})`
+      return `${prefix}${sanitizeProse(e.tool, 40)}(${sanitizeProse(oneLine(String(target)), 80)})`
     })
+  const trace = [...traceOf(evidence, 25), ...traceOf(verifyEvidence, 10, 'verify:')]
 
-  const reasonText = sanitizeProse(
-    (reasoningSummaries || []).join(' ').trim(),
-    1200,
-  )
+  const reasonText = sanitizeProse((reasoningSummaries || []).join(' ').trim(), 1200)
 
-  if (!covLine && !hypLines.length && !trace.length && !reasonText) return ''
+  if (!covLine && !hypLines.length && !trace.length && !reasonText && !checksHeadline) return ''
 
+  const verifyBit =
+    verifySteps != null ? ` · verifier ${verifySteps} steps/${verifyToolCalls ?? 0} tool calls` : ''
   return [
-    `<details><summary>How this review was done (${stepsUsed ?? '?'} steps · ${toolCalls ?? '?'} tool calls · ${covered.length}/${changedCount || '?'} changed files inspected)</summary>`,
+    `<details><summary>How this review was done (${stepsUsed ?? '?'} steps · ${toolCalls ?? '?'} tool calls${verifyBit} · ${covered.length}/${changedCount || '?'} changed files inspected)</summary>`,
     '',
     covLine ? `**Coverage:** ${covLine}` : '',
-    hypLines.length ? `**Hypotheses:** ${hypLines.join(' · ')}` : '',
+    hypLines.length ? `**Suspicions:**\n${hypLines.map((l) => `- ${l}`).join('\n')}` : '',
     trace.length ? `**Tool trace:** ${trace.join(' → ')}` : '',
+    checksHeadline ? `**CI evidence (untrusted):** ${sanitizeProse(oneLine(checksHeadline), 300)}` : '',
     reasonText ? `**Reasoning summary (truncated):** ${reasonText}` : '',
     '',
     '</details>',
@@ -129,6 +140,13 @@ export function renderHowThisReviewWasDone({
     .join('\n')
 }
 
+function oneLine(s) {
+  return String(s ?? '').replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * Top-level walkthrough / summary comment (upserted).
+ */
 export function renderSummaryComment(opts) {
   const {
     model,
@@ -146,7 +164,13 @@ export function renderSummaryComment(opts) {
     coverage,
     hypotheses = [],
     evidence = [],
+    verifyEvidence = [],
     reasoningSummaries = [],
+    reasoningEffort,
+    verifySteps,
+    verifyToolCalls,
+    checksHeadline = '',
+    withheldFiles = [],
     stoppedReason,
     stoppedNote,
     stepsUsed,
@@ -159,10 +183,8 @@ export function renderSummaryComment(opts) {
     inlinePosted = 0,
   } = opts
 
-  const counts = countBySeverity([
-    ...findings,
-    ...outsideFindings.map((o) => o.finding || o),
-  ])
+  // outsideFindings are findings that could not be anchored inline; they are already in `findings`.
+  const counts = countBySeverity(findings)
   const actionable =
     counts.critical + counts.high + counts.medium + counts.low
 
@@ -228,10 +250,14 @@ export function renderSummaryComment(opts) {
   const how = renderHowThisReviewWasDone({
     stepsUsed,
     toolCalls,
+    verifySteps,
+    verifyToolCalls,
     coverage,
     hypotheses,
     evidence,
+    verifyEvidence,
     reasoningSummaries,
+    checksHeadline,
   })
 
   const lines = [
@@ -264,13 +290,19 @@ export function renderSummaryComment(opts) {
     '',
     '### Outside diff range',
     outsideBlocks,
+    withheldFiles.length
+      ? `\n> Secret-like files changed (content withheld from the model, so not reviewed): ${withheldFiles
+          .slice(0, 10)
+          .map((f) => `\`${escapePathForMarkdown(f)}\``)
+          .join(', ')}. Check they hold no real secrets.`
+      : '',
     relatedBlocks,
     droppedBlock,
     how,
     '',
     '---',
-    `**Model:** \`${sanitizeProse(model, 80)}\` · **Head:** \`${headSha || 'unknown'}\`  `,
-    `**Steps:** ${stepsUsed} · **Tool calls:** ${toolCalls}  `,
+    `**Model:** \`${sanitizeProse(model, 80)}\`${reasoningEffort ? ` (effort \`${sanitizeProse(reasoningEffort, 20)}\`)` : ''} · **Head:** \`${headSha || 'unknown'}\`  `,
+    `**Steps:** ${stepsUsed} · **Tool calls:** ${toolCalls}${verifySteps != null ? ` · **Verifier:** ${verifySteps} steps / ${verifyToolCalls ?? 0} tool calls` : ''}  `,
     `**Tokens:** in ${inputTokens ?? '?'} / out ${outputTokens ?? '?'} / total ${totalTokens ?? '?'} · **Est. cost:** ${formatUsd(estimatedCostUsd)}  `,
     `**Stop:** ${sanitizeProse(stoppedReason, 40)}${stoppedNote ? ` — ${sanitizeProse(stoppedNote, 200)}` : ''}  `,
     truncatedDiff ? '_Diff map truncated; tools still inspected files._' : '',
