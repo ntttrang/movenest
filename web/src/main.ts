@@ -99,6 +99,14 @@ import { drawCountdownOverlay, drawFramingBanner } from './engine/draw'
 import { createIdentityTracker } from './engine/identity'
 import { checkFraming } from './engine/landmarks'
 import { PerfMonitor } from './engine/perf'
+/** Lazy Ready Check controller (loaded from onboarding/bootstrap). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ReadySession = {
+  getState: () => { baseline: { capturedAtMs: number } | null } | null
+  onFrame: (input: any) => boolean
+  handleKey: (key: string, code: string) => 'handled' | 'done' | 'ignore'
+  destroy: () => void
+}
 
 const MAX_PLAYERS = 2
 const DEMO_IMAGE = '/sample-pose.jpg'
@@ -167,11 +175,15 @@ let refreshChain: Promise<void> = Promise.resolve()
 let saveGen = 0
 let saveChain: Promise<void> = Promise.resolve()
 let shellActionsWired = false
+let sessionBaseline: { capturedAtMs: number } | null = null
+let readySession: ReadySession | null = null
 const identity = createIdentityTracker(MAX_PLAYERS)
 const perf = new PerfMonitor()
 
 function stopPlaySources(): void {
   stopLoop()
+  readySession?.destroy()
+  readySession = null
   stopStream(mediaStream)
   mediaStream = null
   stopDemo?.()
@@ -232,6 +244,40 @@ function wireFamilyPlayerControls(): void {
     })
   }
   void loadFamilyPlayers()
+}
+
+function startReadyCheckOrCountdown(): void {
+  readySession?.destroy()
+  readySession = null
+  const q = new URLSearchParams(location.search)
+  const force = q.get('ready') === '1'
+  if (
+    q.get('ready') === '0' ||
+    q.get('skipReady') === '1' ||
+    (!force && (fixtureCamera || fixtureName || stopDemo)) ||
+    !appRoot
+  ) {
+    beginCountdownThenActivity()
+    return
+  }
+  const host = appRoot
+  void import('./onboarding/bootstrap').then(async (m) => {
+    const r = await m.beginReadySession({
+      host,
+      choice: activityChoice,
+      familyPlayers,
+      activePlayerId,
+      lastBaseline: sessionBaseline as import('./engine/types').Baseline | null,
+      hasFixture: !!(fixtureCamera || fixtureName),
+      isDemo: !!stopDemo,
+    })
+    if (r.skipped) {
+      if (r.baseline) sessionBaseline = r.baseline
+      beginCountdownThenActivity()
+      return
+    }
+    readySession = r.session
+  })
 }
 
 function $(id: string): HTMLElement {
@@ -573,6 +619,34 @@ function onFrame(now: number): void {
     sessionPlayerCount = identity.slotCount
   }
 
+  // Ready Check gate (before countdown): framing → calibrate → raise hand.
+  if (readySession) {
+    drawSkeletons(
+      ctx,
+      canvas.width,
+      canvas.height,
+      screenPoses as Parameters<typeof drawSkeletons>[3],
+      [...connections],
+    )
+    const done = readySession.onFrame({
+      ctx,
+      width: canvas.width,
+      height: canvas.height,
+      video,
+      nowMs: timestampMs,
+      poses: poseList as import('./logic/angles').LandmarkLike[][],
+      isFixture: !!fixtureCamera,
+    })
+    if (done) {
+      sessionBaseline = readySession.getState()?.baseline ?? sessionBaseline
+      readySession.destroy()
+      readySession = null
+      beginCountdownThenActivity()
+    }
+    syncHud()
+    return
+  }
+
   // Countdown gate: freeze activity until Go!
   if (countdown.phase === 'running') {
     const prev = countdown.value
@@ -692,7 +766,7 @@ async function bindStream(
   lastTs = 0
   identity.reset()
   updateStatus('ready', fixtureCamera ? `Fixture camera: ${fixtureCamera.name}` : undefined)
-  beginCountdownThenActivity()
+  startReadyCheckOrCountdown()
   rafId = requestAnimationFrame(onFrame)
 }
 
@@ -1159,6 +1233,19 @@ async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
     if (appFrame && appFrame.playRoot.hidden) return
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
+    if (readySession) {
+      if (e.key === 'Enter' || e.code === 'Space') {
+        e.preventDefault()
+        const result = readySession.handleKey(e.key, e.code)
+        if (result === 'done') {
+          sessionBaseline = readySession.getState()?.baseline ?? sessionBaseline
+          readySession.destroy()
+          readySession = null
+          beginCountdownThenActivity()
+        }
+      }
+      return
+    }
     if (e.code === 'Space') {
       e.preventDefault()
       if (cameraStatus === 'ready') void resetActivity(true)
