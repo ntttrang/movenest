@@ -1,0 +1,92 @@
+# Second-opinion AI PR review via OpenAI Responses API (owner secret OPENAI_API_KEY).
+# Never uses pull_request_target. Fork PRs and drafts are skipped. Missing key → green skip.
+name: OpenAI PR review
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [main]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number to review
+        required: true
+        type: string
+
+concurrency:
+  group: openai-pr-review-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    if: >-
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.draft == false &&
+       github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request != null &&
+       contains(github.event.comment.body, '/ai-review') &&
+       github.event.comment.author_association == 'OWNER') ||
+      (github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check OPENAI_API_KEY
+        id: key
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "${OPENAI_API_KEY}" ]; then
+            echo "::notice::OPENAI_API_KEY is not set; skipping OpenAI PR review (CI stays green)."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Resolve PR number
+        if: steps.key.outputs.present == 'true'
+        id: pr
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_FROM_PULL: ${{ github.event.pull_request.number }}
+          PR_FROM_ISSUE: ${{ github.event.issue.number }}
+          PR_FROM_INPUT: ${{ inputs.pr_number }}
+        run: |
+          case "$EVENT_NAME" in
+            pull_request) echo "number=${PR_FROM_PULL}" >> "$GITHUB_OUTPUT" ;;
+            issue_comment) echo "number=${PR_FROM_ISSUE}" >> "$GITHUB_OUTPUT" ;;
+            workflow_dispatch)
+              if ! [[ "$PR_FROM_INPUT" =~ ^[0-9]+$ ]]; then
+                echo "::error::workflow_dispatch pr_number must be a positive integer"
+                exit 1
+              fi
+              echo "number=${PR_FROM_INPUT}" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::Unsupported event: $EVENT_NAME"
+              exit 1
+              ;;
+          esac
+
+      # Checkout the workflow ref only. The script reads PR diffs via the GitHub API
+      # and never executes untrusted PR code with the OpenAI secret.
+      - name: Checkout reviewer tooling
+        if: steps.key.outputs.present == 'true'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Run OpenAI PR review
+        if: steps.key.outputs.present == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_REVIEW_MODEL: ${{ vars.OPENAI_REVIEW_MODEL }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          MAX_DIFF_CHARS: '100000'
+        run: node scripts/openai-pr-review.mjs
