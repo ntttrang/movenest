@@ -120,6 +120,8 @@ let stopDemo: (() => void) | null = null
 let tracker: PoseTracker | null = null
 let fixtureCamera: FixtureCamera | null = null
 let fixtureOriginMs: number | null = null
+/** Wall-clock start of the current round; fixtures replay from their first frame at Go. */
+let fixtureRoundStartMs: number | null = null
 let rafId = 0
 let lastVideoTime = -1
 let lastTs = 0
@@ -324,6 +326,7 @@ async function persistSessionSnapshot(opts?: { keepalive?: boolean }): Promise<v
       )
     }
     await Promise.all(saves)
+    sessionStartedAt = null
     if (debugRecord && snapshot && !opts?.keepalive) {
       downloadRecordingSnapshot()
     }
@@ -354,6 +357,9 @@ async function resetActivity(save = false): Promise<void> {
   if (save) await persistSessionSnapshot()
   hideRoundSummary(appRoot ?? document.body)
   beginCountdownThenActivity()
+  if (!rafId && cameraStatus === 'ready' && mediaStream) {
+    rafId = requestAnimationFrame(onFrame)
+  }
 }
 
 function speakCueFromHud(): void {
@@ -407,7 +413,7 @@ function onFrame(now: number): void {
 
   if (fixtureCamera) {
     if (fixtureOriginMs == null) fixtureOriginMs = wallTs
-    const fixtureT = (wallTs - fixtureOriginMs) * timeScale
+    const fixtureT = (wallTs - (fixtureRoundStartMs ?? fixtureOriginMs)) * timeScale
     // Fixture landmarks are already in screen-ish normalized space (front view).
     screenPoses = fixtureCamera.posesAt(fixtureT)
     connections = fixtureCamera.connections
@@ -457,6 +463,7 @@ function onFrame(now: number): void {
     if (pendingStartAfterCountdown) {
       pendingStartAfterCountdown = false
       countdown = idleCountdown()
+      if (fixtureCamera) fixtureRoundStartMs = wallTs
       // Re-lock slots at the moment play starts.
       if (screenPoses.length > 0) identity.lock(screenPoses)
       void startActivity(timestampMs).then(() => {
@@ -537,6 +544,7 @@ async function bindStream(
   mediaStream = stream
   fixtureCamera = opts.fixture ?? null
   fixtureOriginMs = null
+  fixtureRoundStartMs = null
 
   const video = $('video') as HTMLVideoElement
   video.srcObject = stream

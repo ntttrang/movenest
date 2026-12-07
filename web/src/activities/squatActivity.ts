@@ -8,10 +8,14 @@ import { checkFraming, poseMetrics } from '../engine/landmarks'
 import { PLAYER_COLORS } from '../pose/drawSkeleton'
 import {
   createSquatCounterState,
+  DEFAULT_SQUAT_CONFIG,
   updateSquatCounter,
   type SquatCounterState,
 } from '../logic/squatCounter'
 import type { ActivityModule, LandmarkLike } from './types'
+
+/** Hip drop (torso lengths) the counter needs; the on-canvas rule line and gauge use the same value. */
+export const SQUAT_RULE_DEPTH_TORSOS = DEFAULT_SQUAT_CONFIG.downDepthTorsos
 
 export interface SquatActivityState {
   players: SquatCounterState[]
@@ -86,7 +90,7 @@ export const squatActivity: ActivityModule<SquatActivityState> = {
 
       const m = poseMetrics(pose)
       if (p.baselineHipY !== null && m.torsoLength) {
-        const targetY = p.baselineHipY + 0.28 * m.torsoLength
+        const targetY = p.baselineHipY + SQUAT_RULE_DEPTH_TORSOS * m.torsoLength
         drawRuleLine(ctx, targetY * height, width, color, {
           dash: [14, 10],
           alpha: 0.7,
@@ -103,7 +107,7 @@ export const squatActivity: ActivityModule<SquatActivityState> = {
       }
 
       const depth01 =
-        p.depthTorsos === null ? 0 : Math.min(1, Math.max(0, p.depthTorsos / 0.28))
+        p.depthTorsos === null ? 0 : Math.min(1, Math.max(0, p.depthTorsos / SQUAT_RULE_DEPTH_TORSOS))
       const gaugeX = 0.08 + i * 0.06
       drawProgressGauge(ctx, gaugeX, depth01, width, height, color)
     }
