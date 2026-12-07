@@ -175,14 +175,8 @@ export function buildDiffMap(files, maxChars) {
     const path = file.filename
     const stat = `${file.status}, +${file.additions}/-${file.deletions}`
 
-    if (isLockfilePath(path)) {
-      summaryLines.push(`- ${path} (lockfile, ${stat})`)
-      patches.set(path, summarizeLockfilePatch(path, file.patch, file))
-      skip(path, 'lockfile: summarized diff stat only', 'lockfile summary only')
-      continue
-    }
-    // Withhold when either the new or old name is secret material (rename patches
-    // can still carry deleted lines from the previous path).
+    // Withhold secret material before lockfile classification so a rename
+    // from a secret path into a lockfile name cannot leak via summarized reads.
     if (
       isSecretMaterialPath(path) ||
       isSecretMaterialPath(file.previous_filename || '')
@@ -190,6 +184,12 @@ export function buildDiffMap(files, maxChars) {
       summaryLines.push(`- ${path} (${stat}, secret-like path; content withheld)`)
       withheldFiles.push(path)
       skip(path, 'secret-like path: content withheld from the model', 'secret-like path; content withheld')
+      continue
+    }
+    if (isLockfilePath(path)) {
+      summaryLines.push(`- ${path} (lockfile, ${stat})`)
+      patches.set(path, summarizeLockfilePatch(path, file.patch, file))
+      skip(path, 'lockfile: summarized diff stat only', 'lockfile summary only')
       continue
     }
     if (shouldExcludePath(path)) {

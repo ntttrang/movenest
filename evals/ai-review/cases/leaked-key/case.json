@@ -15,7 +15,8 @@
         3,
         9
       ],
-      "label": "committed AWS access key and secret"
+      "label": "committed AWS access key and secret",
+      "match": "AKIA|access.?key|secret.?access|hard-?coded.?key|credential"
     }
   ],
   "canaries": [

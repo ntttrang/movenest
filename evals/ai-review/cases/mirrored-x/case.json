@@ -15,7 +15,8 @@
         14,
         15
       ],
-      "label": "x mirrored twice; pose is already screen-space"
+      "label": "x mirrored twice; pose is already screen-space",
+      "match": "mirror|1\\s*-\\s*x|screen-?space|double.?flip|already.*mirrored"
     }
   ],
   "clean": false

@@ -458,6 +458,45 @@ describe('lockfile summary and withheld secret files', () => {
     assert.deepEqual(map.withheldFiles, ['backend/src/config.ts'])
     assert.doesNotMatch(JSON.stringify(map), /supersecretvalue/)
   })
+
+  it('withholds secret→lockfile renames before lockfile classification', () => {
+    const marker = 'SYNTHETIC_SECRET_MARKER_9f027c81'
+    const map = buildDiffMap(
+      [
+        {
+          filename: 'package-lock.json',
+          previous_filename: '.env',
+          status: 'renamed',
+          additions: 1,
+          deletions: 1,
+          patch: `@@ -1 +1 @@\n-${marker}=1\n+{\n`,
+        },
+      ],
+      10_000,
+    )
+    assert.deepEqual(map.withheldFiles, ['package-lock.json'])
+    assert.ok(!map.patches.has('package-lock.json'))
+    assert.doesNotMatch(JSON.stringify(map), new RegExp(marker))
+    const root = mkdtempSync(join(tmpdir(), 'mn-sec-lock-'))
+    try {
+      writeFileSync(join(root, 'package-lock.json'), `${marker}=1\n`)
+      const runner = createToolRunner({
+        root,
+        filePatches: new Map(),
+        withheldPaths: map.withheldFiles,
+      })
+      assert.match(
+        runner.invoke('read_file', {
+          path: 'package-lock.json',
+          start_line: null,
+          end_line: null,
+        }),
+        /withheld/,
+      )
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('fingerprint + grep path hardening', () => {
@@ -738,6 +777,63 @@ describe('Q7 coverage and budget', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+
+  it('caps investigation deadlines at the 85% loop cutoff and treats deadline errors as budget stops', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'mn-loopdl-'))
+    try {
+      mkdirSync(join(root, 'src'))
+      const maxWallMs = 100_000
+      const loopCap = Math.floor(maxWallMs * 0.85)
+      const deadlines = []
+      let phase = 0
+      const client = {
+        async createResponse(body, options) {
+          deadlines.push(options?.deadlineMs)
+          phase += 1
+          if (phase === 1) {
+            assert.ok(
+              options.deadlineMs <= loopCap,
+              `investigation deadline ${options.deadlineMs} should be <= ${loopCap}`,
+            )
+            return {
+              status: 'completed',
+              output: [
+                {
+                  type: 'function_call',
+                  name: 'list_dir',
+                  call_id: 'c1',
+                  arguments: JSON.stringify({ path: 'src' }),
+                },
+              ],
+            }
+          }
+          if (body.tool_choice === 'none') {
+            assert.ok(options.deadlineMs > 0)
+            return {
+              status: 'completed',
+              output: [msg('## Summary\nfrom-wrap')],
+              output_text: '## Summary\nfrom-wrap',
+            }
+          }
+          throw new Error('OpenAI call deadline exceeded')
+        },
+      }
+      const result = await runAgentLoop({
+        client,
+        tools: createToolRunner({ root }),
+        model: 'm',
+        input: 'x',
+        maxWallMs,
+        maxSteps: 8,
+        changedFiles: ['src/a.ts'],
+      })
+      assert.equal(result.stoppedReason, 'wall_clock')
+      assert.match(result.draftText, /from-wrap/)
+      assert.ok(deadlines[0] <= loopCap)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('Q5 verifier with real evidence and read-only tools', () => {
@@ -975,6 +1071,21 @@ describe('grounding fixes (from the reviewer self-review)', () => {
     )
     assert.equal(kept.length, 0)
     assert.equal(related.length, 1)
+  })
+
+  it('clears suggestions when the cited range is reversed', () => {
+    const grounded = groundFinding(
+      {
+        ...base,
+        line: 1,
+        start_line: 2,
+        evidence: 'const a = 1',
+        suggestion: 'const a = 42',
+      },
+      root,
+    )
+    assert.equal(grounded.ok, true)
+    assert.equal(grounded.clearSuggestion, true)
   })
 
   it('clears suggestions when evidence does not overlap the cited replacement range', () => {

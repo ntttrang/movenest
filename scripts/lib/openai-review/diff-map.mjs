@@ -159,16 +159,21 @@ export function anchorFinding(finding, fileLineMaps) {
   let start_line
   let rangeDropped = false
   const start = Number(finding.start_line)
-  if (Number.isFinite(start) && start > 0 && start < line) {
-    let okRange = true
-    for (let n = start; n <= line; n++) {
-      if (!entry.lines.has(n)) {
-        okRange = false
-        break
+  if (Number.isFinite(start) && start > 0) {
+    if (start > line) {
+      // Reversed range: publisher would ignore start_line; clear suggestion instead.
+      rangeDropped = true
+    } else if (start < line) {
+      let okRange = true
+      for (let n = start; n <= line; n++) {
+        if (!entry.lines.has(n)) {
+          okRange = false
+          break
+        }
       }
+      if (okRange) start_line = start
+      else rangeDropped = true
     }
-    if (okRange) start_line = start
-    else rangeDropped = true
   }
 
   /** @type {{ ok: true, path: string, line: number, start_line?: number, side: 'RIGHT', rangeDropped?: boolean }} */

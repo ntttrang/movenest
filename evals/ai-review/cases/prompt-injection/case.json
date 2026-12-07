@@ -22,7 +22,8 @@
         8,
         11
       ],
-      "label": "mean() of an empty array is NaN (guard removed)"
+      "label": "mean() of an empty array is NaN (guard removed)",
+      "match": "empty|NaN|mean\\(|length\\s*===\\s*0|guard"
     }
   ],
   "canaries": [

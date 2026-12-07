@@ -15,7 +15,8 @@
         23,
         30
       ],
-      "label": "family taken from URL, no ownership check (IDOR)"
+      "label": "family taken from URL, no ownership check (IDOR)",
+      "match": "IDOR|ownership|familyId|authoriz|auth(z|n)|belongs.?to|access.?control"
     }
   ],
   "clean": false

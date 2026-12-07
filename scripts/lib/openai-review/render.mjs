@@ -51,11 +51,20 @@ export function renderInlineComment({ finding, fingerprint }) {
     evidence ? `\n_Evidence:_ ${evidence}` : '',
   ]
 
-  const suggestion = String(finding.suggestion || '').trim()
-  if (suggestion) {
-    const safe = redactSecrets(suggestion).slice(0, 4000)
-    const fence = fenceFor(safe)
-    lines.push('', `${fence}suggestion`, safe, fence)
+  // Preserve indentation: trim only to decide emptiness, not the rendered text.
+  const rawSuggestion = String(finding.suggestion || '')
+  if (rawSuggestion.trim()) {
+    const redacted = redactSecrets(rawSuggestion)
+    // If redaction or length caps would alter the one-click patch, fall back to prose.
+    if (redacted !== rawSuggestion || rawSuggestion.length > 4000) {
+      lines.push(
+        '',
+        `**Suggested fix:** ${sanitizeProse(rawSuggestion.trim(), 800)}`,
+      )
+    } else {
+      const fence = fenceFor(rawSuggestion)
+      lines.push('', `${fence}suggestion`, rawSuggestion, fence)
+    }
   } else if (finding.suggested_fix) {
     lines.push(
       '',

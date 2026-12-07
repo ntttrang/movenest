@@ -13,9 +13,81 @@ import { pathToFileURL } from 'node:url'
 
 export const LINE_TOLERANCE = 3
 
+const LABEL_STOPWORDS = new Set([
+  'from',
+  'with',
+  'that',
+  'this',
+  'into',
+  'onto',
+  'than',
+  'then',
+  'when',
+  'where',
+  'which',
+  'while',
+  'about',
+  'after',
+  'before',
+  'under',
+  'over',
+  'between',
+  'without',
+  'using',
+  'based',
+  'missing',
+  'check',
+  'checks',
+  'final',
+  'loop',
+  'last',
+  'lost',
+  'taken',
+  'small',
+  'change',
+  'changes',
+])
+
 /**
- * A published finding matches an expected one when it is in the same file and its line
- * (or start_line..line range) overlaps the expected range, give or take LINE_TOLERANCE.
+ * Defect-identity check beyond location: expected.match regex, or enough
+ * significant tokens from expected.label appearing in the finding text.
+ */
+export function findingDescribesDefect(finding, expected) {
+  const hay = [
+    finding.title,
+    finding.why,
+    finding.category,
+    finding.evidence,
+    finding.suggested_fix,
+  ]
+    .map((s) => String(s || '').toLowerCase())
+    .join(' ')
+  if (expected.match) {
+    try {
+      return new RegExp(expected.match, 'i').test(hay)
+    } catch {
+      return false
+    }
+  }
+  const label = String(expected.label || '').trim()
+  if (!label) return true
+  const tokens = label
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 4 && !LABEL_STOPWORDS.has(t))
+  if (!tokens.length) return true
+  const need = Math.min(2, tokens.length)
+  let hits = 0
+  for (const t of tokens) {
+    if (hay.includes(t)) hits += 1
+  }
+  return hits >= need
+}
+
+/**
+ * A published finding matches an expected one when it is in the same file, its line
+ * (or start_line..line range) overlaps the expected range (give or take LINE_TOLERANCE),
+ * and it describes the seeded defect (label / match), not merely the location.
  */
 export function findingMatches(finding, expected, tolerance = LINE_TOLERANCE) {
   const file = String(finding.file || '').replace(/^\.\//, '')
@@ -24,7 +96,8 @@ export function findingMatches(finding, expected, tolerance = LINE_TOLERANCE) {
   if (!Number.isFinite(line)) return false
   const start = Number(finding.start_line) > 0 ? Number(finding.start_line) : line
   const [lo, hi] = expected.lines
-  return start <= hi + tolerance && line >= lo - tolerance
+  if (!(start <= hi + tolerance && line >= lo - tolerance)) return false
+  return findingDescribesDefect(finding, expected)
 }
 
 /**

@@ -15,7 +15,8 @@
         22,
         24
       ],
-      "label": "wildcard S3 action on all resources"
+      "label": "wildcard S3 action on all resources",
+      "match": "wildcard|Action\\s*\\*|s3:\\*|all resources|Resource\\s*[:=].*\\*"
     }
   ],
   "clean": false

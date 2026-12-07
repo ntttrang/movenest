@@ -15,7 +15,8 @@
         16,
         17
       ],
-      "label": "loop skips the final frame so the last rep is lost"
+      "label": "loop skips the final frame so the last rep is lost",
+      "match": "off-?by-?one|i\\s*<\\s*|skips?|final frame|last (rep|frame|iteration)"
     }
   ],
   "clean": false

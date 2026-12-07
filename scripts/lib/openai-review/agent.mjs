@@ -219,9 +219,13 @@ export async function runAgentLoop(opts) {
     }
   }
 
-  const callOptions = () => ({
-    deadlineMs: Math.max(5_000, maxWallMs - (now() - started)),
-  })
+  /** Investigation calls stay within the 85% loop cutoff; wrap-up uses the reserve. */
+  const callOptions = (phase = 'loop') => {
+    const remainingOverall = Math.max(1_000, maxWallMs - (now() - started))
+    if (phase === 'wrap') return { deadlineMs: remainingOverall }
+    const remainingLoop = Math.max(1_000, loopWallMs - (now() - started))
+    return { deadlineMs: Math.min(remainingOverall, remainingLoop) }
+  }
 
   while (stepsUsed < maxSteps) {
     if (now() - started > loopWallMs) {
@@ -234,7 +238,15 @@ export async function runAgentLoop(opts) {
     }
 
     stepsUsed += 1
-    lastResponse = await client.createResponse(baseBody(), callOptions())
+    try {
+      lastResponse = await client.createResponse(baseBody(), callOptions('loop'))
+    } catch (err) {
+      if (/deadline/i.test(String(err?.message || err))) {
+        stoppedReason = 'wall_clock'
+        break
+      }
+      throw err
+    }
     addUsage(lastResponse)
 
     history.push(...(lastResponse.output ?? []))
@@ -282,15 +294,20 @@ export async function runAgentLoop(opts) {
         content:
           'Budget exhausted or step limit reached. Using only verified tool evidence so far, write the draft Markdown report now (include Coverage listing every file you did not inspect, and Hypotheses). Do not call tools.',
       })
-      const wrap = await client.createResponse(
-        baseBody({ tool_choice: 'none' }),
-        callOptions(),
-      )
-      stepsUsed += 1
-      addUsage(wrap)
-      history.push(...(wrap.output ?? []))
-      draftText = extractOutputText(wrap) || draftText
-      lastResponse = wrap
+      try {
+        const wrap = await client.createResponse(
+          baseBody({ tool_choice: 'none' }),
+          callOptions('wrap'),
+        )
+        stepsUsed += 1
+        addUsage(wrap)
+        history.push(...(wrap.output ?? []))
+        draftText = extractOutputText(wrap) || draftText
+        lastResponse = wrap
+      } catch (err) {
+        if (!/deadline/i.test(String(err?.message || err))) throw err
+        // Keep whatever draft/evidence we already have.
+      }
     }
   }
 

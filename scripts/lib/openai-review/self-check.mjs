@@ -278,12 +278,20 @@ export function groundFinding(finding, root, patches) {
 
   // Replacement suggestions must quote evidence inside the exact cited range
   // (the lines the publisher will replace) — not merely adjacent context.
+  // Range validation matches the publisher: start_line must be <= line.
   const hasSuggestion = Boolean(String(finding.suggestion || '').trim())
   if (hasSuggestion && fileLines && Number.isFinite(line) && line > 0) {
     const startRaw = Number(finding.start_line)
-    const rangeStart = Number.isFinite(startRaw) && startRaw > 0 ? startRaw : line
-    const from = Math.min(rangeStart, line)
-    const to = Math.max(rangeStart, line)
+    const hasStart = Number.isFinite(startRaw) && startRaw > 0
+    if (hasStart && startRaw > line) {
+      return {
+        ok: true,
+        clearSuggestion: true,
+        reason: 'cited replacement range is reversed',
+      }
+    }
+    const from = hasStart ? startRaw : line
+    const to = line
     if (from < 1 || to > fileLines.length || from > to) {
       return {
         ok: true,

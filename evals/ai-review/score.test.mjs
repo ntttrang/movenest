@@ -46,6 +46,39 @@ describe('eval scoring', () => {
     )
   })
 
+  it('requires defect identity, not just the correct line', () => {
+    const expected = {
+      file: 'backend/src/api/router.ts',
+      lines: [23, 30],
+      match: 'IDOR|ownership|familyId',
+      label: 'family taken from URL, no ownership check (IDOR)',
+    }
+    assert.equal(
+      findingMatches(
+        {
+          file: 'backend/src/api/router.ts',
+          line: 25,
+          title: 'Missing ownership check (IDOR)',
+          why: 'familyId from URL is trusted',
+        },
+        expected,
+      ),
+      true,
+    )
+    assert.equal(
+      findingMatches(
+        {
+          file: 'backend/src/api/router.ts',
+          line: 25,
+          title: 'Response formatting',
+          why: 'prefer application/json charset',
+        },
+        expected,
+      ),
+      false,
+    )
+  })
+
   it('computes recall, precision, and false positives per clean diff', () => {
     const run = {
       model: 'gpt-6.2-sol',

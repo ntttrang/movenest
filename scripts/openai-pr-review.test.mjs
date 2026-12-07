@@ -668,6 +668,26 @@ describe('agent loop with mocked OpenAI client', () => {
     assert.match(inlineBody, /suggestion/)
     assert.ok(extractFingerprintsFromText(inlineBody).has(fp))
 
+    const indented = renderInlineComment({
+      finding: {
+        ...finding,
+        why: 'indent',
+        suggestion: '  key: value\n  other: 1',
+      },
+      fingerprint: fp,
+    })
+    assert.match(indented, /```suggestion\n  key: value\n  other: 1\n```/)
+    const redactedFallback = renderInlineComment({
+      finding: {
+        ...finding,
+        why: 'secret',
+        suggestion: '  token: sk-abcdefghijklmnopqrstuvwxyz012345',
+      },
+      fingerprint: fp,
+    })
+    assert.doesNotMatch(redactedFallback, /```suggestion/)
+    assert.match(redactedFallback, /\*\*Suggested fix:\*\*/)
+
     const summary = renderSummaryComment({
       model: 'gpt-test',
       headSha: 'abc1234deadbeef',
@@ -689,6 +709,39 @@ describe('agent loop with mocked OpenAI client', () => {
     assert.match(summary, /openai-ai-review head=abc1234deadbeef/)
     assert.doesNotMatch(summary, /evil\.example/)
     assert.doesNotMatch(summary, /openai-finding:/) // outside items must not embed fingerprints
+  })
+
+  it('clears suggestion when start_line is reversed', () => {
+    const simple = [
+      '@@ -1,4 +1,4 @@',
+      ' a',
+      '-b',
+      '+b2',
+      '-c',
+      '+c2',
+      ' d',
+    ].join('\n')
+    const smaps = buildFileLineMaps([{ filename: 'rev.ts', patch: simple }])
+    const reversed = partitionFindingsForPublish(
+      [
+        {
+          severity: 'high',
+          confidence: 'high',
+          file: 'rev.ts',
+          line: 2,
+          start_line: 3,
+          title: 'rev',
+          why: 'w',
+          category: 'bug',
+          suggestion: 'x\ny',
+        },
+      ],
+      smaps,
+      new Set(),
+    )
+    assert.equal(reversed.inline.length, 1)
+    assert.equal(reversed.inline[0].anchor.rangeDropped, true)
+    assert.equal(reversed.inline[0].finding.suggestion, '')
   })
 
   it('clears suggestion when start_line range is dropped or line count mismatches', () => {
