@@ -1,5 +1,13 @@
 # Agentic OpenAI PR review (owner secret OPENAI_API_KEY).
 # Never uses pull_request_target. Fork PRs and drafts are skipped. Missing key → green skip.
+#
+# Two jobs:
+#   checks  runs first with NO OpenAI key: typecheck + tests related to the PR, uploads a short log.
+#   review  runs the OpenAI reviewer and feeds it a trimmed summary of those results as untrusted context.
+#
+# Key exposure (accepted, see docs/AI-REVIEW.md): on pull_request / pull_request_review_comment events
+# GitHub runs THIS YAML from the PR's merge ref, so anyone with push access can edit it and read
+# OPENAI_API_KEY. Keep the key spend-limited and in its own OpenAI project.
 name: OpenAI PR review
 
 on:
@@ -23,7 +31,7 @@ permissions:
   pull-requests: write
 
 jobs:
-  review:
+  checks:
     # Job-level concurrency: skipped issue_comment runs must NOT cancel an
     # in-flight review (workflow-level concurrency evaluates before job if).
     concurrency:
@@ -44,7 +52,110 @@ jobs:
        github.event.pull_request.draft == false) ||
       (github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    # This job executes PR code (npm ci, tests). It gets a read-only token and no OpenAI key.
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+      head_sha: ${{ steps.pr.outputs.head_sha }}
+    steps:
+      # Only a boolean is derived from the secret; its value never enters this job's environment.
+      - name: Skip when the review key is not configured
+        id: key
+        env:
+          HAS_OPENAI_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
+        run: |
+          echo "present=${HAS_OPENAI_KEY}" >> "$GITHUB_OUTPUT"
+          if [ "${HAS_OPENAI_KEY}" != "true" ]; then
+            echo "::notice::OPENAI_API_KEY is not set; skipping OpenAI PR review checks (CI stays green)."
+          fi
+
+      - name: Resolve PR number, head SHA, and changed files
+        if: steps.key.outputs.present == 'true'
+        id: pr
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_FROM_PULL: ${{ github.event.pull_request.number }}
+          PR_FROM_ISSUE: ${{ github.event.issue.number }}
+          PR_FROM_INPUT: ${{ inputs.pr_number }}
+          HEAD_FROM_PULL: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          case "$EVENT_NAME" in
+            pull_request|pull_request_review_comment)
+              NUMBER="${PR_FROM_PULL}"
+              ;;
+            issue_comment)
+              NUMBER="${PR_FROM_ISSUE}"
+              ;;
+            workflow_dispatch)
+              NUMBER="${PR_FROM_INPUT}"
+              ;;
+            *)
+              echo "::error::Unsupported event: $EVENT_NAME"
+              exit 1
+              ;;
+          esac
+          if ! [[ "$NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::PR number must be a positive integer"
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "${HEAD_FROM_PULL}" ]; then
+            HEAD_SHA="${HEAD_FROM_PULL}"
+          else
+            HEAD_SHA="$(gh api "repos/${REPO}/pulls/${NUMBER}" --jq .head.sha)"
+          fi
+          echo "number=${NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "head_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+          gh api --paginate "repos/${REPO}/pulls/${NUMBER}/files" --jq '.[].filename' > "${RUNNER_TEMP}/changed-files.txt"
+
+      - name: Checkout PR head
+        if: steps.key.outputs.present == 'true'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ steps.pr.outputs.head_sha }}
+          persist-credentials: false
+
+      - name: Setup Node
+        if: steps.key.outputs.present == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install
+        if: steps.key.outputs.present == 'true'
+        run: npm ci
+
+      - name: Typecheck and related tests
+        if: steps.key.outputs.present == 'true'
+        env:
+          CHANGED_FILES_FILE: ${{ runner.temp }}/changed-files.txt
+          CHECKS_OUT_DIR: ${{ runner.temp }}/ai-review-checks
+        run: node scripts/openai-review-checks.mjs
+
+      - name: Upload checks log
+        if: always() && steps.key.outputs.present == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ai-review-checks
+          path: ${{ runner.temp }}/ai-review-checks
+          retention-days: 3
+          if-no-files-found: ignore
+
+  review:
+    needs: checks
+    # Run even when checks failed (their result is just evidence), but not when the
+    # trigger conditions skipped them or the PR could not be resolved.
+    if: ${{ !cancelled() && needs.checks.result != 'skipped' && needs.checks.outputs.head_sha != '' }}
+    concurrency:
+      group: openai-pr-review-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number || github.run_id }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Check OPENAI_API_KEY
         id: key
@@ -58,65 +169,25 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Resolve PR number and head SHA
-        if: steps.key.outputs.present == 'true'
-        id: pr
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_FROM_PULL: ${{ github.event.pull_request.number }}
-          PR_FROM_ISSUE: ${{ github.event.issue.number }}
-          PR_FROM_REVIEW_COMMENT: ${{ github.event.pull_request.number }}
-          PR_FROM_INPUT: ${{ inputs.pr_number }}
-          HEAD_FROM_PULL: ${{ github.event.pull_request.head.sha }}
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          case "$EVENT_NAME" in
-            pull_request|pull_request_review_comment)
-              if [ "$EVENT_NAME" = "pull_request_review_comment" ]; then
-                NUMBER="${PR_FROM_REVIEW_COMMENT}"
-              else
-                NUMBER="${PR_FROM_PULL}"
-              fi
-              echo "number=${NUMBER}" >> "$GITHUB_OUTPUT"
-              if [ -n "${HEAD_FROM_PULL}" ]; then
-                echo "head_sha=${HEAD_FROM_PULL}" >> "$GITHUB_OUTPUT"
-              else
-                HEAD_SHA="$(gh api "repos/${REPO}/pulls/${NUMBER}" --jq .head.sha)"
-                echo "head_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
-              fi
-              ;;
-            issue_comment|workflow_dispatch)
-              if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-                NUMBER="$PR_FROM_INPUT"
-              else
-                NUMBER="$PR_FROM_ISSUE"
-              fi
-              if ! [[ "$NUMBER" =~ ^[0-9]+$ ]]; then
-                echo "::error::PR number must be a positive integer"
-                exit 1
-              fi
-              HEAD_SHA="$(gh api "repos/${REPO}/pulls/${NUMBER}" --jq .head.sha)"
-              echo "number=${NUMBER}" >> "$GITHUB_OUTPUT"
-              echo "head_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "::error::Unsupported event: $EVENT_NAME"
-              exit 1
-              ;;
-          esac
-
       # PR head for read-only tool access. Do not persist credentials (never push).
       - name: Checkout PR head (read-only)
         if: steps.key.outputs.present == 'true'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ steps.pr.outputs.head_sha }}
+          ref: ${{ needs.checks.outputs.head_sha }}
           persist-credentials: false
 
-      # Prefer reviewer code from the default branch when available. NOTE: on
-      # pull_request / pull_request_review_comment this YAML itself comes from
-      # the PR, so anyone with push access can still read OPENAI_API_KEY; see
+      - name: Download checks log
+        if: steps.key.outputs.present == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ai-review-checks
+          path: ${{ runner.temp }}/ai-review-checks
+
+      # Prefer reviewer code (and .coderabbit.yaml guidance) from the default branch when
+      # available. NOTE: on pull_request / pull_request_review_comment this YAML itself comes
+      # from the PR, so anyone with push access can still read OPENAI_API_KEY; see
       # docs/AI-REVIEW.md. Tools read the checked-out PR head via REPO_ROOT.
       - name: Run OpenAI PR review
         if: steps.key.outputs.present == 'true'
@@ -128,11 +199,13 @@ jobs:
           OPENAI_REVIEW_MAX_TOKENS: ${{ vars.OPENAI_REVIEW_MAX_TOKENS }}
           OPENAI_REVIEW_MIN_CONFIDENCE: ${{ vars.OPENAI_REVIEW_MIN_CONFIDENCE }}
           OPENAI_REVIEW_REASONING: ${{ vars.OPENAI_REVIEW_REASONING }}
+          OPENAI_REVIEW_VERIFY_REASONING: ${{ vars.OPENAI_REVIEW_VERIFY_REASONING }}
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
-          EXPECTED_HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+          PR_NUMBER: ${{ needs.checks.outputs.number }}
+          EXPECTED_HEAD_SHA: ${{ needs.checks.outputs.head_sha }}
           REPO_ROOT: ${{ github.workspace }}
+          CHECKS_SUMMARY_FILE: ${{ runner.temp }}/ai-review-checks/checks-summary.json
           MAX_DIFF_CHARS: '100000'
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -146,9 +219,11 @@ jobs:
             while IFS= read -r f; do
               git show "origin/${DEFAULT_BRANCH}:scripts/lib/openai-review/${f}" > "$TRUSTED/scripts/lib/openai-review/${f}"
             done < <(git ls-tree --name-only "origin/${DEFAULT_BRANCH}:scripts/lib/openai-review" 2>/dev/null || true)
+            git show "origin/${DEFAULT_BRANCH}:.coderabbit.yaml" > "$TRUSTED/.coderabbit.yaml" 2>/dev/null || true
           else
             echo "::notice::Trusted reviewer not on default branch yet; using workspace copy for bootstrap."
             cp scripts/openai-pr-review.mjs "$TRUSTED/scripts/openai-pr-review.mjs"
             cp -r scripts/lib/openai-review/. "$TRUSTED/scripts/lib/openai-review/"
+            cp .coderabbit.yaml "$TRUSTED/.coderabbit.yaml" 2>/dev/null || true
           fi
           node "$TRUSTED/scripts/openai-pr-review.mjs"
