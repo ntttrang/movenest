@@ -1,27 +1,6 @@
-import { PLAYER_COLORS } from '../pose/drawSkeleton'
-import type { SquatCue, SquatCounterState } from '../logic/squatCounter'
 import type { CameraStatus } from '../camera/webcam'
-
-export interface PlayerHud {
-  label: string
-  reps: number
-  cue: SquatCue
-  angle: number | null
-  color: string
-}
-
-function cueText(cue: SquatCue): string {
-  switch (cue) {
-    case 'go_lower':
-      return 'Go lower'
-    case 'good_rep':
-      return 'Good rep!'
-    case 'ready':
-      return 'Ready'
-    default:
-      return ''
-  }
-}
+import type { ActivityHud } from '../activities/types'
+import { ACTIVITY_OPTIONS, type ActivityChoice } from '../activities/registry'
 
 function statusMessage(status: CameraStatus, detail?: string): string {
   switch (status) {
@@ -42,6 +21,24 @@ function statusMessage(status: CameraStatus, detail?: string): string {
   }
 }
 
+function choiceValue(choice: ActivityChoice): string {
+  if (choice.id === 'yoga') return `yoga:${choice.pose}`
+  return choice.id
+}
+
+export function parseActivityChoice(value: string): ActivityChoice {
+  if (value.startsWith('yoga:')) {
+    const pose = value.slice(5)
+    if (pose === 'tree' || pose === 'warrior2' || pose === 'chair') {
+      return { id: 'yoga', pose }
+    }
+  }
+  if (value === 'targets' || value === 'dodge' || value === 'squat') {
+    return { id: value }
+  }
+  return { id: 'squat' }
+}
+
 export function mountShell(root: HTMLElement): void {
   root.innerHTML = `
     <div class="app">
@@ -55,6 +52,7 @@ export function mountShell(root: HTMLElement): void {
           <span id="fps" class="fps" aria-live="polite">FPS —</span>
         </div>
       </header>
+
       <section id="auth-panel" class="auth-panel" hidden>
         <p class="auth-title">Family sign-in</p>
         <p id="auth-hint" class="auth-hint"></p>
@@ -71,6 +69,19 @@ export function mountShell(root: HTMLElement): void {
         <p id="auth-status" class="auth-status" role="status"></p>
       </section>
 
+      <nav class="activity-bar" aria-label="Activity">
+        <label class="activity-label">
+          Activity
+          <select id="activity-select" class="activity-select">
+            ${ACTIVITY_OPTIONS.map(
+              (o) =>
+                `<option value="${choiceValue(o.choice)}">${o.label}</option>`,
+            ).join('')}
+          </select>
+        </label>
+        <p id="activity-hint" class="activity-hint">Squats · stand so hips, knees and ankles are visible.</p>
+      </nav>
+
       <main class="layout">
         <section class="stage-wrap">
           <div id="stage" class="stage mirrored" aria-label="Webcam stage">
@@ -81,15 +92,56 @@ export function mountShell(root: HTMLElement): void {
           <div class="actions">
             <button type="button" id="btn-start" class="btn primary">Start camera</button>
             <button type="button" id="btn-demo" class="btn ghost">Try demo pose</button>
-            <button type="button" id="btn-reset" class="btn ghost" disabled>Reset reps</button>
+            <button type="button" id="btn-reset" class="btn ghost" disabled>Save &amp; reset</button>
           </div>
         </section>
 
-        <aside class="hud" aria-label="Rep counters">
+        <aside class="hud" aria-label="Scores">
           <div id="player-cards" class="player-cards"></div>
-          <p class="hint">Stand far enough for hips, knees, and ankles to be visible. Up to 2 people.</p>
+          <p class="hint">Up to 2 people. Sessions save locally until you sign in.</p>
         </aside>
       </main>
+
+      <section class="panels" aria-label="History and coach">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Leaderboard</h2>
+            <div class="panel-controls">
+              <select id="lb-period" aria-label="Leaderboard period">
+                <option value="week">This week</option>
+                <option value="all">All time</option>
+              </select>
+              <select id="lb-activity" aria-label="Leaderboard activity">
+                <option value="squat">Squats</option>
+                <option value="targets">Targets</option>
+                <option value="yoga">Yoga · Warrior II</option>
+                <option value="dodge">Dodge</option>
+              </select>
+            </div>
+          </div>
+          <div id="leaderboard" class="panel-body"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Session history</h2>
+            <button type="button" id="btn-refresh-history" class="btn ghost compact">Refresh</button>
+          </div>
+          <div id="history" class="panel-body"></div>
+        </div>
+
+        <div class="panel" id="coach-panel">
+          <div class="panel-head">
+            <h2>AI Coach</h2>
+            <div class="panel-controls">
+              <button type="button" id="btn-coach" class="btn primary compact">Get report</button>
+              <button type="button" id="btn-plan-lab" class="btn ghost compact">Plan Lab</button>
+            </div>
+          </div>
+          <p id="coach-status" class="panel-status" role="status"></p>
+          <div id="coach-result" class="panel-body"></div>
+        </div>
+      </section>
     </div>
   `
 }
@@ -105,7 +157,10 @@ export function renderStatus(
   el.hidden = !msg
 }
 
-export function renderPlayers(container: HTMLElement, players: PlayerHud[]): void {
+export function renderActivityHud(
+  container: HTMLElement,
+  players: ActivityHud[],
+): void {
   if (players.length === 0) {
     container.innerHTML = `
       <article class="player-card empty">
@@ -122,23 +177,24 @@ export function renderPlayers(container: HTMLElement, players: PlayerHud[]): voi
       (p) => `
       <article class="player-card" style="--player-color: ${p.color}">
         <p class="player-label">${p.label}</p>
-        <p class="player-reps">${p.reps}</p>
-        <p class="player-cue">${cueText(p.cue)}</p>
-        <p class="player-angle">${
-          p.angle === null ? '' : `${Math.round(p.angle)}° knee`
-        }</p>
+        <p class="player-reps">${p.primary}</p>
+        <p class="player-cue">${p.cue}</p>
+        <p class="player-angle">${p.detail ?? ''}</p>
       </article>
     `,
     )
     .join('')
 }
 
-export function playersFromStates(states: SquatCounterState[]): PlayerHud[] {
-  return states.map((s, i) => ({
-    label: `Player ${i + 1}`,
-    reps: s.reps,
-    cue: s.cue,
-    angle: s.smoothedAngle,
-    color: PLAYER_COLORS[i % PLAYER_COLORS.length] ?? PLAYER_COLORS[0],
-  }))
+export function activityHint(choice: ActivityChoice): string {
+  switch (choice.id) {
+    case 'squat':
+      return 'Squats · stand so hips, knees and ankles are visible.'
+    case 'targets':
+      return 'Touch Targets · reach for the orbs with your hands. Speeds up over 60s.'
+    case 'dodge':
+      return 'Duck & Jump · duck under high bars, jump over low ones.'
+    case 'yoga':
+      return `Yoga · ${choice.pose} · hold the pose; accuracy ≥ 80% counts hold time.`
+  }
 }

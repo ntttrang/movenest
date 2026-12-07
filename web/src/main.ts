@@ -12,30 +12,47 @@ import {
   stopStream,
   type CameraStatus,
 } from './camera/webcam'
-import {
-  createSquatCounterState,
-  resetSquatCounter,
-  updateSquatCounter,
-  type SquatCounterState,
-} from './logic/squatCounter'
 import { drawSkeletons } from './pose/drawSkeleton'
 import { createPoseTracker, type PoseTracker } from './pose/landmarker'
 import {
+  ApiSessionStore,
   LocalSessionStore,
   loadRuntimeConfig,
+  isCloudConfigured,
+  type RuntimeConfig,
   type SessionStore,
 } from './storage'
+import { createAuthClient, type AuthClient, type AuthSession } from './auth/cognito'
+import { getActivity, type ActivityChoice } from './activities/registry'
+import type { ActivityModule } from './activities/types'
 import {
+  activityHint,
   mountShell,
-  playersFromStates,
-  renderPlayers,
+  parseActivityChoice,
+  renderActivityHud,
   renderStatus,
 } from './ui/render'
+import { renderHistory, renderLeaderboard } from './ui/history'
+import {
+  renderCoachError,
+  renderCoachReport,
+  renderPlanLab,
+} from './ui/coach'
+import {
+  CoachApiError,
+  requestCoachReport,
+  requestPlanLab,
+  waitForCoachReport,
+  waitForPlanLab,
+} from './api/coachClient'
 
 const MAX_PLAYERS = 2
 const DEMO_IMAGE = '/sample-pose.jpg'
 
 let store: SessionStore = new LocalSessionStore()
+let config: RuntimeConfig
+let auth: AuthClient
+let authSession: AuthSession | null = null
 
 let cameraStatus: CameraStatus = 'idle'
 let mediaStream: MediaStream | null = null
@@ -48,13 +65,12 @@ let fps = 0
 let fpsFrames = 0
 let fpsWindowStart = 0
 
-let playerStates: SquatCounterState[] = [
-  createSquatCounterState(),
-  createSquatCounterState(),
-]
+let activityChoice: ActivityChoice = { id: 'squat' }
+let activity: ActivityModule<unknown> = getActivity(activityChoice)
+let activityState: unknown = activity.init(1, performance.now())
 let sessionStartedAt: string | null = null
 let activePlayerCount = 0
-let cloudReady = false
+let saving = false
 
 function $(id: string): HTMLElement {
   const el = document.getElementById(id)
@@ -67,14 +83,30 @@ function setBusy(busy: boolean): void {
   ;($('btn-demo') as HTMLButtonElement).disabled = busy
 }
 
+function modeLabel(): string {
+  if (authSession) return `Signed in · ${authSession.email || 'family'}`
+  if (isCloudConfigured(config)) return 'Cloud ready · guest until sign-in'
+  return 'Guest · local only'
+}
+
 function syncHud(): void {
-  const visible = playerStates.slice(0, Math.max(1, activePlayerCount))
-  renderPlayers($('player-cards'), playersFromStates(visible))
+  renderActivityHud($('player-cards'), activity.hud(activityState))
   ;($('btn-reset') as HTMLButtonElement).disabled = cameraStatus !== 'ready'
   const mode = $('mode-badge')
-  if (mode) {
-    mode.textContent = cloudReady ? 'Cloud ready (guest until sign-in)' : 'Guest · local only'
-  }
+  if (mode) mode.textContent = modeLabel()
+}
+
+async function refreshLists(): Promise<void> {
+  const period = ($('lb-period') as HTMLSelectElement).value as 'week' | 'all'
+  const act = ($('lb-activity') as HTMLSelectElement).value as
+    | 'squat'
+    | 'targets'
+    | 'yoga'
+    | 'dodge'
+  await Promise.all([
+    renderHistory($('history'), store),
+    renderLeaderboard($('leaderboard'), store, period, act),
+  ])
 }
 
 function updateStatus(status: CameraStatus, detail?: string): void {
@@ -100,34 +132,48 @@ async function ensureTracker(): Promise<PoseTracker> {
   return tracker
 }
 
-async function persistSessionSnapshot(): Promise<void> {
-  if (!sessionStartedAt) return
-  const endedAt = new Date().toISOString()
-  const saves: Promise<void>[] = []
-  for (let i = 0; i < MAX_PLAYERS; i++) {
-    const reps = playerStates[i]?.reps ?? 0
-    if (reps === 0 && activePlayerCount === 0) continue
-    if (i >= Math.max(activePlayerCount, 1) && reps === 0) continue
-    const record: SessionResult = {
-      id: asSessionId(ulid()),
-      playerId: asPlayerId(`player-${i + 1}`),
-      activity: { kind: 'squat' },
-      score: { kind: 'reps', reps },
-      startedAt: sessionStartedAt,
-      endedAt,
-    }
-    saves.push(store.save(record))
-  }
-  await Promise.all(saves)
+function playerCountForInit(): number {
+  return Math.max(1, Math.min(MAX_PLAYERS, activePlayerCount || 1))
 }
 
-function resetPlayers(save = false): void {
-  if (save) {
-    void persistSessionSnapshot()
-  }
-  playerStates = [resetSquatCounter(), resetSquatCounter()]
+function startActivity(nowMs = performance.now()): void {
+  activity = getActivity(activityChoice)
+  activityState = activity.init(playerCountForInit(), nowMs)
   sessionStartedAt = new Date().toISOString()
+  $('activity-hint').textContent = activityHint(activityChoice)
   syncHud()
+}
+
+async function persistSessionSnapshot(): Promise<void> {
+  if (!sessionStartedAt || saving) return
+  saving = true
+  try {
+    const endedAt = new Date().toISOString()
+    const saves: Promise<void>[] = []
+    const n = Math.max(1, Math.min(MAX_PLAYERS, activePlayerCount || 1))
+    for (let i = 0; i < n; i++) {
+      const score = activity.result(activityState, i)
+      if (!score) continue
+      const record: SessionResult = {
+        id: asSessionId(ulid()),
+        playerId: asPlayerId(`player-${i + 1}`),
+        activity: activity.activityFor(activityState, i),
+        score,
+        startedAt: sessionStartedAt,
+        endedAt,
+      }
+      saves.push(store.save(record))
+    }
+    await Promise.all(saves)
+    await refreshLists()
+  } finally {
+    saving = false
+  }
+}
+
+async function resetActivity(save = false): Promise<void> {
+  if (save) await persistSessionSnapshot()
+  startActivity()
 }
 
 function onFrame(now: number): void {
@@ -149,15 +195,8 @@ function onFrame(now: number): void {
   activePlayerCount = poses.length
 
   drawSkeletons(ctx, canvas.width, canvas.height, poses, tracker.connections)
-
-  for (let i = 0; i < MAX_PLAYERS; i++) {
-    const landmarks = poses[i] ?? null
-    playerStates[i] = updateSquatCounter(
-      playerStates[i] ?? createSquatCounterState(),
-      landmarks,
-      timestampMs,
-    )
-  }
+  activityState = activity.step(activityState, poses, timestampMs)
+  activity.draw?.(ctx, activityState, canvas.width, canvas.height)
 
   fpsFrames += 1
   if (!fpsWindowStart) fpsWindowStart = now
@@ -169,6 +208,14 @@ function onFrame(now: number): void {
   }
 
   syncHud()
+
+  if (activity.isComplete?.(activityState)) {
+    void (async () => {
+      stopLoop()
+      await persistSessionSnapshot()
+      updateStatus('ready', 'Round complete — saved. Start camera or demo to play again.')
+    })()
+  }
 }
 
 async function bindStream(
@@ -186,7 +233,7 @@ async function bindStream(
   await video.play()
 
   await ensureTracker()
-  sessionStartedAt = new Date().toISOString()
+  startActivity()
   lastVideoTime = -1
   lastTs = 0
   updateStatus('ready')
@@ -203,7 +250,6 @@ async function startCamera(): Promise<void> {
   updateStatus('requesting')
   try {
     const { stream } = await requestWebcam()
-    playerStates = [resetSquatCounter(), resetSquatCounter()]
     await bindStream(stream)
   } catch (err) {
     const status = err instanceof CameraError ? err.status : ('error' as const)
@@ -219,7 +265,6 @@ async function startDemo(): Promise<void> {
   updateStatus('requesting', 'Loading demo pose…')
   try {
     const demo = await createImageDemoStream(DEMO_IMAGE)
-    playerStates = [resetSquatCounter(), resetSquatCounter()]
     await bindStream(demo.stream, demo.stop)
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Demo failed'
@@ -229,50 +274,218 @@ async function startDemo(): Promise<void> {
   }
 }
 
+function applyAuthSession(session: AuthSession | null): void {
+  authSession = session
+  const signOutBtn = $('btn-signout') as HTMLButtonElement
+  const signInBtn = $('btn-signin') as HTMLButtonElement
+  const signUpBtn = $('btn-signup') as HTMLButtonElement
+  const demoBtn = $('btn-demo-login') as HTMLButtonElement
+  if (session && isCloudConfigured(config)) {
+    store = new ApiSessionStore(config.apiBaseUrl, async () => session.idToken)
+    signOutBtn.hidden = false
+    signInBtn.hidden = true
+    signUpBtn.hidden = true
+    demoBtn.hidden = true
+  } else {
+    store = new LocalSessionStore()
+    signOutBtn.hidden = true
+    signInBtn.hidden = false
+    signUpBtn.hidden = false
+    demoBtn.hidden = false
+  }
+  syncHud()
+  void refreshLists()
+}
+
+function setAuthStatus(msg: string): void {
+  $('auth-status').textContent = msg
+}
+
+function setCoachStatus(msg: string): void {
+  $('coach-status').textContent = msg
+}
+
+function coachPlayerId(): string {
+  return asPlayerId('player-1')
+}
+
+async function runCoach(): Promise<void> {
+  const resultEl = $('coach-result')
+  if (!authSession || !isCloudConfigured(config)) {
+    setCoachStatus('Sign in after deploy to request a coach report.')
+    renderCoachError(
+      resultEl,
+      'Coach needs Cognito + API. Guest mode keeps playing locally — see docs/SETUP-AWS.md.',
+    )
+    return
+  }
+  const btn = $('btn-coach') as HTMLButtonElement
+  btn.disabled = true
+  setCoachStatus('Requesting report…')
+  resultEl.innerHTML = ''
+  try {
+    const getToken = async () => authSession?.idToken ?? null
+    const jobId = await requestCoachReport(
+      config.apiBaseUrl,
+      getToken,
+      coachPlayerId(),
+    )
+    setCoachStatus(`Job ${jobId.slice(0, 8)}… polling`)
+    const report = await waitForCoachReport(config.apiBaseUrl, getToken, jobId)
+    setCoachStatus('Report ready')
+    renderCoachReport(resultEl, report)
+  } catch (err) {
+    const message =
+      err instanceof CoachApiError
+        ? err.message
+        : err instanceof Error
+          ? err.message
+          : 'Coach failed'
+    setCoachStatus('')
+    renderCoachError(resultEl, message)
+  } finally {
+    btn.disabled = false
+  }
+}
+
+async function runPlanLab(): Promise<void> {
+  const resultEl = $('coach-result')
+  if (!authSession || !isCloudConfigured(config)) {
+    setCoachStatus('Sign in after deploy to run Plan Lab.')
+    renderCoachError(
+      resultEl,
+      'Plan Lab needs Cognito + API. Available after AWS deploy.',
+    )
+    return
+  }
+  const btn = $('btn-plan-lab') as HTMLButtonElement
+  btn.disabled = true
+  setCoachStatus('Plan Lab generating…')
+  resultEl.innerHTML = ''
+  try {
+    const getToken = async () => authSession?.idToken ?? null
+    const jobId = await requestPlanLab(
+      config.apiBaseUrl,
+      getToken,
+      coachPlayerId(),
+    )
+    setCoachStatus(`Job ${jobId.slice(0, 8)}… polling`)
+    const result = await waitForPlanLab(config.apiBaseUrl, getToken, jobId)
+    setCoachStatus('Plan Lab ready')
+    renderPlanLab(resultEl, result)
+  } catch (err) {
+    const message =
+      err instanceof CoachApiError
+        ? err.message
+        : err instanceof Error
+          ? err.message
+          : 'Plan Lab failed'
+    setCoachStatus('')
+    renderCoachError(resultEl, message)
+  } finally {
+    btn.disabled = false
+  }
+}
+
 async function boot(): Promise<void> {
   const root = document.querySelector<HTMLElement>('#app')
   if (!root) throw new Error('#app missing')
   mountShell(root)
 
-  const config = await loadRuntimeConfig()
-  cloudReady = Boolean(config.apiBaseUrl)
-  // Guest mode always starts with LocalSessionStore.
-  // ApiSessionStore is swapped in after Cognito sign-in (auth module).
+  config = await loadRuntimeConfig()
+  auth = createAuthClient(config)
   store = new LocalSessionStore()
 
   const authPanel = $('auth-panel')
   authPanel.hidden = false
   const authHint = $('auth-hint')
-  authHint.textContent = cloudReady
-    ? (config.demoFamilyHint ?? 'Sign in to sync sessions to AWS.')
-    : 'Local guest mode. After AWS deploy, /config.json enables cloud sign-in (docs/SETUP-AWS.md).'
-  const authStatus = $('auth-status')
-  const setAuthStatus = (msg: string) => {
-    authStatus.textContent = msg
-  }
+  authHint.textContent = isCloudConfigured(config)
+    ? (config.demoFamilyHint ??
+      'Sign in to sync sessions and unlock the AI coach.')
+    : 'Local guest mode. After AWS deploy, /config.json enables Cognito sign-in (docs/SETUP-AWS.md).'
+
+  applyAuthSession(await auth.currentSession())
+
   $('auth-form').addEventListener('submit', (e) => {
     e.preventDefault()
-    setAuthStatus(
-      cloudReady
-        ? 'Cognito adapter not linked in this build yet — use the AWS console smoke steps in docs/SETUP-AWS.md, or wait for the Amplify Auth wiring PR.'
-        : 'Cloud auth is not configured. Deploy the backend first.',
-    )
-  })
-  $('btn-signup').addEventListener('click', () => {
-    setAuthStatus('Sign-up uses Cognito after deploy. See docs/SETUP-AWS.md.')
-  })
-  $('btn-demo-login').addEventListener('click', () => {
-    setAuthStatus(
-      'Demo family credentials live in SSM /movenest/demo-family after deploy — never in git.',
-    )
+    void (async () => {
+      const email = ($('auth-email') as HTMLInputElement).value.trim()
+      const password = ($('auth-password') as HTMLInputElement).value
+      try {
+        setAuthStatus('Signing in…')
+        const session = await auth.signIn(email, password)
+        applyAuthSession(session)
+        setAuthStatus('Signed in.')
+      } catch (err) {
+        setAuthStatus(err instanceof Error ? err.message : 'Sign-in failed')
+      }
+    })()
   })
 
+  $('btn-signup').addEventListener('click', () => {
+    void (async () => {
+      const email = ($('auth-email') as HTMLInputElement).value.trim()
+      const password = ($('auth-password') as HTMLInputElement).value
+      try {
+        setAuthStatus('Creating family…')
+        const { needsConfirmation } = await auth.signUp(email, password)
+        setAuthStatus(
+          needsConfirmation
+            ? 'Check your email for a confirmation code, then sign in.'
+            : 'Account created — you can sign in.',
+        )
+      } catch (err) {
+        setAuthStatus(err instanceof Error ? err.message : 'Sign-up failed')
+      }
+    })()
+  })
+
+  $('btn-demo-login').addEventListener('click', () => {
+    void (async () => {
+      const email = ($('auth-email') as HTMLInputElement).value.trim()
+      const password = ($('auth-password') as HTMLInputElement).value
+      try {
+        setAuthStatus('Signing in as demo family…')
+        const session = await auth.signInDemo(email, password)
+        applyAuthSession(session)
+        setAuthStatus('Demo family signed in.')
+      } catch (err) {
+        setAuthStatus(
+          err instanceof Error
+            ? err.message
+            : 'Demo login failed. Credentials are in SSM after deploy.',
+        )
+      }
+    })()
+  })
+
+  $('btn-signout').addEventListener('click', () => {
+    void (async () => {
+      await auth.signOut()
+      applyAuthSession(null)
+      setAuthStatus('Signed out — back to guest mode.')
+    })()
+  })
+
+  $('activity-select').addEventListener('change', (e) => {
+    const value = (e.target as HTMLSelectElement).value
+    activityChoice = parseActivityChoice(value)
+    void resetActivity(cameraStatus === 'ready')
+  })
+
+  $('lb-period').addEventListener('change', () => void refreshLists())
+  $('lb-activity').addEventListener('change', () => void refreshLists())
+  $('btn-refresh-history').addEventListener('click', () => void refreshLists())
+  $('btn-coach').addEventListener('click', () => void runCoach())
+  $('btn-plan-lab').addEventListener('click', () => void runPlanLab())
+
   updateStatus('idle')
-  syncHud()
+  startActivity()
+  await refreshLists()
 
   $('btn-start').addEventListener('click', () => void startCamera())
   $('btn-demo').addEventListener('click', () => void startDemo())
-  $('btn-reset').addEventListener('click', () => resetPlayers(true))
+  $('btn-reset').addEventListener('click', () => void resetActivity(true))
 
   window.addEventListener('beforeunload', () => {
     void persistSessionSnapshot()

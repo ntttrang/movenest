@@ -290,3 +290,213 @@ body {
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+
+.activity-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 1rem 1.5rem;
+}
+
+.activity-label {
+  display: grid;
+  gap: 0.35rem;
+  font-weight: 800;
+}
+
+.activity-select,
+.panel-controls select {
+  font: inherit;
+  font-weight: 700;
+  padding: 0.55rem 0.8rem;
+  border-radius: 12px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel);
+  color: var(--text);
+}
+
+.activity-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 1rem;
+  flex: 1;
+  min-width: 12rem;
+}
+
+.panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1.25rem;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius);
+  padding: 1rem 1.15rem;
+  min-height: 12rem;
+}
+
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.panel-head h2 {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 900;
+}
+
+.panel-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.btn.compact {
+  font-size: 0.95rem;
+  padding: 0.45rem 0.9rem;
+}
+
+.panel-body {
+  font-size: 0.95rem;
+}
+
+.panel-status {
+  margin: 0 0 0.5rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  min-height: 1.2em;
+}
+
+.empty-note {
+  margin: 0;
+  color: var(--muted);
+}
+
+.history-list,
+.leaderboard-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.history-list li,
+.leaderboard-list li {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--panel-border);
+}
+
+.history-when,
+.lb-rank,
+.muted {
+  color: var(--muted);
+}
+
+.history-score,
+.lb-value {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+.coach-summary {
+  margin: 0 0 0.75rem;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.coach-report h3,
+.plan-lab h3 {
+  margin: 0.85rem 0 0.35rem;
+  font-size: 1rem;
+}
+
+.coach-report ul,
+.plan-lab ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.coach-report em {
+  display: block;
+  color: var(--accent);
+  font-style: normal;
+  font-weight: 700;
+}
+
+.week-plan {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.week-plan li {
+  display: grid;
+  grid-template-columns: 2.5rem 1fr auto auto;
+  gap: 0.4rem;
+  align-items: baseline;
+}
+
+.week-plan.compact li {
+  grid-template-columns: 2.5rem 1fr auto;
+}
+
+.week-plan .day {
+  font-weight: 800;
+  color: var(--accent-2);
+}
+
+.coach-error {
+  margin: 0;
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.plan-rec {
+  margin: 0 0 0.75rem;
+}
+
+.plan-grid {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.plan-card {
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  padding: 0.75rem;
+}
+
+.plan-card.recommended {
+  border-color: var(--accent);
+}
+
+.plan-rationale {
+  margin: 0.25rem 0 0.5rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.plan-scores {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+}
