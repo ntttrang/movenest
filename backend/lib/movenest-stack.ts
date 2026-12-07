@@ -407,8 +407,8 @@ export class MoveNestStack extends cdk.Stack {
       }
     }
 
-    // Demo family credentials live in the SecureString /movenest/demo-family, created by hand
-    // (docs/SETUP-AWS.md step 8): CloudFormation cannot create SecureString parameters.
+    // Demo family credentials live in the SecureString /movenest/demo-family, created by
+    // scripts/seed-demo.sh (docs/SETUP-AWS.md): CloudFormation cannot create SecureString values.
 
     const observability = new MoveNestObservability(this, 'Observability', {
       budgetEmail: props.budgetEmail,

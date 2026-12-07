@@ -14,7 +14,16 @@
     "test": "npm run test -w @movenest/shared && npm run test -w @movenest/web && npm run test -w @movenest/backend",
     "synth": "npm run synth -w @movenest/backend",
     "eval:coach": "npm run eval:coach -w @movenest/backend",
-    "lint": "npm run build -w @movenest/shared && npm run typecheck --workspaces --if-present"
+    "lint": "npm run build -w @movenest/shared && npm run typecheck --workspaces --if-present",
+    "shellcheck": "shellcheck -x scripts/*.sh scripts/lib/*.sh",
+    "setup:aws": "bash scripts/setup-aws.sh",
+    "setup:aws:preflight": "bash scripts/preflight.sh",
+    "setup:aws:bedrock": "bash scripts/bedrock-access.sh",
+    "setup:aws:bootstrap": "bash scripts/bootstrap.sh",
+    "setup:aws:deploy": "bash scripts/deploy.sh",
+    "setup:aws:seed": "bash scripts/seed-demo.sh",
+    "setup:aws:github": "bash scripts/github-setup.sh",
+    "teardown:aws": "bash scripts/teardown.sh"
   },
   "engines": {
     "node": ">=20.19.0"
