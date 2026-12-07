@@ -11,7 +11,7 @@ It is a slim take on the idea behind Fire Motion, built as a portfolio project t
 | Day | Scope | State |
 | --- | --- | --- |
 | 1 | Webcam + MediaPipe pose (2 people), skeleton overlay, FPS, squat counter with smoothing + hysteresis, local session storage, unit tests | Done |
-| 2–5 | AWS backend (CDK, Cognito, API Gateway, Lambda, DynamoDB, S3, CloudFront), Bedrock AI coach, minigame, yoga, leaderboard, CI/CD via OIDC | Planned in [PLAN.md](./PLAN.md) |
+| 2–5 | AWS backend (CDK, Cognito, API Gateway, Lambda, DynamoDB, S3, CloudFront), Bedrock AI coach, minigame, yoga, leaderboard, CI/CD via OIDC | Scaffolded offline (synth + unit tests + evals). Deploy waits on your AWS steps in [docs/SETUP-AWS.md](./docs/SETUP-AWS.md). Product features continue in [PLAN.md](./PLAN.md). |
 
 ## Run it locally
 
