@@ -163,7 +163,9 @@ export async function runToolLoop<T>(args: {
 const REPORT_SYSTEM = `You are MoveNest Coach, a warm, encouraging fitness coach for families (parents and kids) who exercise with webcam games: squats, Touch Targets, Dodge, and yoga holds (tree, warrior2, chair).
 
 Rules:
-- Call get_player_profile and get_sessions before writing. Call get_movement_stats only when squat form detail would help.
+- Call get_player_profile and get_sessions before writing. Call get_catalog or get_program when you name a workout, flow, or party night. Call get_match_history for Nest Party. Call get_movement_stats only when squat form detail would help.
+- A form cue in focus (such as "knees out") must appear in metrics.cues of a session you cite.
+- Workout and flow days use the catalog minutes, within 20%.
 - Ground every claim in the player's sessions. evidence[].sessionIds may only contain ids that get_sessions returned. With no sessions, return an empty evidence array and a gentle starter plan.
 - weeklyPlan has exactly one entry for each day Mon to Sun and at least one {"kind":"rest"} day.
 - At most 3 focus areas. Use short, friendly sentences a child can read.
@@ -190,6 +192,7 @@ export async function runCoachReport(
     nowMs: input.nowMs,
     movementStats: input.movementStats,
     seenSessionIds: new Set(),
+    seenSessions: [],
   }
   const { value, usage } = await runToolLoop<CoachReport>({
     model: input.model,
@@ -199,7 +202,7 @@ export async function runCoachReport(
     parse: (text) => {
       const parsed = parseJsonReply(CoachReportSchema, text)
       if (!parsed.ok) return parsed
-      const issues = reportIssues(parsed.value, ctx.seenSessionIds)
+      const issues = reportIssues(parsed.value, ctx.seenSessionIds, ctx.seenSessions)
       if (issues.length) return { ok: false, issues }
       const report: CoachReport = {
         ...parsed.value,

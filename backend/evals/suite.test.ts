@@ -9,8 +9,17 @@ import { evalIssues, runSuite } from './suite.js'
 const fixture = (name: string) => FIXTURES.find((f) => f.name === name)!
 
 describe('coach eval suite', () => {
-  it('covers the five PLAN.md family shapes', () => {
-    expect(FIXTURES.map((f) => f.name)).toEqual(['new', 'consistent', 'lapsed', 'child', 'two-player'])
+  it('covers the PLAN.md family shapes plus yoga, party, and workout cues', () => {
+    expect(FIXTURES.map((f) => f.name)).toEqual([
+      'new',
+      'consistent',
+      'lapsed',
+      'child',
+      'two-player',
+      'yoga-only',
+      'party-kid',
+      'workout-cues',
+    ])
     expect(sessionsInWindow(fixture('lapsed'))).toEqual([])
     expect(fixture('lapsed').sessions.length).toBeGreaterThan(0)
     expect(new Set(fixture('two-player').sessions.map((s) => s.playerId)).size).toBe(2)

@@ -1,0 +1,14 @@
+# Performance notes
+
+Gzip sizes are level 9, the same numbers `scripts/bundle-budget.mjs` prints. First load is the entry chunk plus its static imports (today: the entry and zod).
+
+| Phase | First load | Notable chunks |
+| --- | --- | --- |
+| 4 Nest Party | 51.70 kB | minigames 1.5–1.8 kB, kit 0.79 kB |
+| 5 Breathe & Bend | under 55 kB | yoga 2.39 kB |
+| 6 Nest Gym | under 55 kB | gym under 20 kB |
+| 7 Coach catalog | under 55 kB | no web chunk change |
+
+The first-load gate is **55 kB gzip** (entry plus static imports). Catalog descriptions are a lazy chunk and are not part of that number. Vision and Amplify stay off the home graph. Phase 4 measured entry 25.13 kB + zod 26.58 kB.
+
+Playwright fixture cameras (`?camera=fixture:squat`, `standing`, `duo`) cover the home, party podium, Mountain outline, and Wake-Up Five summary.

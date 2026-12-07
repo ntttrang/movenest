@@ -13,6 +13,31 @@ It is a slim take on the idea behind Fire Motion, built as a portfolio project t
 | 1 | Webcam + MediaPipe pose (2 people), skeleton overlay, FPS, squat counter with smoothing + hysteresis, local session storage, unit tests | Done |
 | 2–5 | AWS backend (CDK, Cognito, API Gateway, Lambda, DynamoDB, S3, CloudFront), Bedrock AI coach, minigames, yoga, leaderboard, history, coach/Plan Lab UI, Amplify Auth wiring, CI/CD via OIDC | Product UI + offline backend green. **P9** skeleton recordings (presigned S3 upload + History replay) and **P10** CloudWatch dashboard/alarms/Powertools logs are in code — see [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md). Deploy waits on your AWS steps in [docs/SETUP-AWS.md](./docs/SETUP-AWS.md). How it was built with AI: [docs/AI-WORKFLOW.md](./docs/AI-WORKFLOW.md). |
 
+## Parity so far (cut line)
+
+Through Phase 7 the app can demo the kinds of play in the roadmap, with original names and art (Kip, Pia, Tock, Chef Bao). Fire TV and Unity are out of scope.
+
+| Kind | What you can play |
+| --- | --- |
+| Party | Nest Party, 3 or 5 rounds. Dumpling Catch, Jelly Bonk, Statue Stop, plus Touch Targets and Duck & Jump |
+| Yoga | Ten poses, Sunrise Stretch, Little Tree Adventure. Outline turns green limb by limb |
+| Gym | Squat, reverse lunge, jumping jack, high knees, squat hold. Wake-Up Five, Leg Day Lite, Cardio Burst |
+| Coach | Catalog, program, and match-history tools. A plan that misstates a workout’s minutes is dropped |
+
+```mermaid
+flowchart LR
+  cam[Webcam or fixture] --> pose[MediaPipe in the browser]
+  pose --> runtime[Activity runtime]
+  runtime --> party[Nest Party]
+  runtime --> yoga[Breathe and Bend]
+  runtime --> gym[Nest Gym]
+  runtime --> api[HTTP API]
+  api --> db[(DynamoDB)]
+  api --> coach[Bedrock coach]
+```
+
+Decisions: [docs/adr](./docs/adr). Demo beats: [docs/DEMO-SCRIPT.md](./docs/DEMO-SCRIPT.md). Sizes: [docs/PERF.md](./docs/PERF.md).
+
 ## Run it locally
 
 Requires Node.js 20.19+ or 22.12+ and a desktop browser with a webcam (Chrome or Edge recommended).

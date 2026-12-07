@@ -28,3 +28,11 @@ Substitutions and deferrals made while implementing the roadmap. Each phase appe
 - **Five exercises.** Squat, reverse lunge (alternating knee lift), jumping jack, high knees, and squat hold. A depth line is drawn for squat and the hold. "Sit lower" yields to "Knees out" when both are true. Three squat reps also raise "Nice depth!".
 - **Workouts.** Wake-Up Five (5 min), Leg Day Lite (10 min), and Cardio Burst (8 min). Block length comes from those catalog minutes, with 10 s rest between blocks. Fixture rounds pass `blockMs` together with `?camera=fixture:*` (the Wake-Up Five e2e uses `blockMs=2000`). N or gamepad button 0 skips. P, Space, or Start pauses. The summary score lists blocks done and form. The saver writes one `workout` session plus one `exercise` session per block, both with `sequenceId`.
 - **Bundle.** First load stays under the 55 kB gate. The gym chunk is under the 20 kB cap. Web unit tests 361.
+
+## Phase 7 — Coach catalog and the cut line
+
+- **Tools.** `get_catalog`, `get_program`, and `get_match_history`. `get_sessions` adds `activityKey`, `context`, and a compact metrics summary (top 3 cues, best hold, average depth). Recording keys stay stripped. `get_program` knows the three shipped workouts plus Sunrise Stretch and Little Tree. Later flows return `program_not_found` until Phase 11.
+- **Checks.** A workout or flow day more than 20% off the catalog minutes is dropped. `unlockAfter` requires two completed sessions (Balance Builders waits on Warrior Path). A focus cue that names a form issue must appear in `metrics.cues` of a cited session.
+- **Evals.** Three fixture families: yoga-only, party-kid, workout-cues. Offline `npm run eval:coach` is the CI path. A live Haiku call was not run here (no Bedrock credentials in this environment). The model id stays configurable.
+- **Docs.** README parity section, three ADRs, `docs/DEMO-SCRIPT.md`, `docs/PERF.md`. A full 3-minute recording is not in this commit; the script and the Playwright shots cover the beats.
+- **Bundle.** Unchanged from Phase 6. No web code in this phase. First load stays under the 55 kB gate.

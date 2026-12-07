@@ -51,6 +51,9 @@ describe('runCoachReport', () => {
     expect(bedrock.requests[0]?.tools.map((t) => t.name)).toEqual([
       'get_player_profile',
       'get_sessions',
+      'get_catalog',
+      'get_program',
+      'get_match_history',
       'get_movement_stats',
     ])
     expect(bedrock.requests[0]?.modelId).toBe('test-model')
