@@ -55,3 +55,9 @@ Substitutions and deferrals made while implementing the roadmap. Each phase appe
 - **Steering and fire.** Hip position aims the ship. Shots leave on their own while the battery has charge. Jog steps, including the shoulder-bounce path when the knees are cropped, add a charge. The cue reads "Jog to recharge!" when the battery is empty.
 - **Round.** 90 seconds, points score. Wave 1 is five comets. A synthetic sweep plus jog bursts clears it in the unit test.
 - **Chunk.** The comet module is **1.97 kB gzip** (budget 12). First load **52.75 kB gzip** (entry 26.18 + zod 26.58), under the 55 kB gate.
+
+## Phase 10 — Nest Party pool to 9
+
+- **Six games.** Rain Maker (hip drop, shoulder fallback when hips are hidden), Pancake Stack (duck), Dragon Paddle (arm pump), Lantern Keeper (open hands pull moths in), Chef's Order (one shared ingredient spawned at the midpoint of both players' hands), UFO Weave (hip steer, duck, head collider). Each file is its own lazy chunk, all under 1.5 kB gzip (budget 12).
+- **Marathon.** The 9-round button plays Dumpling Catch, Jelly Bonk, Statue Stop, and the six new games once each. Every one of those nine has its own mechanic, so adjacent rounds never share a family. Touch Targets and Duck & Jump stay in the 3- and 5-round mix (that pool is 11, so a 9-round draw of it could not play every game once). A 5-round sample across seeds includes the new games.
+- **Bundle.** First load **52.80 kB gzip** (entry 26.22 + zod 26.58), under the 55 kB gate. Minigame kit 1.02 kB. Rooftop chunks still 115.90 kB.

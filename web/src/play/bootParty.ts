@@ -8,7 +8,12 @@ import {
   type MatchRecord,
   type SessionResult,
 } from '@movenest/shared'
-import { planPartyRounds, PARTY_POOL_CORE, PARTY_ROUND_MS, marathonAvailable } from '../activities/party/plan'
+import {
+  planPartyRounds,
+  PARTY_MARATHON,
+  PARTY_ROUND_MS,
+  marathonAvailable,
+} from '../activities/party/plan'
 import { saveLocalMatch } from '../activities/party/localMatches'
 import { matchWinner, scoreValue, starsForScores } from '../activities/party/kit/scoring'
 import type { ActivityEvent } from '../engine/activity'
@@ -39,7 +44,7 @@ export interface PartyHost {
 }
 
 export async function mountParty(host: PartyHost): Promise<PartyController> {
-  const rounds = planPartyRounds(host.seed, host.rounds, PARTY_POOL_CORE)
+  const rounds = planPartyRounds(host.seed, host.rounds)
   const matchId = asMatchId(ulid())
   const runtime = createActivityRuntime()
   const overlay = document.createElement('div')
@@ -48,11 +53,11 @@ export async function mountParty(host: PartyHost): Promise<PartyController> {
     <div class="party-card" id="party-card">
       <p class="party-kicker">Tock's Nest Party</p>
       <h2 id="party-status">Pick a match</h2>
-      <p id="party-rule" class="party-rule">3 or 5 rounds, 30 seconds each. A tie shares the star. Marathon unlocks with nine games.</p>
+      <p id="party-rule" class="party-rule">3 or 5 rounds, 30 seconds each. A tie shares the star. Marathon plays each of the nine party games once.</p>
       <div class="party-actions">
         <button type="button" id="party-rounds-3" class="btn">3 rounds</button>
         <button type="button" id="party-rounds-5" class="btn primary">5 rounds</button>
-        <button type="button" id="party-rounds-9" class="btn" disabled title="Marathon unlocks when all nine games are in the pool">9 marathon</button>
+        <button type="button" id="party-rounds-9" class="btn" title="Nine party games, each once">9 marathon</button>
       </div>
       <button type="button" id="party-start" class="btn primary">Start</button>
     </div>
@@ -70,7 +75,7 @@ export async function mountParty(host: PartyHost): Promise<PartyController> {
   const caption = overlay.querySelector('#cue-caption') as HTMLElement
   const startBtn = overlay.querySelector('#party-start') as HTMLButtonElement
   const marathonBtn = overlay.querySelector('#party-rounds-9') as HTMLButtonElement
-  marathonBtn.disabled = !marathonAvailable(PARTY_POOL_CORE.length)
+  marathonBtn.disabled = !marathonAvailable(PARTY_MARATHON.length)
 
   let roundCount = host.rounds
   let keys = rounds
@@ -86,13 +91,13 @@ export async function mountParty(host: PartyHost): Promise<PartyController> {
 
   const setCount = (n: number) => {
     roundCount = n
-    keys = planPartyRounds(host.seed, n, PARTY_POOL_CORE)
+    keys = planPartyRounds(host.seed, n)
     status.textContent = `${n} rounds ready`
   }
   overlay.querySelector('#party-rounds-3')?.addEventListener('click', () => setCount(3))
   overlay.querySelector('#party-rounds-5')?.addEventListener('click', () => setCount(5))
   startBtn.addEventListener('click', () => {
-    keys = planPartyRounds(host.seed, roundCount, PARTY_POOL_CORE)
+    keys = planPartyRounds(host.seed, roundCount)
     started = true
     mode = 'play'
     startBtn.hidden = true

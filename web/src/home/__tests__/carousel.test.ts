@@ -43,7 +43,12 @@ describe('catalog cards', () => {
     expect(cardFromKey('party:nest-party').playable).toBe(true)
     expect(cardFromKey('game:rooftop-rush').playable).toBe(true)
     expect(cardFromKey('game:comet-patrol').playable).toBe(true)
-    expect(cardFromKey('game:rain-maker').playable).toBe(false)
+    expect(cardFromKey('game:rain-maker').playable).toBe(true)
+    expect(cardFromKey('game:pancake-stack').playable).toBe(true)
+    expect(cardFromKey('game:dragon-paddle').playable).toBe(true)
+    expect(cardFromKey('game:lantern-keeper').playable).toBe(true)
+    expect(cardFromKey('game:chefs-order').playable).toBe(true)
+    expect(cardFromKey('game:ufo-weave').playable).toBe(true)
     expect(PLAYABLE_KEYS.has('pose:tree')).toBe(true)
   })
 
@@ -57,6 +62,10 @@ describe('catalog cards', () => {
     expect(choiceFromPlayKey('game:dumpling-catch')).toEqual({
       id: 'catalog',
       key: 'game:dumpling-catch',
+    })
+    expect(choiceFromPlayKey('game:rain-maker')).toEqual({
+      id: 'catalog',
+      key: 'game:rain-maker',
     })
     expect(choiceFromPlayKey('party:nest-party')).toBeNull()
   })

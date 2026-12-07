@@ -6,13 +6,35 @@ export interface PoolEntry {
   mechanic: string
 }
 
-/** Core pool until Phase 10 fills the marathon. */
+/**
+ * 3- and 5-round mixes. Touch Targets and Duck & Jump stay here.
+ * The marathon uses PARTY_MARATHON so nine rounds can play nine games once.
+ */
 export const PARTY_POOL_CORE: readonly PoolEntry[] = [
   { key: 'game:dumpling-catch', mechanic: 'catch' },
   { key: 'game:jelly-bonk', mechanic: 'bonk' },
   { key: 'game:statue-stop', mechanic: 'freeze' },
   { key: 'game:touch-targets', mechanic: 'reach' },
   { key: 'game:duck-jump', mechanic: 'dodge' },
+  { key: 'game:rain-maker', mechanic: 'rain' },
+  { key: 'game:pancake-stack', mechanic: 'stack' },
+  { key: 'game:dragon-paddle', mechanic: 'paddle' },
+  { key: 'game:lantern-keeper', mechanic: 'lantern' },
+  { key: 'game:chefs-order', mechanic: 'order' },
+  { key: 'game:ufo-weave', mechanic: 'weave' },
+]
+
+/** Nine party games, each with its own mechanic, played once in a marathon. */
+export const PARTY_MARATHON: readonly PoolEntry[] = [
+  { key: 'game:dumpling-catch', mechanic: 'catch' },
+  { key: 'game:jelly-bonk', mechanic: 'bonk' },
+  { key: 'game:statue-stop', mechanic: 'freeze' },
+  { key: 'game:rain-maker', mechanic: 'rain' },
+  { key: 'game:pancake-stack', mechanic: 'stack' },
+  { key: 'game:dragon-paddle', mechanic: 'paddle' },
+  { key: 'game:lantern-keeper', mechanic: 'lantern' },
+  { key: 'game:chefs-order', mechanic: 'order' },
+  { key: 'game:ufo-weave', mechanic: 'weave' },
 ]
 
 export const PARTY_ROUND_MS = 30_000
@@ -23,20 +45,21 @@ export function marathonAvailable(poolSize: number): boolean {
 
 /**
  * Seeded shuffle. No repeats. No two rounds of the same mechanic in a row.
- * 9-round marathon is refused until the pool has 9 games.
+ * A 9-round call with no pool uses PARTY_MARATHON, so each of those games plays once.
  */
 export function planPartyRounds(
   seed: number,
   rounds: number,
-  pool: readonly PoolEntry[] = PARTY_POOL_CORE,
+  pool?: readonly PoolEntry[],
 ): ActivityKey[] {
-  if (rounds === 9 && !marathonAvailable(pool.length)) {
+  const source = pool ?? (rounds === 9 ? PARTY_MARATHON : PARTY_POOL_CORE)
+  if (rounds === 9 && !marathonAvailable(source.length)) {
     throw new Error('Marathon needs nine games')
   }
-  if (rounds > pool.length) throw new Error('Not enough games for that many rounds')
+  if (rounds > source.length) throw new Error('Not enough games for that many rounds')
   if (rounds < 1) throw new Error('Need at least one round')
   const rng = mulberry32(seed >>> 0)
-  const order = [...pool]
+  const order = [...source]
   for (let i = order.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1))
     const a = order[i]!

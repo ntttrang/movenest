@@ -222,6 +222,14 @@ test.describe('MoveNest smoke', () => {
     await expect(page.locator('#round-summary')).toBeVisible({ timeout: 30_000 })
   })
 
+  test('Rain Maker shows the flower chip and reaches the summary', async ({ page }) => {
+    await page.goto('/?camera=fixture:squat&timeScale=16#/play/game%3Arain-maker')
+    await expect(page.locator('#rain-flowers')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('#round-summary')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('#history')).toContainText(/Rain Maker/)
+    await shot(page, 'phase10-rain-summary.png')
+  })
+
   test('Comet Patrol shows the recharge cue and reaches the summary', async ({ page }) => {
     await page.goto('/?camera=fixture:squat&timeScale=16#/play/game%3Acomet-patrol')
     await expect(page.locator('#comet-battery')).toBeVisible({ timeout: 15_000 })

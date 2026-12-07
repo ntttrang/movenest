@@ -1025,6 +1025,7 @@ body.play-compact .panels {
   height: 100%;
   z-index: 1;
 }
+.minigame-chip,
 #comet-battery {
   position: absolute;
   left: 8px;

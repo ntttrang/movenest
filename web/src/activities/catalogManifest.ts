@@ -29,6 +29,30 @@ export async function loadDefinitionByKey(
         unknown
       >
     }
+    case 'game:rain-maker': {
+      const mod = await import('./games/rainMaker')
+      return mod.rainMaker as ActivityDefinition<unknown, unknown>
+    }
+    case 'game:pancake-stack': {
+      const mod = await import('./games/pancakeStack')
+      return mod.pancakeStack as ActivityDefinition<unknown, unknown>
+    }
+    case 'game:dragon-paddle': {
+      const mod = await import('./games/dragonPaddle')
+      return mod.dragonPaddle as ActivityDefinition<unknown, unknown>
+    }
+    case 'game:lantern-keeper': {
+      const mod = await import('./games/lanternKeeper')
+      return mod.lanternKeeper as ActivityDefinition<unknown, unknown>
+    }
+    case 'game:chefs-order': {
+      const mod = await import('./games/chefsOrder')
+      return mod.chefsOrder as ActivityDefinition<unknown, unknown>
+    }
+    case 'game:ufo-weave': {
+      const mod = await import('./games/ufoWeave')
+      return mod.ufoWeave as ActivityDefinition<unknown, unknown>
+    }
     case 'game:comet-patrol': {
       const mod = await import('./games/cometPatrol')
       return mod.cometPatrol() as ActivityDefinition<unknown, unknown>
