@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto'
 import {
   activityKey,
   activityRankRules,
@@ -7,6 +8,7 @@ import {
   playerSk,
   quotaSk,
   sessionSk,
+  ulid,
   ulidLowerBound,
   MATCH_PREFIX,
   PLAYER_PREFIX,
@@ -89,6 +91,14 @@ const SESSION_SK_MAX = `${SESSION_PREFIX}~`
 /** Cap on sessions read for one family request (filters run in Lambda, no GSI). */
 const MAX_SESSIONS_SCANNED = 1000
 const QUOTA_TTL_SECONDS = 48 * 60 * 60
+const PAIR_TTL_MS = 10 * 60 * 1000
+const PAIR_SK = 'META'
+
+export type PairFailure = 'missing' | 'expired' | 'used' | 'no_offer'
+
+function pairPk(code: string): string {
+  return `PAIR#${code}`
+}
 
 export interface ListSessionsOptions {
   playerId?: PlayerId
@@ -280,6 +290,70 @@ export class FamilyRepository {
   async tryConsumeQuota(familyId: FamilyId, day: string, max: number): Promise<boolean> {
     const ttl = Math.floor(Date.now() / 1000) + QUOTA_TTL_SECONDS
     return this.store.addQuota(familyPk(familyId), quotaSk(day), max, ttl)
+  }
+
+  /**
+   * Phone Cam pairing lives on `PAIR#<code>`, never on the family partition.
+   * The code is six digits, single-use, and unreadable after 10 minutes.
+   */
+  async createPair(familyId: FamilyId, nowMs: number): Promise<{ code: string; pairId: string }> {
+    const expiresAtMs = nowMs + PAIR_TTL_MS
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const code = randomInt(0, 1_000_000).toString().padStart(6, '0')
+      const pairId = ulid(nowMs + attempt)
+      const wrote = await this.store.put(
+        {
+          PK: pairPk(code),
+          SK: PAIR_SK,
+          entity: 'pair',
+          pairId,
+          familyId,
+          createdAtMs: nowMs,
+          expiresAtMs,
+          ttl: Math.floor(expiresAtMs / 1000),
+        },
+        'absent',
+      )
+      if (wrote === 'ok') return { code, pairId }
+    }
+    throw new Error('pair_code_exhausted')
+  }
+
+  async putPairOffer(code: string, sdp: string, nowMs: number): Promise<'ok' | PairFailure> {
+    const loaded = await this.loadPair(code, nowMs)
+    if (typeof loaded === 'string') return loaded
+    if (loaded.offer || loaded.answer) return 'used'
+    await this.store.put({ ...loaded, offer: sdp })
+    return 'ok'
+  }
+
+  async getPairOffer(code: string, nowMs: number): Promise<{ sdp: string | null } | PairFailure> {
+    const loaded = await this.loadPair(code, nowMs)
+    if (typeof loaded === 'string') return loaded
+    return { sdp: typeof loaded.offer === 'string' ? loaded.offer : null }
+  }
+
+  async putPairAnswer(code: string, sdp: string, nowMs: number): Promise<'ok' | PairFailure> {
+    const loaded = await this.loadPair(code, nowMs)
+    if (typeof loaded === 'string') return loaded
+    if (!loaded.offer) return 'no_offer'
+    if (loaded.answer) return 'used'
+    await this.store.put({ ...loaded, answer: sdp })
+    return 'ok'
+  }
+
+  async getPairAnswer(code: string, nowMs: number): Promise<{ sdp: string | null } | PairFailure> {
+    const loaded = await this.loadPair(code, nowMs)
+    if (typeof loaded === 'string') return loaded
+    return { sdp: typeof loaded.answer === 'string' ? loaded.answer : null }
+  }
+
+  private async loadPair(code: string, nowMs: number): Promise<RepoItem | PairFailure> {
+    if (!/^\d{6}$/.test(code)) return 'missing'
+    const item = await this.store.get(pairPk(code), PAIR_SK)
+    if (!item) return 'missing'
+    if (nowMs >= Number(item.expiresAtMs)) return 'expired'
+    return item
   }
 }
 

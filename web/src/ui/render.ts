@@ -122,6 +122,7 @@ export function mountShell(root: HTMLElement): void {
           <p id="status" class="status" role="status"></p>
           <div class="actions">
             <button type="button" id="btn-start" class="btn primary">Start camera</button>
+            <button type="button" id="btn-phone" class="btn ghost">Use phone camera</button>
             <button type="button" id="btn-demo" class="btn ghost">Try demo pose</button>
             <button type="button" id="btn-reset" class="btn ghost" disabled>Save &amp; reset</button>
             <button type="button" id="btn-download-landmarks" class="btn ghost" hidden>Download landmarks</button>

@@ -1,4 +1,4 @@
-import { asFamilyId, asJobId, asPlayerId, ulid } from '@movenest/shared'
+import { asFamilyId, asJobId, asPlayerId, familyPk, ulid } from '@movenest/shared'
 import { describe, expect, it } from 'vitest'
 import { session } from '../testing/fakes.js'
 import { createDynamoDocumentStore } from './dynamoStore.js'
@@ -13,6 +13,34 @@ const T0 = Date.parse('2026-12-01T03:00:00.000Z')
 function repo() {
   return new FamilyRepository(new InMemoryDocumentStore())
 }
+
+describe('phone cam pairing', () => {
+  it('writes PAIR# and leaves the family partition empty', async () => {
+    const store = new InMemoryDocumentStore()
+    const r = new FamilyRepository(store)
+    const pair = await r.createPair(A, T0)
+    expect(pair.code).toMatch(/^\d{6}$/)
+    expect(await store.query(familyPk(A), { prefix: '' })).toEqual([])
+    expect(await store.query(familyPk(B), { prefix: '' })).toEqual([])
+    const item = await store.get(`PAIR#${pair.code}`, 'META')
+    expect(item?.PK).toBe(`PAIR#${pair.code}`)
+    expect(item?.familyId).toBe(A)
+  })
+
+  it('accepts one offer and one answer, then refuses reuse, and hides the code after 10 minutes', async () => {
+    const r = repo()
+    const pair = await r.createPair(A, T0)
+    expect(await r.putPairAnswer(pair.code, 'answer', T0)).toBe('no_offer')
+    expect(await r.putPairOffer(pair.code, 'offer', T0)).toBe('ok')
+    expect(await r.putPairOffer(pair.code, 'again', T0)).toBe('used')
+    expect(await r.getPairOffer(pair.code, T0)).toEqual({ sdp: 'offer' })
+    expect(await r.putPairAnswer(pair.code, 'answer', T0)).toBe('ok')
+    expect(await r.putPairAnswer(pair.code, 'again', T0)).toBe('used')
+    expect(await r.getPairAnswer(pair.code, T0 + 10 * 60 * 1000 - 1)).toEqual({ sdp: 'answer' })
+    expect(await r.getPairOffer(pair.code, T0 + 10 * 60 * 1000)).toBe('expired')
+    expect(await r.getPairAnswer(pair.code, T0 + 10 * 60 * 1000)).toBe('expired')
+  })
+})
 
 describe('activity stats', () => {
   it('keeps an all-time total past the 1000-session scan cap', async () => {

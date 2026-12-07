@@ -245,6 +245,21 @@ test.describe('MoveNest smoke', () => {
     await shot(page, 'phase9-comet-summary.png')
   })
 
+  test('phone camera page takes a code and the laptop button asks you to sign in', async ({ page }) => {
+    await page.goto('/?code=123456#/phone')
+    await expect(page.getByRole('heading', { name: 'Phone camera' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByLabel('Code')).toHaveValue('123456')
+    await expect(page.getByText('Keep this page open. The laptop is using this phone as the camera.')).toHaveCount(0)
+    await shot(page, 'phase13-phone.png')
+
+    await page.goto('/?camera=fixture:standing&timeScale=1#/play/exercise:squat')
+    const phone = page.getByRole('button', { name: 'Use phone camera' })
+    await expect(phone).toBeVisible({ timeout: 15_000 })
+    await phone.click()
+    await expect(page.getByRole('dialog', { name: 'Use phone camera' })).toContainText(/Sign in/)
+    await shot(page, 'phase13-phone-signin.png')
+  })
+
   test('a lost rooftop graphics context returns home', async ({ page }) => {
     await page.goto('/?camera=fixture:standing&timeScale=1#/play/game%3Arooftop-rush')
     const canvas = page.locator('#rooftop-canvas')

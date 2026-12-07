@@ -9,6 +9,8 @@ import {
   createApiLogger,
   createApiMetrics,
   recordClientFps,
+  recordPairingConnected,
+  recordPairingStarted,
   recordPlayMix,
   recordQuotaRejection,
   recordSessionsSaved,
@@ -74,6 +76,8 @@ const route = createApiHandler({
     sessionsSaved: (count) => recordSessionsSaved(metrics, count),
     playMix: (family) => recordPlayMix(metrics, family),
     clientFps: (tier, fps) => recordClientFps(metrics, tier, fps),
+    pairingStarted: () => recordPairingStarted(metrics),
+    pairingConnected: () => recordPairingConnected(metrics),
     quotaRejected: () => recordQuotaRejection(metrics),
   },
 })

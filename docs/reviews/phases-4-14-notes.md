@@ -79,3 +79,13 @@ Substitutions and deferrals made while implementing the roadmap. Each phase appe
 - **Play mix.** Sessions still emit `SessionsSaved` with only the `service` dimension, so the existing dashboard widget keeps matching. A separate `PlayMix` metric carries `family` (`party`, `arcade`, `exercise`, `workout`, `pose`, `flow`). The dashboard has a “Play mix” widget for those six. `game:` maps to arcade and `party:` to party.
 - **Token alarm.** `BedrockInputTokens` (namespace MoveNest, dimension `service=coachWorker`) alarms when the daily sum passes 1,000,000. Missing data does not breach. The alarm notifies the existing SNS topic. No wildcard IAM.
 - **Bundle.** First load **53.35 kB gzip** (entry 26.78 + zod 26.58), under the 55 kB gate. The new recording helpers live in the module the entry already imported for the pose connectors.
+
+## Phase 13 — Phone Cam
+
+- **Pairing.** `POST /pair` is JWT-only and returns a 6-digit code plus a `pairId`. The item is `PAIR#<code>` with a 10-minute TTL. It is not written on the family partition. `GET`/`POST /pair/{code}/offer` and `/answer` have no authorizer. API Gateway throttles those four routes at 2 rps / burst 5. One offer and one answer; a second post is 409 `pair_used`. After 10 minutes the code reads as `pair_expired`.
+- **Non-trickle.** The offer and the answer are posted only after `iceGatheringState` is `complete`, so one HTTP poll is enough. ICE servers are STUN only (`stun:stun.l.google.com:19302`). A TURN url throws. If gathering times out, the screen says same-Wi-Fi is required and that MoveNest does not use a relay.
+- **Screens.** `#/phone` is the sender (rear camera, then front). The laptop **Use phone camera** button mints the code when signed in. Guests see “Sign in on this laptop to use a phone as the camera.” The phone is told to keep the page open. A failed, disconnected, or closed peer connection returns the laptop to the webcam. The phone URL is `/?code=123456#/phone`.
+- **QR.** The laptop shows the six digits in large type and that URL. A bitmap QR was not added.
+- **Not run here.** A real phone on the same Wi-Fi cannot be attached to this environment, so the ≥ 24 Hz manual test was not run. Signaling, expiry, single use, family isolation, and the two screens are covered by unit tests and a fixture Playwright pass.
+- **Metrics.** `PairingStarted` fires when the code is minted. `PairingConnected` fires when the answer is stored (signaling finished, not ICE success). The dashboard widget is titled “Phone Cam”.
+- **Bundle.** First load **53.73 kB gzip** (entry 27.15 + zod 26.58). The phone sender, receiver, and signaling client are lazy chunks.

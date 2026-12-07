@@ -21,7 +21,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs'
 import * as lambda_destinations from 'aws-cdk-lib/aws-lambda-destinations'
 import type { IConstruct } from 'constructs'
 import { Construct } from 'constructs'
-import { FAMILY_ROUTES, PUBLIC_ROUTES, splitRouteKey } from '../src/api/routes.js'
+import { FAMILY_ROUTES, PAIR_ROUTES, PUBLIC_ROUTES, splitRouteKey } from '../src/api/routes.js'
 import { DEFAULT_MAX_TOKENS } from '../src/coach/bedrock.js'
 import { MAX_RECORDING_BYTES } from '../src/lib/recordings.js'
 import { MoveNestObservability } from './observability.js'
@@ -340,7 +340,7 @@ export class MoveNestStack extends cdk.Stack {
         maxAge: cdk.Duration.days(1),
       },
     })
-    new apigwv2.HttpStage(this, 'DefaultStage', {
+    const stage = new apigwv2.HttpStage(this, 'DefaultStage', {
       httpApi,
       stageName: '$default',
       autoDeploy: true,
@@ -370,9 +370,19 @@ export class MoveNestStack extends cdk.Stack {
     for (const routeKey of FAMILY_ROUTES) addRoute(routeKey, true)
     for (const routeKey of PUBLIC_ROUTES) {
       for (const route of addRoute(routeKey, false)) {
-        acknowledge(route, { APIG4: 'Unauthenticated health check; returns { ok: true } and reads no data.' })
+        const reason =
+          routeKey === 'GET /health'
+            ? 'Unauthenticated health check; returns { ok: true } and reads no data.'
+            : 'Phone Cam signaling. A 6-digit one-time code, a 10-minute TTL, and a 2 rps / 5 burst throttle guard the route. It never reads or writes family items.'
+        acknowledge(route, { APIG4: reason })
       }
     }
+    const cfnStage = stage.node.defaultChild as apigwv2.CfnStage
+    const pairThrottle = { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5 }
+    cfnStage.addPropertyOverride(
+      'RouteSettings',
+      Object.fromEntries(PAIR_ROUTES.map((routeKey) => [routeKey, pairThrottle])),
+    )
 
     // --- Deploy the web app (when built) and the runtime config.json it reads ---
     const webDistDir = props.webDistDir ?? path.join(backendDir, '../web/dist')

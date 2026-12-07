@@ -40,14 +40,16 @@ import {
   RECORDING_URL_TTL_SECONDS,
   recordingKey,
 } from '../lib/recordings.js'
-import type { FamilyRepository } from '../lib/repository.js'
+import type { FamilyRepository, PairFailure } from '../lib/repository.js'
 import { saigonDay, saigonWeekStartMs } from '../lib/time.js'
-import { isFamilyRoute, type FamilyRouteKey } from './routes.js'
+import { isFamilyRoute, isPairRoute, type FamilyRouteKey } from './routes.js'
 
 export interface ApiMetricsSink {
   sessionsSaved?(count: number): void
   playMix?(family: string): void
   clientFps?(tier: 'gpu' | 'cpu', fps: number): void
+  pairingStarted?(): void
+  pairingConnected?(): void
   quotaRejected?(): void
 }
 
@@ -298,6 +300,12 @@ const handlers: Record<FamilyRouteKey, FamilyHandler> = {
     return json(200, { matches })
   },
 
+  'POST /pair': async ({ familyId, nowMs }, deps) => {
+    const created = await deps.repo.createPair(familyId, nowMs)
+    deps.metrics?.pairingStarted?.()
+    return json(201, created)
+  },
+
   'POST /coach/reports': (req, deps) => startCoachJob('report', req, deps),
   'GET /coach/reports/{jobId}': (req, deps) => readCoachJob('report', req, deps),
   'POST /coach/plan-lab': (req, deps) => startCoachJob('planLab', req, deps),
@@ -348,10 +356,51 @@ async function readCoachJob(
   return json(200, publicJob(job, nowMs))
 }
 
+const SdpBodySchema = z.object({ sdp: z.string().min(1).max(20_000) })
+
+function pairResult(reason: 'ok' | PairFailure | { sdp: string | null }): ApiResult {
+  if (reason === 'ok') return json(200, { ok: true })
+  if (typeof reason === 'object') return json(200, reason)
+  if (reason === 'used') return json(409, { error: 'pair_used' })
+  if (reason === 'expired') return json(404, { error: 'pair_expired' })
+  if (reason === 'no_offer') return json(409, { error: 'offer_missing' })
+  return json(404, { error: 'pair_not_found' })
+}
+
+const pairRouteHandlers = {
+  'POST /pair/{code}/offer': async ({ params, body, nowMs }, deps) => {
+    const input = parseWith(SdpBodySchema, body)
+    return pairResult(await deps.repo.putPairOffer(params.code ?? '', input.sdp, nowMs))
+  },
+  'GET /pair/{code}/offer': async ({ params, nowMs }, deps) =>
+    pairResult(await deps.repo.getPairOffer(params.code ?? '', nowMs)),
+  'POST /pair/{code}/answer': async ({ params, body, nowMs }, deps) => {
+    const input = parseWith(SdpBodySchema, body)
+    const wrote = await deps.repo.putPairAnswer(params.code ?? '', input.sdp, nowMs)
+    if (wrote === 'ok') deps.metrics?.pairingConnected?.()
+    return pairResult(wrote)
+  },
+  'GET /pair/{code}/answer': async ({ params, nowMs }, deps) =>
+    pairResult(await deps.repo.getPairAnswer(params.code ?? '', nowMs)),
+} satisfies Record<
+  string,
+  (req: { params: Record<string, string | undefined>; body: unknown; nowMs: number }, deps: ApiDeps) => Promise<ApiResult>
+>
+
 export function createApiHandler(deps: ApiDeps) {
   return async (event: APIGatewayProxyEventV2): Promise<ApiResult> => {
     try {
       if (event.routeKey === 'GET /health') return json(200, { ok: true })
+      if (isPairRoute(event.routeKey)) {
+        return await pairRouteHandlers[event.routeKey](
+          {
+            body: parseJsonBody(event.body, event.isBase64Encoded),
+            params: event.pathParameters ?? {},
+            nowMs: deps.now(),
+          },
+          deps,
+        )
+      }
       if (!isFamilyRoute(event.routeKey)) return json(404, { error: 'not_found' })
       const familyId = getFamilyId(event)
       if (!familyId) return json(401, { error: 'unauthorized' })

@@ -223,6 +223,23 @@ export class MoveNestObservability extends Construct {
 
     this.dashboard.addWidgets(
       new cloudwatch.GraphWidget({
+        title: 'Phone Cam',
+        left: ['PairingStarted', 'PairingConnected'].map(
+          (metricName) =>
+            new cloudwatch.Metric({
+              namespace: METRIC_NAMESPACE,
+              metricName,
+              dimensionsMap: { service: 'api' },
+              statistic: 'Sum',
+              period: cdk.Duration.hours(1),
+            }),
+        ),
+        width: 12,
+      }),
+    )
+
+    this.dashboard.addWidgets(
+      new cloudwatch.GraphWidget({
         title: 'Bedrock token usage',
         left: [
           new cloudwatch.Metric({

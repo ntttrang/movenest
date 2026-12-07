@@ -46,6 +46,14 @@ export function recordClientFps(metrics: Metrics, tier: 'gpu' | 'cpu', fps: numb
   metrics.addMetric('ClientFps', MetricUnit.Count, fps)
 }
 
+export function recordPairingStarted(metrics: Metrics): void {
+  metrics.addMetric('PairingStarted', MetricUnit.Count, 1)
+}
+
+export function recordPairingConnected(metrics: Metrics): void {
+  metrics.addMetric('PairingConnected', MetricUnit.Count, 1)
+}
+
 export function recordQuotaRejection(metrics: Metrics): void {
   metrics.addMetric('CoachQuotaRejected', MetricUnit.Count, 1)
 }

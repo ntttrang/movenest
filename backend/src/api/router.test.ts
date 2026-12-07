@@ -334,6 +334,42 @@ describe('matches', () => {
   })
 })
 
+describe('phone cam pairing', () => {
+  it('exchanges one offer and one answer without a JWT on the phone routes', async () => {
+    const { call } = setup()
+    const created = await call('POST /pair')
+    expect(created.status).toBe(201)
+    const params = { code: created.body.code as string }
+    expect(
+      (await call('POST /pair/{code}/offer', { family: null, params, body: { sdp: 'offer' } })).status,
+    ).toBe(200)
+    expect((await call('GET /pair/{code}/offer', { family: null, params })).body.sdp).toBe('offer')
+    expect(
+      (await call('POST /pair/{code}/answer', { family: null, params, body: { sdp: 'answer' } })).status,
+    ).toBe(200)
+    expect((await call('GET /pair/{code}/answer', { family: null, params })).body.sdp).toBe('answer')
+    expect(
+      (await call('POST /pair/{code}/offer', { family: null, params, body: { sdp: 'again' } })).status,
+    ).toBe(409)
+  })
+
+  it('stops serving the code 10 minutes after it was created', async () => {
+    const { call, advance } = setup()
+    const created = await call('POST /pair')
+    const params = { code: created.body.code as string }
+    await call('POST /pair/{code}/offer', { family: null, params, body: { sdp: 'offer' } })
+    advance(10 * 60 * 1000)
+    expect((await call('GET /pair/{code}/offer', { family: null, params })).body.error).toBe('pair_expired')
+  })
+
+  it('requires a JWT to mint a code and does not list the pair as a family session', async () => {
+    const { call, repo } = setup()
+    expect((await call('POST /pair', { family: null })).status).toBe(401)
+    await call('POST /pair')
+    expect(await repo.listSessions(asFamilyId('family-a'))).toEqual([])
+  })
+})
+
 describe('telemetry beacon', () => {
   it('accepts one beacon per session and refuses the second', async () => {
     const { call } = setup()

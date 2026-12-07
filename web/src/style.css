@@ -1077,3 +1077,36 @@ body.play-compact .panels {
 .cue-caption:empty {
   display: none;
 }
+
+.phone-cam {
+  max-width: 28rem;
+  margin: 1.5rem auto;
+  padding: 1rem;
+}
+
+.phone-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 1.5rem;
+  background: rgba(8, 16, 28, 0.88);
+  text-align: center;
+}
+
+.phone-code {
+  font-size: 2.5rem;
+  letter-spacing: 0.3rem;
+  font-weight: 700;
+}
+
+.phone-code-input {
+  font-size: 1.5rem;
+  letter-spacing: 0.2rem;
+  width: 8rem;
+}

@@ -966,6 +966,53 @@ function stopLoop(): void {
   rafId = 0
 }
 
+async function openPhoneSender(): Promise<void> {
+  if (!appFrame) return
+  if (playBooted) {
+    playBootGen += 1
+    void persistSessionSnapshot()
+    stopPlaySources()
+  }
+  appFrame.setView('home')
+  homeMount?.destroy()
+  homeMount = null
+  const { mountPhoneSender } = await import('./phone/mountPhone')
+  const params = new URLSearchParams(location.search)
+  const hashQuery = location.hash.includes('?')
+    ? location.hash.slice(location.hash.indexOf('?') + 1)
+    : ''
+  const handle = mountPhoneSender(appFrame.homeRoot, {
+    baseUrl: config.apiBaseUrl,
+    initialCode: params.get('code') ?? new URLSearchParams(hashQuery).get('code') ?? '',
+  })
+  homeMount = handle
+}
+
+async function openPhoneReceiver(): Promise<void> {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const { mountPhoneReceiver } = await import('./phone/mountReceiver')
+  let handle: { destroy: () => void } | null = null
+  const close = () => {
+    handle?.destroy()
+    host.remove()
+  }
+  handle = mountPhoneReceiver(host, {
+    baseUrl: config.apiBaseUrl,
+    getToken: freshIdToken,
+    onStream: (stream) => {
+      void bindStream(stream, () => {
+        for (const track of stream.getTracks()) track.stop()
+      })
+    },
+    onClose: close,
+    onLost: () => {
+      close()
+      void startCamera()
+    },
+  })
+}
+
 async function startCamera(): Promise<void> {
   setBusy(true)
   updateStatus('requesting')
@@ -1497,6 +1544,7 @@ async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
   }, 1500)
 
   $('btn-start').addEventListener('click', () => void startCamera())
+  $('btn-phone').addEventListener('click', () => void openPhoneReceiver())
   $('btn-demo').addEventListener('click', () => void startDemo())
   $('btn-reset').addEventListener('click', () => void resetActivity(true))
 
@@ -1586,6 +1634,10 @@ async function boot(): Promise<void> {
     const kind = viewKindForRoute(route)
     if (route.name === 'party') {
       await openParty()
+      return
+    }
+    if (route.name === 'phone') {
+      await openPhoneSender()
       return
     }
     if (kind === 'play') {

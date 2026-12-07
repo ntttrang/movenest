@@ -11,6 +11,8 @@ describe('hash router', () => {
   it('parses family and coach', () => {
     expect(parseHash('#/family')).toEqual({ name: 'family' })
     expect(parseHash('#/coach')).toEqual({ name: 'coach' })
+    expect(parseHash('#/phone')).toEqual({ name: 'phone' })
+    expect(parseHash('#/phone?code=123456')).toEqual({ name: 'phone' })
   })
 
   it('parses play keys with encoding', () => {
@@ -37,6 +39,7 @@ describe('hash router', () => {
       { name: 'party' as const },
       { name: 'gym' as const, workoutId: 'wake-up-five' },
       { name: 'yoga' as const, sessionId: 'sunrise-stretch' },
+      { name: 'phone' as const },
     ]
     for (const r of routes) {
       expect(parseHash(routeToHash(r))).toEqual(r)
