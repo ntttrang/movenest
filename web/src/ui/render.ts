@@ -1,6 +1,6 @@
 import type { CameraStatus } from '../camera/webcam'
 import type { ActivityHud } from '../activities/types'
-import { ACTIVITY_OPTIONS, type ActivityChoice } from '../activities/registry'
+import { ACTIVITY_OPTIONS, type ActivityChoice } from '../activities/manifest'
 import {
   ACTIVITY_CATALOG,
   ACTIVITY_KEYS,
@@ -137,6 +137,7 @@ export function mountShell(root: HTMLElement): void {
             <button type="button" id="btn-start" class="btn primary">Start camera</button>
             <button type="button" id="btn-demo" class="btn ghost">Try demo pose</button>
             <button type="button" id="btn-reset" class="btn ghost" disabled>Save &amp; reset</button>
+            <button type="button" id="btn-download-landmarks" class="btn ghost" hidden>Download landmarks</button>
           </div>
         </section>
 

@@ -4,6 +4,7 @@ import {
   activityKey,
   asPlayerId,
   asSessionId,
+  POSE_CONNECTIONS,
   ulid,
   type Player,
   type SessionResult,
@@ -15,8 +16,14 @@ import {
   stopStream,
   type CameraStatus,
 } from './camera/webcam'
+import {
+  createFixtureCamera,
+  parseFixtureCameraParam,
+  parseTimeScale,
+  type FixtureCamera,
+} from './camera/fixture'
 import { drawSkeletons } from './pose/drawSkeleton'
-import { createPoseTracker, type PoseTracker } from './pose/landmarker'
+import type { PoseTracker } from './pose/landmarker'
 import {
   ApiRecordingStore,
   ApiSessionStore,
@@ -30,7 +37,12 @@ import {
   type SessionStore,
 } from './storage'
 import { createAuthClient, type AuthClient, type AuthSession } from './auth/cognito'
-import { getActivity, type ActivityChoice } from './activities/registry'
+import {
+  getActivity,
+  loadActivity,
+  prefetchAllActivities,
+  type ActivityChoice,
+} from './activities/registry'
 import type { ActivityModule } from './activities/types'
 import {
   activityHint,
@@ -87,6 +99,13 @@ const ACTIVITY_HOTKEYS: ActivityChoice[] = [
   { id: 'dodge' },
 ]
 
+const searchParams = new URLSearchParams(location.search)
+const fixtureName = parseFixtureCameraParam(location.search)
+const timeScale = parseTimeScale(location.search)
+const debugParam = searchParams.get('debug') ?? ''
+const debugPerf = debugParam.includes('perf')
+const debugRecord = debugParam.includes('record') || debugParam === 'record'
+
 let store: SessionStore = new LocalSessionStore()
 let recordings: RecordingStore = new LocalRecordingStore()
 let config: RuntimeConfig
@@ -99,6 +118,8 @@ let cameraStatus: CameraStatus = 'idle'
 let mediaStream: MediaStream | null = null
 let stopDemo: (() => void) | null = null
 let tracker: PoseTracker | null = null
+let fixtureCamera: FixtureCamera | null = null
+let fixtureOriginMs: number | null = null
 let rafId = 0
 let lastVideoTime = -1
 let lastTs = 0
@@ -124,8 +145,6 @@ let bigScreen = false
 let appRoot: HTMLElement | null = null
 const identity = createIdentityTracker(MAX_PLAYERS)
 const perf = new PerfMonitor()
-const debugPerf = new URLSearchParams(location.search).has('debug') &&
-  new URLSearchParams(location.search).get('debug')?.includes('perf')
 
 function $(id: string): HTMLElement {
   const el = document.getElementById(id)
@@ -139,6 +158,7 @@ function setBusy(busy: boolean): void {
 }
 
 function modeLabel(): string {
+  if (fixtureCamera) return `Fixture · ${fixtureCamera.name}${timeScale !== 1 ? ` · ×${timeScale}` : ''}`
   if (authSession) return `Signed in · ${authSession.email || 'family'}`
   if (isCloudConfigured(config)) return 'Cloud ready · guest until sign-in'
   return 'Guest · local only'
@@ -156,6 +176,27 @@ function syncHud(): void {
   ;($('btn-reset') as HTMLButtonElement).disabled = cameraStatus !== 'ready'
   const mode = $('mode-badge')
   if (mode) mode.textContent = modeLabel()
+  syncDownloadButton()
+}
+
+function syncDownloadButton(): void {
+  const btn = $('btn-download-landmarks') as HTMLButtonElement
+  btn.hidden = !debugRecord
+  btn.disabled = recordingBuffer.isEmpty()
+}
+
+function downloadRecordingSnapshot(): void {
+  if (recordingBuffer.isEmpty()) return
+  const snapshot = recordingBuffer.snapshot()
+  const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
+    type: 'application/json',
+  })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `movenest-landmarks-${Date.now()}.json`
+  a.click()
+  URL.revokeObjectURL(url)
 }
 
 async function freshIdToken(): Promise<string | null> {
@@ -199,16 +240,18 @@ function updateStatus(status: CameraStatus, detail?: string): void {
 function resizeOverlay(): void {
   const video = $('video') as HTMLVideoElement
   const canvas = $('overlay') as HTMLCanvasElement
-  const w = video.videoWidth || 1280
-  const h = video.videoHeight || 720
+  const w = video.videoWidth || 640
+  const h = video.videoHeight || 360
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w
     canvas.height = h
   }
 }
 
-async function ensureTracker(): Promise<PoseTracker> {
+async function ensureTracker(): Promise<PoseTracker | null> {
+  if (fixtureCamera) return null
   if (tracker) return tracker
+  const { createPoseTracker } = await import('./pose/landmarker')
   tracker = await createPoseTracker(MAX_PLAYERS)
   return tracker
 }
@@ -227,14 +270,16 @@ function playerIdForIndex(index: number): ReturnType<typeof asPlayerId> {
 }
 
 function beginCountdownThenActivity(): void {
-  countdown = createCountdown(performance.now(), 3)
+  const wall = performance.now()
+  if (fixtureCamera && fixtureOriginMs == null) fixtureOriginMs = wall
+  countdown = createCountdown(scaledNow(wall), 3)
   pendingStartAfterCountdown = true
   audioBus.play('countdown')
   audioBus.speak('Three')
 }
 
-function startActivity(nowMs = performance.now()): void {
-  activity = getActivity(activityChoice)
+async function startActivity(nowMs = performance.now()): Promise<void> {
+  activity = await loadActivity(activityChoice)
   // Slots lock at round start (roadmap PR 2.1): never shrink mid-round on save.
   const slots = Math.max(1, Math.min(MAX_PLAYERS, identity.slotCount || activePlayerCount || 1))
   sessionPlayerCount = slots
@@ -279,10 +324,14 @@ async function persistSessionSnapshot(opts?: { keepalive?: boolean }): Promise<v
       )
     }
     await Promise.all(saves)
+    if (debugRecord && snapshot && !opts?.keepalive) {
+      downloadRecordingSnapshot()
+    }
     recordingBuffer.reset()
     if (!opts?.keepalive) await refreshLists()
   } finally {
     saving = false
+    syncDownloadButton()
   }
 }
 
@@ -325,27 +374,52 @@ function speakCueFromHud(): void {
   }
 }
 
+function scaledNow(wallNow: number): number {
+  if (!fixtureCamera || fixtureOriginMs == null || timeScale === 1) return wallNow
+  return fixtureOriginMs + (wallNow - fixtureOriginMs) * timeScale
+}
+
 function onFrame(now: number): void {
   rafId = requestAnimationFrame(onFrame)
   const video = $('video') as HTMLVideoElement
   const canvas = $('overlay') as HTMLCanvasElement
   const ctx = canvas.getContext('2d')
-  if (!tracker || !ctx || video.readyState < 2) return
+  if (!ctx || video.readyState < 2) return
+  if (!fixtureCamera && !tracker) return
 
-  if (video.currentTime === lastVideoTime) return
-  lastVideoTime = video.currentTime
+  // Fixture streams may not advance currentTime; gate on rAF instead.
+  if (!fixtureCamera) {
+    if (video.currentTime === lastVideoTime) return
+    lastVideoTime = video.currentTime
+  } else if (now - lastTs < 8) {
+    // ~120 Hz cap is plenty; still allow timeScale catch-up via scaledNow
+  }
+
   resizeOverlay()
 
-  const timestampMs = Math.max(now, lastTs + 1)
-  lastTs = timestampMs
+  const wallTs = Math.max(now, lastTs + 1)
+  lastTs = wallTs
+  const timestampMs = scaledNow(wallTs)
 
   const detectStart = performance.now()
-  const result = tracker.detect(video, timestampMs)
+  let screenPoses: Array<Array<{ x: number; y: number; visibility?: number }>>
+  let connections: ReadonlyArray<{ start: number; end: number }> = POSE_CONNECTIONS
+
+  if (fixtureCamera) {
+    if (fixtureOriginMs == null) fixtureOriginMs = wallTs
+    const fixtureT = (wallTs - fixtureOriginMs) * timeScale
+    // Fixture landmarks are already in screen-ish normalized space (front view).
+    screenPoses = fixtureCamera.posesAt(fixtureT)
+    connections = fixtureCamera.connections
+  } else {
+    const result = tracker!.detect(video, timestampMs)
+    screenPoses = (result.landmarks ?? []).map((pose) =>
+      mirrorLandmarksToScreen(pose),
+    )
+    connections = tracker!.connections
+  }
   const detectMs = performance.now() - detectStart
-  // Screen space: mirror once so logic/draw match the CSS-mirrored video.
-  const screenPoses = (result.landmarks ?? []).map((pose) =>
-    mirrorLandmarksToScreen(pose),
-  )
+
   if (!identity.locked && screenPoses.length > 0) {
     identity.lock(screenPoses)
   }
@@ -360,6 +434,7 @@ function onFrame(now: number): void {
   // Countdown gate: freeze activity until Go!
   if (countdown.phase === 'running') {
     const prev = countdown.value
+    // Advance countdown with scaled time so ?timeScale= speeds Ready→Go.
     countdown = tickCountdown(countdown, timestampMs)
     if (countdown.value !== prev && countdown.phase === 'running' && countdown.value > 0) {
       audioBus.play('countdown')
@@ -370,7 +445,7 @@ function onFrame(now: number): void {
       canvas.width,
       canvas.height,
       screenPoses as Parameters<typeof drawSkeletons>[3],
-      tracker.connections,
+      [...connections],
     )
     if (countdown.phase === 'running') {
       const label = countdownLabel(countdown)
@@ -384,9 +459,10 @@ function onFrame(now: number): void {
       countdown = idleCountdown()
       // Re-lock slots at the moment play starts.
       if (screenPoses.length > 0) identity.lock(screenPoses)
-      startActivity(timestampMs)
-      audioBus.play('fanfare')
-      audioBus.speak('Go')
+      void startActivity(timestampMs).then(() => {
+        audioBus.play('fanfare')
+        audioBus.speak('Go')
+      })
     }
   }
 
@@ -406,7 +482,7 @@ function onFrame(now: number): void {
     canvas.width,
     canvas.height,
     screenPoses as Parameters<typeof drawSkeletons>[3],
-    tracker.connections,
+    [...connections],
   )
   const stepStart = performance.now()
   activityState = activity.step(
@@ -451,12 +527,16 @@ function onFrame(now: number): void {
 async function bindStream(
   stream: MediaStream,
   stopSource: (() => void) | null = null,
+  opts: { fixture?: FixtureCamera | null } = {},
 ): Promise<void> {
   stopLoop()
   stopStream(mediaStream)
   stopDemo?.()
+  fixtureCamera?.stop()
   stopDemo = stopSource
   mediaStream = stream
+  fixtureCamera = opts.fixture ?? null
+  fixtureOriginMs = null
 
   const video = $('video') as HTMLVideoElement
   video.srcObject = stream
@@ -467,7 +547,7 @@ async function bindStream(
   lastVideoTime = -1
   lastTs = 0
   identity.reset()
-  updateStatus('ready')
+  updateStatus('ready', fixtureCamera ? `Fixture camera: ${fixtureCamera.name}` : undefined)
   beginCountdownThenActivity()
   rafId = requestAnimationFrame(onFrame)
 }
@@ -500,6 +580,20 @@ async function startDemo(): Promise<void> {
     await bindStream(demo.stream, demo.stop)
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Demo failed'
+    updateStatus('error', message)
+  } finally {
+    setBusy(false)
+  }
+}
+
+async function startFixture(name: string): Promise<void> {
+  setBusy(true)
+  updateStatus('requesting', `Loading fixture “${name}”…`)
+  try {
+    const fixture = createFixtureCamera(name)
+    await bindStream(fixture.stream, fixture.stop, { fixture })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Fixture failed'
     updateStatus('error', message)
   } finally {
     setBusy(false)
@@ -670,7 +764,10 @@ function selectActivity(choice: ActivityChoice): void {
   const value =
     choice.id === 'yoga' ? `yoga:${choice.pose}` : choice.id
   if (select.value !== value) select.value = value
-  void resetActivity(cameraStatus === 'ready')
+  void (async () => {
+    await loadActivity(choice)
+    await resetActivity(cameraStatus === 'ready')
+  })()
 }
 
 async function boot(): Promise<void> {
@@ -801,9 +898,17 @@ async function boot(): Promise<void> {
     })()
   })
 
-  $('activity-select').addEventListener('change', (e) => {
+  const activitySelect = $('activity-select') as HTMLSelectElement
+  activitySelect.addEventListener('change', (e) => {
     const value = (e.target as HTMLSelectElement).value
     selectActivity(parseActivityChoice(value))
+  })
+  // Prefetch lazy activity chunks when the user focuses the picker.
+  activitySelect.addEventListener('focus', () => {
+    prefetchAllActivities()
+  })
+  activitySelect.addEventListener('pointerdown', () => {
+    prefetchAllActivities()
   })
 
   $('lb-period').addEventListener('change', () => void refreshLists())
@@ -816,12 +921,18 @@ async function boot(): Promise<void> {
     syncMuteButton()
   })
   $('btn-fullscreen').addEventListener('click', () => toggleFullscreen())
+  $('btn-download-landmarks').addEventListener('click', () => {
+    downloadRecordingSnapshot()
+  })
   $('btn-play-again').addEventListener('click', () => {
     hideRoundSummary(root)
     void (async () => {
+      const activeFixture = fixtureCamera?.name
       if (cameraStatus === 'ready' && mediaStream) {
         beginCountdownThenActivity()
         if (!rafId) rafId = requestAnimationFrame(onFrame)
+      } else if (activeFixture) {
+        await startFixture(activeFixture)
       } else {
         await startDemo()
       }
@@ -835,7 +946,11 @@ async function boot(): Promise<void> {
     if (e.code === 'Space') {
       e.preventDefault()
       if (cameraStatus === 'ready') void resetActivity(true)
-      else void startCamera()
+      else {
+        const name = fixtureCamera?.name
+        if (name) void startFixture(name)
+        else void startCamera()
+      }
     } else if (e.key === 'f' || e.key === 'F') {
       toggleFullscreen()
     } else if (e.key === 'm' || e.key === 'M') {
@@ -858,8 +973,15 @@ async function boot(): Promise<void> {
   })
 
   updateStatus('idle')
-  startActivity()
+  await startActivity()
   await refreshLists()
+  syncDownloadButton()
+
+  // Idle-prefetch vision + activity chunks after first paint.
+  window.setTimeout(() => {
+    prefetchAllActivities()
+    if (!fixtureName) void import('./pose/landmarker')
+  }, 1500)
 
   $('btn-start').addEventListener('click', () => void startCamera())
   $('btn-demo').addEventListener('click', () => void startDemo())
@@ -871,7 +993,12 @@ async function boot(): Promise<void> {
     tracker?.close()
     stopStream(mediaStream)
     stopDemo?.()
+    fixtureCamera?.stop()
   })
+
+  if (fixtureName) {
+    await startFixture(fixtureName)
+  }
 }
 
 void boot()
