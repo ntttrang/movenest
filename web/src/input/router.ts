@@ -81,7 +81,8 @@ export function createInputRouter(onAction: InputHandler): InputRouter {
   let hoverStart: number | null = null
   let lastNow = 0
   let lastPadFire = 0
-  const prevButtons = new Map<number, boolean>()
+  /** pad.index → buttonIndex → pressed */
+  const prevButtons = new Map<number, Map<number, boolean>>()
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (!running) return
@@ -122,15 +123,20 @@ export function createInputRouter(onAction: InputHandler): InputRouter {
     const pads = navigator.getGamepads?.() ?? []
     for (const pad of pads) {
       if (!pad) continue
+      let padPrev = prevButtons.get(pad.index)
+      if (!padPrev) {
+        padPrev = new Map()
+        prevButtons.set(pad.index, padPrev)
+      }
       for (const [idx, action] of Object.entries(PAD_BUTTON)) {
         const i = Number(idx)
         const pressed = !!pad.buttons[i]?.pressed
-        const was = prevButtons.get(i) ?? false
+        const was = padPrev.get(i) ?? false
         if (pressed && !was) {
           onAction(action, 'gamepad')
           lastPadFire = nowMs
         }
-        prevButtons.set(i, pressed)
+        padPrev.set(i, pressed)
       }
       const ax = pad.axes[0] ?? 0
       const ay = pad.axes[1] ?? 0
@@ -178,7 +184,13 @@ export function createInputRouter(onAction: InputHandler): InputRouter {
     if (!running) return
     lastNow = nowMs
     tickGamepad(nowMs)
-    if (hands && hands.length > 0) tickHands(nowMs, hands)
+    if (hands === undefined) return
+    if (hands.length === 0) {
+      hoverId = null
+      hoverStart = null
+      return
+    }
+    tickHands(nowMs, hands)
   }
 
   const getHoverProgress = () => {

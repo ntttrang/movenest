@@ -13,6 +13,14 @@ export type AppRoute =
   | { name: 'yoga'; sessionId: string }
   | { name: 'unknown'; raw: string }
 
+function safeDecode(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return null
+  }
+}
+
 export function parseHash(hash: string = location.hash): AppRoute {
   const raw = (hash.startsWith('#') ? hash.slice(1) : hash).replace(/^\//, '')
   if (!raw || raw === '') return { name: 'home' }
@@ -21,9 +29,18 @@ export function parseHash(hash: string = location.hash): AppRoute {
   if (head === 'family') return { name: 'family' }
   if (head === 'coach') return { name: 'coach' }
   if (head === 'party') return { name: 'party' }
-  if (head === 'play' && parts[1]) return { name: 'play', key: decodeURIComponent(parts[1]!) }
-  if (head === 'gym' && parts[1]) return { name: 'gym', workoutId: decodeURIComponent(parts[1]!) }
-  if (head === 'yoga' && parts[1]) return { name: 'yoga', sessionId: decodeURIComponent(parts[1]!) }
+  if (head === 'play' && parts[1]) {
+    const key = safeDecode(parts[1]!)
+    return key ? { name: 'play', key } : { name: 'home' }
+  }
+  if (head === 'gym' && parts[1]) {
+    const workoutId = safeDecode(parts[1]!)
+    return workoutId ? { name: 'gym', workoutId } : { name: 'home' }
+  }
+  if (head === 'yoga' && parts[1]) {
+    const sessionId = safeDecode(parts[1]!)
+    return sessionId ? { name: 'yoga', sessionId } : { name: 'home' }
+  }
   return { name: 'unknown', raw }
 }
 

@@ -5,6 +5,14 @@ export interface CarouselState {
   index: number
 }
 
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
 export function clampIndex(index: number, len: number): number {
   if (len <= 0) return 0
   return ((index % len) + len) % len
@@ -66,7 +74,7 @@ export function renderCarouselSection(
             ${hover}
           </span>
           <span class="home-card-body">
-            <span class="home-card-title">${card.title}</span>
+            <span class="home-card-title">${escapeHtml(card.title)}</span>
             <span class="home-card-meta">${card.minutes} min · ${card.players === '1-2' ? '1–2P' : `${card.players}P`}</span>
             ${coming}
           </span>

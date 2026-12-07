@@ -61,7 +61,7 @@ export function mountHome(
             <a href="#/coach" class="home-nav-link">Coach</a>
           </nav>
         </header>
-        <p class="home-hint" id="home-hint">Arrow keys or D-pad to browse · Enter to play · hover a hand to select</p>
+        <p class="home-hint" id="home-hint">Arrow keys or D-pad to browse · Enter to play · hand-hover when pose is active</p>
         ${renderCarouselSection('Games', games, gamesFocus, 'games', artUrls, hover)}
         ${renderCarouselSection('Workouts', workouts, workoutsFocus, 'workouts', artUrls, hover)}
       </div>
@@ -167,14 +167,16 @@ export function mountHome(
   input = createInputRouter(onAction)
   input.start()
 
-  root.addEventListener('click', (e) => {
+  const onRootClick = (e: Event) => {
     const btn = (e.target as HTMLElement).closest('.home-card') as HTMLElement | null
     if (!btn) return
     const section = btn.dataset.section as 'games' | 'workouts'
     const index = Number(btn.dataset.index)
     state = { section, index }
+    paint()
     activate(cardAt(section, index))
-  })
+  }
+  root.addEventListener('click', onRootClick)
 
   const loop = (now: number) => {
     input?.tick(now)
@@ -207,6 +209,7 @@ export function mountHome(
     destroy: () => {
       cancelAnimationFrame(raf)
       input?.destroy()
+      root.removeEventListener('click', onRootClick)
       root.innerHTML = ''
       if ((window as unknown as { __movenestHome?: HomeMount }).__movenestHome === api) {
         delete (window as unknown as { __movenestHome?: HomeMount }).__movenestHome

@@ -53,4 +53,15 @@ describe('InputRouter', () => {
     expect(router.getHoverProgress()).toBeNull()
     router.destroy()
   })
+
+  it('clears hover when hands array is empty', () => {
+    const router = createInputRouter(() => {})
+    router.start()
+    router.setHandTargets([{ id: 'a', x: 0, y: 0, w: 0.5, h: 0.5 }])
+    router.tick(0, [{ x: 0.1, y: 0.1 }])
+    expect(router.getHoverProgress()?.id).toBe('a')
+    router.tick(50, [])
+    expect(router.getHoverProgress()).toBeNull()
+    router.destroy()
+  })
 })

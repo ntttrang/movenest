@@ -6,16 +6,28 @@ import {
 } from '../mountApp'
 
 describe('mountApp routing helpers', () => {
-  it('forces play when camera fixture is present', () => {
-    expect(initialRoute('#/', '?camera=fixture:squat')).toEqual({
+  it('forces play for empty-hash fixture deep links', () => {
+    expect(initialRoute('', '?camera=fixture:squat')).toEqual({
       name: 'play',
       key: 'exercise:squat',
+    })
+    expect(initialRoute('#', '?camera=fixture:squat')).toEqual({
+      name: 'play',
+      key: 'exercise:squat',
+    })
+  })
+
+  it('lets explicit #/ leave a fixture play session', () => {
+    expect(initialRoute('#/', '?camera=fixture:squat')).toEqual({ name: 'home' })
+    expect(initialRoute('#/family', '?camera=fixture:standing')).toEqual({
+      name: 'family',
     })
   })
 
   it('keeps home without camera query', () => {
     expect(initialRoute('#/', '')).toEqual({ name: 'home' })
     expect(viewKindForRoute({ name: 'family' })).toBe('family')
+    expect(viewKindForRoute({ name: 'party' })).toBe('home')
   })
 
   it('maps play routes to activity choices', () => {

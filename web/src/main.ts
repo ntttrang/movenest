@@ -160,8 +160,78 @@ let appRoot: HTMLElement | null = null
 let appFrame: AppFrame | null = null
 let playBooted = false
 let homeMount: { destroy: () => void } | null = null
+/** Bumps when leaving play / starting a new boot so stale async work stops. */
+let playBootGen = 0
+let selectingActivity = false
+let refreshGen = 0
+let saveGen = 0
+let shellActionsWired = false
 const identity = createIdentityTracker(MAX_PLAYERS)
 const perf = new PerfMonitor()
+
+function stopPlaySources(): void {
+  stopLoop()
+  stopStream(mediaStream)
+  mediaStream = null
+  stopDemo?.()
+  stopDemo = null
+  fixtureCamera?.stop()
+  fixtureCamera = null
+  fixtureOriginMs = null
+  fixtureRoundStartMs = null
+  cameraStatus = 'idle'
+  updateStatus('idle')
+}
+
+function wireShellActions(): void {
+  if (shellActionsWired) return
+  shellActionsWired = true
+  window.addEventListener('movenest:shell-action', ((e: CustomEvent<string>) => {
+    if (e.detail === 'mute') {
+      audioBus.toggleMute()
+      syncMuteButton()
+    } else if (e.detail === 'fullscreen') {
+      toggleFullscreen()
+    }
+  }) as EventListener)
+}
+
+function wireFamilyPlayerControls(): void {
+  const select = document.getElementById('player-select')
+  if (select && select.dataset.wired !== '1') {
+    select.dataset.wired = '1'
+    select.addEventListener('change', (e) => {
+      activePlayerId = (e.target as HTMLSelectElement).value
+    })
+  }
+  const form = document.getElementById('player-create-form')
+  if (form && form.dataset.wired !== '1') {
+    form.dataset.wired = '1'
+    form.addEventListener('submit', (e) => {
+      e.preventDefault()
+      void (async () => {
+        const name = (document.getElementById('player-name') as HTMLInputElement).value.trim()
+        if (!name || !authSession) return
+        try {
+          const player = await createPlayer(config.apiBaseUrl, freshIdToken, name)
+          familyPlayers = [...familyPlayers, player]
+          activePlayerId = player.id
+          const sel = document.getElementById('player-select') as HTMLSelectElement | null
+          if (sel) renderPlayerSelect(sel, familyPlayers, activePlayerId)
+          ;(document.getElementById('player-name') as HTMLInputElement).value = ''
+          const st = document.getElementById('players-status')
+          if (st) st.textContent = `Added ${player.name}`
+        } catch (err) {
+          const st = document.getElementById('players-status')
+          if (st) {
+            st.textContent = err instanceof Error ? err.message : 'Could not add player'
+          }
+        }
+      })()
+    })
+  }
+  void loadFamilyPlayers()
+}
 
 function $(id: string): HTMLElement {
   const el = document.getElementById(id)
@@ -241,21 +311,38 @@ async function refreshLists(): Promise<void> {
   const historyEl = $maybe('history')
   const leaderboardEl = $maybe('leaderboard')
   if (!periodEl || !actEl || !historyEl || !leaderboardEl) return
+  const gen = ++refreshGen
   const period = periodEl.value as 'week' | 'all'
   const act = actEl.value as LeaderboardActivityValue
-  await Promise.all([
-    renderHistory(historyEl, store, {
-      recordings,
-      onReplay: (session) => {
-        void (async () => {
-          const recording = await recordings.get(session.id)
-          if (!recording || !replayModal) return
-          replayModal.open(`${formatActivityShort(session)} · ${session.playerId}`, recording)
-        })()
-      },
-    }),
-    renderLeaderboard(leaderboardEl, store, period, act),
-  ])
+  try {
+    await Promise.all([
+      renderHistory(historyEl, store, {
+        recordings,
+        onReplay: (session) => {
+          void (async () => {
+            const recording = await recordings.get(session.id)
+            if (!recording) return
+            // Replay lives on the play root — show play so the modal is visible.
+            if (appFrame) appFrame.setView('play')
+            if (!replayModal && appFrame) {
+              replayModal = mountReplayModal(appFrame.playRoot)
+            }
+            replayModal?.open(
+              `${formatActivityShort(session)} · ${session.playerId}`,
+              recording,
+            )
+          })()
+        },
+      }),
+      renderLeaderboard(leaderboardEl, store, period, act),
+    ])
+  } catch (err) {
+    if (gen !== refreshGen) return
+    const msg = err instanceof Error ? err.message : 'Could not load history'
+    if (historyEl) historyEl.innerHTML = `<p class="panel-status">${msg}</p>`
+    if (leaderboardEl) leaderboardEl.innerHTML = `<p class="panel-status">${msg}</p>`
+    console.warn('refreshLists failed', err)
+  }
 }
 
 function formatActivityShort(s: { activity: SessionResult['activity'] }): string {
@@ -327,6 +414,8 @@ async function startActivity(nowMs = performance.now()): Promise<void> {
 async function persistSessionSnapshot(opts?: { keepalive?: boolean }): Promise<void> {
   if (!sessionStartedAt || saving) return
   saving = true
+  const gen = ++saveGen
+  const startedAt = sessionStartedAt
   try {
     const endedAt = new Date().toISOString()
     const snapshot = recordingBuffer.isEmpty() ? null : recordingBuffer.snapshot()
@@ -340,7 +429,7 @@ async function persistSessionSnapshot(opts?: { keepalive?: boolean }): Promise<v
         playerId: playerIdForIndex(i),
         activity: activity.activityFor(activityState, i),
         score,
-        startedAt: sessionStartedAt,
+        startedAt,
         endedAt,
       }
       saves.push(
@@ -357,14 +446,17 @@ async function persistSessionSnapshot(opts?: { keepalive?: boolean }): Promise<v
       )
     }
     await Promise.all(saves)
-    sessionStartedAt = null
+    // Only clear state if this save still owns the round (no newer save/start).
+    if (gen === saveGen && sessionStartedAt === startedAt) {
+      sessionStartedAt = null
+      recordingBuffer.reset()
+    }
     if (debugRecord && snapshot && !opts?.keepalive) {
       downloadRecordingSnapshot()
     }
-    recordingBuffer.reset()
     if (!opts?.keepalive) await refreshLists()
   } finally {
-    saving = false
+    if (gen === saveGen) saving = false
     syncDownloadButton()
   }
 }
@@ -800,18 +892,35 @@ function toggleFullscreen(): void {
   }
 }
 
-function selectActivity(choice: ActivityChoice): void {
+function selectActivity(choice: ActivityChoice, opts: { fromRoute?: boolean } = {}): void {
+  if (
+    selectingActivity &&
+    activityChoice.id === choice.id &&
+    (choice.id !== 'yoga' ||
+      (activityChoice.id === 'yoga' && activityChoice.pose === choice.pose))
+  ) {
+    return
+  }
   activityChoice = choice
-  ensurePlayHash(choice)
+  if (!opts.fromRoute) ensurePlayHash(choice)
   const select = document.getElementById('activity-select') as HTMLSelectElement | null
   if (select) {
     const value =
       choice.id === 'yoga' ? `yoga:${choice.pose}` : choice.id
     if (select.value !== value) select.value = value
   }
+  selectingActivity = true
   void (async () => {
-    await loadActivity(choice)
-    if (playBooted) await resetActivity(cameraStatus === 'ready')
+    try {
+      activity = await loadActivity(choice)
+      activityState = activity.init(
+        Math.max(1, sessionPlayerCount || activePlayerCount || 1),
+        performance.now(),
+      )
+      if (playBooted) await resetActivity(cameraStatus === 'ready')
+    } finally {
+      selectingActivity = false
+    }
   })()
 }
 
@@ -820,7 +929,30 @@ async function showHomeView(kind: 'home' | 'family' | 'coach'): Promise<void> {
   appFrame.setView(kind)
   homeMount?.destroy()
   homeMount = null
-  const mod = await import('./home/mountHome')
+  // Restore Cognito session before Family/Coach so lists hit the API store.
+  if (!authSession) {
+    try {
+      applyAuthSession(await auth.currentSession())
+    } catch {
+      /* guest */
+    }
+  }
+  let mod: typeof import('./home/mountHome')
+  try {
+    mod = await import('./home/mountHome')
+  } catch (err) {
+    appFrame.homeRoot.innerHTML = `
+      <div class="home-shell">
+        <p class="brand">MoveNest</p>
+        <p class="home-hint" role="alert">Could not load this screen. Check your connection and retry.</p>
+        <button type="button" class="btn primary" id="home-retry">Retry</button>
+      </div>`
+    appFrame.homeRoot.querySelector('#home-retry')?.addEventListener('click', () => {
+      void showHomeView(kind)
+    })
+    console.warn('home chunk failed', err)
+    return
+  }
   if (kind === 'home') {
     homeMount = mod.mountHome(appFrame.homeRoot, {
       onPlay: (key) => {
@@ -832,7 +964,6 @@ async function showHomeView(kind: 'home' | 'family' | 'coach'): Promise<void> {
   }
   if (kind === 'family') {
     homeMount = mod.mountFamily(appFrame.homeRoot)
-    // Leaderboard options + history reuse play helpers when DOM ids exist.
     const lb = document.getElementById('lb-activity') as HTMLSelectElement | null
     if (lb && lb.options.length === 0) {
       const keys = [
@@ -848,6 +979,7 @@ async function showHomeView(kind: 'home' | 'family' | 'coach'): Promise<void> {
     document.getElementById('lb-period')?.addEventListener('change', () => void refreshLists())
     document.getElementById('lb-activity')?.addEventListener('change', () => void refreshLists())
     document.getElementById('btn-refresh-history')?.addEventListener('click', () => void refreshLists())
+    wireFamilyPlayerControls()
     void refreshLists()
     return
   }
@@ -945,10 +1077,11 @@ function wireAuthPanel(): void {
 
 async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
   if (!appFrame) return
+  const bootId = ++playBootGen
   appFrame.setView('play')
   activityChoice = choice
   if (playBooted) {
-    selectActivity(choice)
+    selectActivity(choice, { fromRoute: true })
     return
   }
   playBooted = true
@@ -960,38 +1093,12 @@ async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
   const authPanel = document.getElementById('auth-panel')
   if (authPanel) authPanel.hidden = false
   wireAuthPanel()
+  wireShellActions()
   syncMuteButton()
   applyAuthSession(await auth.currentSession())
+  if (bootId !== playBootGen) return
 
-  document.getElementById('player-select')?.addEventListener('change', (e) => {
-    activePlayerId = (e.target as HTMLSelectElement).value
-  })
-
-  document.getElementById('player-create-form')?.addEventListener('submit', (e) => {
-    e.preventDefault()
-    void (async () => {
-      const name = (document.getElementById('player-name') as HTMLInputElement).value.trim()
-      if (!name || !authSession) return
-      try {
-        const player = await createPlayer(config.apiBaseUrl, freshIdToken, name)
-        familyPlayers = [...familyPlayers, player]
-        activePlayerId = player.id
-        renderPlayerSelect(
-          $('player-select') as HTMLSelectElement,
-          familyPlayers,
-          activePlayerId,
-        )
-        ;(document.getElementById('player-name') as HTMLInputElement).value = ''
-        const st = document.getElementById('players-status')
-        if (st) st.textContent = `Added ${player.name}`
-      } catch (err) {
-        const st = document.getElementById('players-status')
-        if (st) {
-          st.textContent = err instanceof Error ? err.message : 'Could not add player'
-        }
-      }
-    })()
-  })
+  wireFamilyPlayerControls()
 
   const activitySelect = $('activity-select') as HTMLSelectElement
   activitySelect.addEventListener('change', (e) => {
@@ -1069,17 +1176,10 @@ async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
     }
   })
 
-  window.addEventListener('movenest:shell-action', ((e: CustomEvent<string>) => {
-    if (e.detail === 'mute') {
-      audioBus.toggleMute()
-      syncMuteButton()
-    } else if (e.detail === 'fullscreen') {
-      toggleFullscreen()
-    }
-  }) as EventListener)
-
   updateStatus('idle')
+  if (bootId !== playBootGen) return
   await startActivity()
+  if (bootId !== playBootGen) return
   await refreshLists()
   syncDownloadButton()
 
@@ -1095,12 +1195,13 @@ async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
   const value =
     choice.id === 'yoga' ? `yoga:${choice.pose}` : choice.id
   activitySelect.value = value
-  await loadActivity(choice)
   activity = await loadActivity(choice)
+  if (bootId !== playBootGen) return
   activityState = activity.init(1, performance.now())
   $('activity-hint').textContent = activityHint(choice)
 
   if (fixtureName) {
+    if (bootId !== playBootGen) return
     await startFixture(fixtureName)
   }
 }
@@ -1115,6 +1216,7 @@ async function boot(): Promise<void> {
   auth = createAuthClient(config)
   store = new LocalSessionStore()
   recordings = new LocalRecordingStore()
+  wireShellActions()
 
   const route0 = initialRoute()
   if (route0.name === 'home' && !location.hash) {
@@ -1132,10 +1234,11 @@ async function boot(): Promise<void> {
       await ensurePlayBooted(activityFromRoute(route))
       return
     }
-    // Leaving play: stop the camera loop so home stays quiet.
+    // Leaving play: stop camera/demo/fixture and save with recordings (not keepalive).
     if (playBooted) {
-      stopLoop()
-      void persistSessionSnapshot({ keepalive: true })
+      playBootGen += 1
+      void persistSessionSnapshot()
+      stopPlaySources()
     }
     await showHomeView(kind)
   }

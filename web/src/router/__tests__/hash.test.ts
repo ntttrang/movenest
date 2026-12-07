@@ -24,6 +24,10 @@ describe('hash router', () => {
     })
   })
 
+  it('falls back to home on malformed percent-encoding', () => {
+    expect(parseHash('#/play/%E0%A4%A')).toEqual({ name: 'home' })
+  })
+
   it('round-trips routeToHash', () => {
     const routes = [
       { name: 'home' as const },
