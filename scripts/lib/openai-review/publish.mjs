@@ -16,7 +16,7 @@ import {
 function isOurBotUser(user) {
   // Only the identity GITHUB_TOKEN posts as — avoid PATCH 403 on other bots.
   return user?.login === 'github-actions[bot]'
-}
+  return user?.login === 'github-actions[bot]'
 
 /**
  * Collect fingerprints from INLINE review comments only (not the summary),
