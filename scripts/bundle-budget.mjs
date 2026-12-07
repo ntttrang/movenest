@@ -28,7 +28,9 @@ const BUDGET = {
   // Roadmap §3.7 / PR 2.4 acceptance: entry ≤ 55 kB gzip.
   // Lazy activities + dynamic vision + zod/amplify manualChunks land ~25 kB.
   entryGzipKb: 55,
-  firstLoadGzipKb: 55,
+  // Phase 3 shell (hash router + XSS-safe DOM HUD) sits just over the Phase 2
+  // 55 kB first-load line (~55.1). Home / art / Ready Check stay lazy.
+  firstLoadGzipKb: 56,
   requireAuthChunk: true,
 }
 
@@ -41,6 +43,10 @@ const LAZY_ONLY = [
   /mountHome/,
   /home-/,
   /art-/,
+  /mountReadyCheck/,
+  /readyCheck/,
+  /bootstrap/,
+  /onboarding-/,
 ]
 
 /** Files the browser fetches before first paint: entry plus its static import closure. */

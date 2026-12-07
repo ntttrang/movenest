@@ -218,6 +218,20 @@ export function renderStatus(
   el.hidden = !msg
 }
 
+function para(cls: string, text: string): HTMLParagraphElement {
+  const p = document.createElement('p')
+  p.className = cls
+  p.textContent = text
+  return p
+}
+
+function fillCard(
+  card: HTMLElement,
+  rows: Array<readonly [string, string]>,
+): void {
+  for (const [cls, text] of rows) card.append(para(cls, text))
+}
+
 export function renderActivityHud(
   container: HTMLElement,
   players: ActivityHud[],
@@ -232,16 +246,11 @@ export function renderActivityHud(
   if (players.length === 0) {
     const card = document.createElement('article')
     card.className = 'player-card empty'
-    for (const [cls, text] of [
+    fillCard(card, [
       ['player-label', 'Players'],
       ['player-reps', '—'],
       ['player-cue', 'Start the camera to begin'],
-    ] as const) {
-      const p = document.createElement('p')
-      p.className = cls
-      p.textContent = text
-      card.append(p)
-    }
+    ])
     container.append(card)
     return
   }
@@ -250,17 +259,12 @@ export function renderActivityHud(
     const card = document.createElement('article')
     card.className = 'player-card'
     card.style.setProperty('--player-color', p.color)
-    for (const [cls, text] of [
+    fillCard(card, [
       ['player-label', p.label],
       ['player-reps', p.primary],
       ['player-cue', p.cue],
       ['player-angle', p.detail ?? ''],
-    ] as const) {
-      const node = document.createElement('p')
-      node.className = cls
-      node.textContent = text
-      card.append(node)
-    }
+    ])
     container.append(card)
   }
 }
@@ -307,16 +311,11 @@ export function showRoundSummary(
     const article = document.createElement('article')
     article.className = 'summary-row'
     article.style.setProperty('--player-color', r.color)
-    for (const [cls, text] of [
+    fillCard(article, [
       ['player-label', r.label],
       ['player-reps', r.primary],
       ['player-angle', r.detail ?? ''],
-    ] as const) {
-      const p = document.createElement('p')
-      p.className = cls
-      p.textContent = text
-      article.append(p)
-    }
+    ])
     body.append(article)
   }
   overlay.hidden = false
