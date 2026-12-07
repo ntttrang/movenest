@@ -276,6 +276,11 @@ body {
   font-weight: 700;
 }
 
+.auth-form label[hidden],
+[hidden] {
+  display: none !important;
+}
+
 .auth-form input {
   font: inherit;
   padding: 0.65rem 0.8rem;
