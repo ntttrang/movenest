@@ -120,10 +120,16 @@ body {
   object-fit: contain;
 }
 
-/* Mirror video and overlay together so the skeleton stays aligned. */
-.stage.mirrored video,
-.stage.mirrored canvas {
+/*
+ * Mirror the camera only. Overlay landmarks are mirrored in software
+ * (engine/body.ts) so canvas text and asymmetric art stay readable.
+ */
+.stage.mirrored video {
   transform: scaleX(-1);
+}
+
+.stage.mirrored canvas {
+  transform: none;
 }
 
 .status {

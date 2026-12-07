@@ -61,6 +61,7 @@ import {
   ensureDefaultPlayers,
 } from './api/playersClient'
 import { audioBus } from './engine/audio'
+import { mirrorLandmarksToScreen } from './engine/body'
 import {
   countdownLabel,
   createCountdown,
@@ -69,7 +70,9 @@ import {
   type CountdownState,
 } from './engine/countdown'
 import { drawCountdownOverlay, drawFramingBanner } from './engine/draw'
-import { checkFraming, sortPosesLeftToRight } from './engine/landmarks'
+import { createIdentityTracker } from './engine/identity'
+import { checkFraming } from './engine/landmarks'
+import { PerfMonitor } from './engine/perf'
 
 const MAX_PLAYERS = 2
 const DEMO_IMAGE = '/sample-pose.jpg'
@@ -117,6 +120,10 @@ let pendingStartAfterCountdown = false
 let lastSpokenCue = ''
 let bigScreen = false
 let appRoot: HTMLElement | null = null
+const identity = createIdentityTracker(MAX_PLAYERS)
+const perf = new PerfMonitor()
+const debugPerf = new URLSearchParams(location.search).has('debug') &&
+  new URLSearchParams(location.search).get('debug')?.includes('perf')
 
 function $(id: string): HTMLElement {
   const el = document.getElementById(id)
@@ -204,10 +211,6 @@ async function ensureTracker(): Promise<PoseTracker> {
   return tracker
 }
 
-function playerCountForInit(): number {
-  return Math.max(1, Math.min(MAX_PLAYERS, activePlayerCount || 1))
-}
-
 function playerIdForIndex(index: number): ReturnType<typeof asPlayerId> {
   if (authSession && familyPlayers.length > 0) {
     if (index === 0 && activePlayerId) {
@@ -230,9 +233,11 @@ function beginCountdownThenActivity(): void {
 
 function startActivity(nowMs = performance.now()): void {
   activity = getActivity(activityChoice)
-  activityState = activity.init(playerCountForInit(), nowMs)
+  // Slots lock at round start (roadmap PR 2.1): never shrink mid-round on save.
+  const slots = Math.max(1, Math.min(MAX_PLAYERS, identity.slotCount || activePlayerCount || 1))
+  sessionPlayerCount = slots
+  activityState = activity.init(slots, nowMs)
   sessionStartedAt = new Date().toISOString()
-  sessionPlayerCount = playerCountForInit()
   recordingBuffer.reset()
   $('activity-hint').textContent = activityHint(activityChoice)
   lastSpokenCue = ''
@@ -332,10 +337,23 @@ function onFrame(now: number): void {
   const timestampMs = Math.max(now, lastTs + 1)
   lastTs = timestampMs
 
+  const detectStart = performance.now()
   const result = tracker.detect(video, timestampMs)
-  const poses = sortPosesLeftToRight(result.landmarks ?? [])
-  activePlayerCount = poses.length
-  if (poses.length > sessionPlayerCount) sessionPlayerCount = poses.length
+  const detectMs = performance.now() - detectStart
+  // Screen space: mirror once so logic/draw match the CSS-mirrored video.
+  const screenPoses = (result.landmarks ?? []).map((pose) =>
+    mirrorLandmarksToScreen(pose),
+  )
+  if (!identity.locked && screenPoses.length > 0) {
+    identity.lock(screenPoses)
+  }
+  const slotted = identity.assign(screenPoses)
+  // Slot-indexed poses for activities (undefined = empty slot this frame).
+  const poseList = slotted.map((p) => p as (typeof screenPoses)[number] | undefined)
+  activePlayerCount = screenPoses.length
+  if (identity.slotCount > sessionPlayerCount) {
+    sessionPlayerCount = identity.slotCount
+  }
 
   // Countdown gate: freeze activity until Go!
   if (countdown.phase === 'running') {
@@ -345,7 +363,13 @@ function onFrame(now: number): void {
       audioBus.play('countdown')
       audioBus.speak(String(countdown.value))
     }
-    drawSkeletons(ctx, canvas.width, canvas.height, poses, tracker.connections)
+    drawSkeletons(
+      ctx,
+      canvas.width,
+      canvas.height,
+      screenPoses as Parameters<typeof drawSkeletons>[3],
+      tracker.connections,
+    )
     if (countdown.phase === 'running') {
       const label = countdownLabel(countdown)
       if (label) drawCountdownOverlay(ctx, canvas.width, canvas.height, label)
@@ -356,6 +380,8 @@ function onFrame(now: number): void {
     if (pendingStartAfterCountdown) {
       pendingStartAfterCountdown = false
       countdown = idleCountdown()
+      // Re-lock slots at the moment play starts.
+      if (screenPoses.length > 0) identity.lock(screenPoses)
       startActivity(timestampMs)
       audioBus.play('fanfare')
       audioBus.speak('Go')
@@ -364,8 +390,8 @@ function onFrame(now: number): void {
 
   recordingBuffer.push(
     timestampMs,
-    poses.map((pose) =>
-      pose.map((lm) => ({
+    poseList.map((pose) =>
+      (pose ?? []).map((lm) => ({
         x: lm.x,
         y: lm.y,
         visibility: lm.visibility,
@@ -373,11 +399,26 @@ function onFrame(now: number): void {
     ),
   )
 
-  drawSkeletons(ctx, canvas.width, canvas.height, poses, tracker.connections)
-  activityState = activity.step(activityState, poses, timestampMs)
+  drawSkeletons(
+    ctx,
+    canvas.width,
+    canvas.height,
+    screenPoses as Parameters<typeof drawSkeletons>[3],
+    tracker.connections,
+  )
+  const stepStart = performance.now()
+  activityState = activity.step(
+    activityState,
+    poseList as import('./logic/angles').LandmarkLike[][],
+    timestampMs,
+  )
+  const stepMs = performance.now() - stepStart
+  const drawStart = performance.now()
   activity.draw?.(ctx, activityState, canvas.width, canvas.height)
+  const drawMs = performance.now() - drawStart
+  if (debugPerf) perf.push({ detectMs, stepMs, drawMs })
 
-  const framing = checkFraming(poses[0])
+  const framing = checkFraming(poseList[0])
   if (framing.message && !framing.ok) {
     drawFramingBanner(ctx, canvas.width, canvas.height, framing.message)
   }
@@ -423,6 +464,7 @@ async function bindStream(
   await audioBus.resume()
   lastVideoTime = -1
   lastTs = 0
+  identity.reset()
   updateStatus('ready')
   beginCountdownThenActivity()
   rafId = requestAnimationFrame(onFrame)

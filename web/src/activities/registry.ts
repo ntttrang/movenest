@@ -1,5 +1,6 @@
 import type { YogaPoseId } from '@movenest/shared'
 import { dodgeActivity } from './dodgeActivity'
+import { fromLegacy, LEGACY_META } from './legacy'
 import { squatActivity } from './squatActivity'
 import { targetsActivity } from './targetsActivity'
 import type { ActivityModule } from './types'
@@ -14,13 +15,18 @@ export type ActivityChoice =
 export function getActivity(choice: ActivityChoice): ActivityModule<unknown> {
   switch (choice.id) {
     case 'squat':
-      return squatActivity as ActivityModule<unknown>
+      return fromLegacy(squatActivity, LEGACY_META.squat) as ActivityModule<unknown>
     case 'targets':
-      return targetsActivity as ActivityModule<unknown>
+      return fromLegacy(targetsActivity, LEGACY_META.targets) as ActivityModule<unknown>
     case 'dodge':
-      return dodgeActivity as ActivityModule<unknown>
-    case 'yoga':
-      return createYogaActivity(choice.pose) as ActivityModule<unknown>
+      return fromLegacy(dodgeActivity, LEGACY_META.dodge) as ActivityModule<unknown>
+    case 'yoga': {
+      const yoga = createYogaActivity(choice.pose)
+      return fromLegacy(
+        yoga,
+        LEGACY_META[`yoga-${choice.pose}`],
+      ) as ActivityModule<unknown>
+    }
   }
 }
 

@@ -30,12 +30,12 @@ describe('engine/landmarks', () => {
     expect(m.torsoCenterX).toBeCloseTo(0.5, 2)
   })
 
-  it('sorts poses left-to-right on the mirrored stage (higher raw X first)', () => {
-    const leftOfScreen = torsoPose(0.7)
-    const rightOfScreen = torsoPose(0.3)
+  it('sorts screen-space poses left-to-right (smaller x first)', () => {
+    const leftOfScreen = torsoPose(0.3)
+    const rightOfScreen = torsoPose(0.7)
     const sorted = sortPosesLeftToRight([rightOfScreen, leftOfScreen])
-    expect(poseMetrics(sorted[0]!).torsoCenterX).toBeGreaterThan(0.5)
-    expect(poseMetrics(sorted[1]!).torsoCenterX).toBeLessThan(0.5)
+    expect(poseMetrics(sorted[0]!).torsoCenterX).toBeLessThan(0.5)
+    expect(poseMetrics(sorted[1]!).torsoCenterX).toBeGreaterThan(0.5)
   })
 
   it('reports framing gaps when knees are missing', () => {

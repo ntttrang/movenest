@@ -1,38 +1,34 @@
 /**
- * Canvas helpers for a CSS-mirrored stage (`transform: scaleX(-1)` on the overlay).
- * Geometry stays in mirrored space; text/icons that must read L→R use `withUnmirrored`.
+ * Canvas helpers for a **screen-space** overlay (landmarks mirrored in software;
+ * only `<video>` keeps CSS `scaleX(-1)`). Text is already readable L→R.
+ *
+ * `withUnmirrored` / `fillUnmirroredText` keep their Phase 1 signatures but are
+ * now no-op transforms (roadmap §9).
  */
 
 export function withUnmirrored(
-  ctx: CanvasRenderingContext2D,
-  width: number,
+  _ctx: CanvasRenderingContext2D,
+  _width: number,
   fn: () => void,
 ): void {
-  ctx.save()
-  ctx.translate(width, 0)
-  ctx.scale(-1, 1)
   fn()
-  ctx.restore()
 }
 
 export function fillUnmirroredText(
   ctx: CanvasRenderingContext2D,
-  width: number,
+  _width: number,
   text: string,
   x: number,
   y: number,
   opts?: { align?: CanvasTextAlign; baseline?: CanvasTextBaseline; maxWidth?: number },
 ): void {
-  withUnmirrored(ctx, width, () => {
-    ctx.textAlign = opts?.align ?? 'center'
-    ctx.textBaseline = opts?.baseline ?? 'middle'
-    const drawX = width - x
-    if (opts?.maxWidth !== undefined) {
-      ctx.fillText(text, drawX, y, opts.maxWidth)
-    } else {
-      ctx.fillText(text, drawX, y)
-    }
-  })
+  ctx.textAlign = opts?.align ?? 'center'
+  ctx.textBaseline = opts?.baseline ?? 'middle'
+  if (opts?.maxWidth !== undefined) {
+    ctx.fillText(text, x, y, opts.maxWidth)
+  } else {
+    ctx.fillText(text, x, y)
+  }
 }
 
 /** Horizontal rule line across the stage (e.g. squat depth / duck bar). */
