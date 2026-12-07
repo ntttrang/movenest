@@ -32,14 +32,6 @@ function choiceValue(choice: ActivityChoice): string {
   return choice.id
 }
 
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
-
 export function parseActivityChoice(value: string): ActivityChoice {
   if (value.startsWith('yoga:')) {
     const pose = value.slice(5)
@@ -70,8 +62,9 @@ function leaderboardActivityOptions(): string {
   }).join('')
 }
 
+/** Static play chrome. Uses a fragment so we never assign to Element.innerHTML. */
 export function mountShell(root: HTMLElement): void {
-  root.innerHTML = `
+  const html = `
     <div class="app" id="app-shell">
       <header class="top">
         <div class="brand-block">
@@ -210,6 +203,8 @@ export function mountShell(root: HTMLElement): void {
       </div>
     </div>
   `
+  root.replaceChildren()
+  root.append(document.createRange().createContextualFragment(html))
 }
 
 export function renderStatus(
@@ -233,29 +228,41 @@ export function renderActivityHud(
   if (container.dataset.hudSig === signature) return
   container.dataset.hudSig = signature
 
+  container.replaceChildren()
   if (players.length === 0) {
-    container.innerHTML = `
-      <article class="player-card empty">
-        <p class="player-label">Players</p>
-        <p class="player-reps">—</p>
-        <p class="player-cue">Start the camera to begin</p>
-      </article>
-    `
+    const card = document.createElement('article')
+    card.className = 'player-card empty'
+    for (const [cls, text] of [
+      ['player-label', 'Players'],
+      ['player-reps', '—'],
+      ['player-cue', 'Start the camera to begin'],
+    ] as const) {
+      const p = document.createElement('p')
+      p.className = cls
+      p.textContent = text
+      card.append(p)
+    }
+    container.append(card)
     return
   }
 
-  container.innerHTML = players
-    .map(
-      (p) => `
-      <article class="player-card" style="--player-color: ${escapeHtml(p.color)}">
-        <p class="player-label">${escapeHtml(p.label)}</p>
-        <p class="player-reps">${escapeHtml(p.primary)}</p>
-        <p class="player-cue">${escapeHtml(p.cue)}</p>
-        <p class="player-angle">${escapeHtml(p.detail ?? '')}</p>
-      </article>
-    `,
-    )
-    .join('')
+  for (const p of players) {
+    const card = document.createElement('article')
+    card.className = 'player-card'
+    card.style.setProperty('--player-color', p.color)
+    for (const [cls, text] of [
+      ['player-label', p.label],
+      ['player-reps', p.primary],
+      ['player-cue', p.cue],
+      ['player-angle', p.detail ?? ''],
+    ] as const) {
+      const node = document.createElement('p')
+      node.className = cls
+      node.textContent = text
+      card.append(node)
+    }
+    container.append(card)
+  }
 }
 
 export function activityHint(choice: ActivityChoice): string {
@@ -276,12 +283,14 @@ export function renderPlayerSelect(
   players: Player[],
   activeId: string | null,
 ): void {
-  select.innerHTML = players
-    .map(
-      (p) =>
-        `<option value="${escapeHtml(p.id)}" ${p.id === activeId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`,
-    )
-    .join('')
+  select.replaceChildren()
+  for (const p of players) {
+    const opt = document.createElement('option')
+    opt.value = p.id
+    opt.textContent = p.name
+    if (p.id === activeId) opt.selected = true
+    select.append(opt)
+  }
 }
 
 export function showRoundSummary(
@@ -293,16 +302,23 @@ export function showRoundSummary(
   const body = root.querySelector('#round-summary-body') as HTMLElement
   const titleEl = root.querySelector('#round-summary-title') as HTMLElement
   titleEl.textContent = title
-  body.innerHTML = rows
-    .map(
-      (r) => `
-      <article class="summary-row" style="--player-color: ${escapeHtml(r.color)}">
-        <p class="player-label">${escapeHtml(r.label)}</p>
-        <p class="player-reps">${escapeHtml(r.primary)}</p>
-        <p class="player-angle">${escapeHtml(r.detail ?? '')}</p>
-      </article>`,
-    )
-    .join('')
+  body.replaceChildren()
+  for (const r of rows) {
+    const article = document.createElement('article')
+    article.className = 'summary-row'
+    article.style.setProperty('--player-color', r.color)
+    for (const [cls, text] of [
+      ['player-label', r.label],
+      ['player-reps', r.primary],
+      ['player-angle', r.detail ?? ''],
+    ] as const) {
+      const p = document.createElement('p')
+      p.className = cls
+      p.textContent = text
+      article.append(p)
+    }
+    body.append(article)
+  }
   overlay.hidden = false
 }
 
