@@ -41,6 +41,9 @@ jobs:
       - name: Build web
         run: npm run build -w @movenest/web
 
+      - name: Bundle budget
+        run: npm run budget
+
       - name: Build backend
         run: npm run build -w @movenest/backend
 
@@ -49,3 +52,13 @@ jobs:
         env:
           CDK_DEFAULT_ACCOUNT: '123456789012'
           CDK_DEFAULT_REGION: ap-southeast-1
+
+      # Optional: repository variable RUN_E2E=1 installs Chromium and runs Playwright.
+      # Skipped by default — browser download is heavy for every PR.
+      - name: E2E smoke (optional)
+        if: ${{ vars.RUN_E2E == '1' }}
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:e2e
+        env:
+          RUN_E2E: '1'

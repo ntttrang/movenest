@@ -50,4 +50,12 @@ describe('shared/testing/skeleton', () => {
     const p = standingPose()
     expect(midShoulderY(p)!).toBeLessThan(midHipY(p)!)
   })
+
+  it('standing has no visible landmarks parked at the canvas origin', () => {
+    const p = standingPose()
+    for (const lm of p) {
+      if ((lm.visibility ?? 0) < 0.4) continue
+      expect(lm.x === 0 && lm.y === 0).toBe(false)
+    }
+  })
 })

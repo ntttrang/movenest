@@ -48,9 +48,23 @@ export class AudioBus {
     return this.muted
   }
 
+  /**
+   * Best-effort unlock. Never blocks forever — autoplay policies may leave
+   * the context suspended until a later user gesture (`play()` still works).
+   */
   async resume(): Promise<void> {
     const ctx = this.ensureCtx()
-    if (ctx.state === 'suspended') await ctx.resume()
+    if (ctx.state !== 'suspended') return
+    try {
+      await Promise.race([
+        ctx.resume(),
+        new Promise<void>((resolve) => {
+          window.setTimeout(resolve, 80)
+        }),
+      ])
+    } catch {
+      /* ignore — next play()/gesture will retry */
+    }
   }
 
   play(name: SfxName): void {

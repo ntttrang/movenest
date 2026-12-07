@@ -1,0 +1,112 @@
+#!/usr/bin/env node
+/**
+ * Fail CI when the Vite entry chunk exceeds the gzip budget.
+ *
+ * Reads web/dist/assets/index-*.js (and optionally dist/.vite/manifest.json),
+ * reports a gzip table, and exits non-zero when over budget.
+ *
+ * Budgets (PR 2.4):
+ * - entry (index-*.js): 55 kB gzip (roadmap §3.7). Pre-change ~94 kB with
+ *   catalog; lazy activities + dynamic vision + zod/amplify chunks bring the
+ *   entry file under the 55 kB gate (~25 kB gzip observed).
+ * - auth/amplify chunk: must exist separately (not counted in entry).
+ */
+import { readFileSync, readdirSync, existsSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { gzipSync } from 'node:zlib'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const root = join(__dirname, '..')
+const distAssets = join(root, 'web', 'dist', 'assets')
+const manifestPath = join(root, 'web', 'dist', '.vite', 'manifest.json')
+
+/** @type {{ entryGzipKb: number, requireAuthChunk: boolean }} */
+const BUDGET = {
+  // Roadmap §3.7 / PR 2.4 acceptance: entry ≤ 55 kB gzip.
+  // Lazy activities + dynamic vision + zod/amplify manualChunks land ~25 kB.
+  entryGzipKb: 55,
+  requireAuthChunk: true,
+}
+
+function gzipKb(buf) {
+  return gzipSync(buf, { level: 9 }).length / 1024
+}
+
+function fail(msg) {
+  console.error(`[bundle-budget] FAIL: ${msg}`)
+  process.exit(1)
+}
+
+function main() {
+  if (!existsSync(distAssets)) {
+    fail(`Missing ${distAssets}. Run npm run build -w @movenest/web first.`)
+  }
+
+  const files = readdirSync(distAssets).filter((f) => f.endsWith('.js'))
+  if (files.length === 0) fail('No JS assets in web/dist/assets')
+
+  const rows = files
+    .map((name) => {
+      const buf = readFileSync(join(distAssets, name))
+      return {
+        name,
+        rawKb: buf.length / 1024,
+        gzipKb: gzipKb(buf),
+      }
+    })
+    .sort((a, b) => b.gzipKb - a.gzipKb)
+
+  console.log('[bundle-budget] chunk sizes (gzip level 9):')
+  for (const row of rows) {
+    console.log(
+      `  ${row.name.padEnd(42)} raw ${row.rawKb.toFixed(1).padStart(7)} kB  gzip ${row.gzipKb.toFixed(2).padStart(7)} kB`,
+    )
+  }
+
+  if (existsSync(manifestPath)) {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    const entry = Object.values(manifest).find((e) => e && e.isEntry)
+    if (entry?.file) {
+      console.log(`[bundle-budget] vite manifest entry → ${entry.file}`)
+    }
+  }
+
+  const entryFiles = rows.filter((r) => /^index-.*\.js$/.test(r.name))
+  if (entryFiles.length === 0) fail('No entry chunk matching index-*.js')
+  if (entryFiles.length > 1) {
+    console.warn(
+      `[bundle-budget] multiple index-*.js found; budgeting the largest`,
+    )
+  }
+  const entry = entryFiles.reduce((a, b) => (a.gzipKb >= b.gzipKb ? a : b))
+
+  console.log(
+    `[bundle-budget] entry ${entry.name}: ${entry.gzipKb.toFixed(2)} kB gzip (budget ≤ ${BUDGET.entryGzipKb} kB)`,
+  )
+
+  if (entry.gzipKb > BUDGET.entryGzipKb) {
+    fail(
+      `entry gzip ${entry.gzipKb.toFixed(2)} kB exceeds budget ${BUDGET.entryGzipKb} kB`,
+    )
+  }
+
+  if (BUDGET.requireAuthChunk) {
+    const auth = rows.find(
+      (r) =>
+        /^auth-.*\.js$/.test(r.name) ||
+        r.name.includes('amplify') ||
+        r.name.toLowerCase().includes('auth'),
+    )
+    if (!auth) {
+      fail('Expected a separate auth/amplify chunk (Amplify should stay lazy)')
+    }
+    console.log(
+      `[bundle-budget] auth chunk OK: ${auth.name} (${auth.gzipKb.toFixed(2)} kB gzip)`,
+    )
+  }
+
+  console.log('[bundle-budget] OK')
+}
+
+main()
