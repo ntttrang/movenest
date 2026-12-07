@@ -5,7 +5,7 @@ import {
   existsSync,
 } from 'node:fs'
 import { join, relative } from 'node:path'
-import { resolveRepoPath, truncateText } from './paths.mjs'
+import { resolveRepoPath, truncateText, redactSecrets } from './paths.mjs'
 
 export const DEFAULT_TOOL_CAPS = Object.freeze({
   maxReadChars: 24_000,
@@ -277,7 +277,7 @@ export function createToolRunner(opts) {
       return `ERROR: invalid JSON arguments: ${err.message}`
     }
     try {
-      return handler(args)
+      return redactSecrets(handler(args))
     } catch (err) {
       return `ERROR: ${err.message}`
     }

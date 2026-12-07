@@ -18,16 +18,17 @@ on:
         required: true
         type: string
 
-concurrency:
-  group: openai-pr-review-${{ github.event.pull_request.number || github.event.issue.number || github.event.pull_request_review_comment.pull_request.number || inputs.pr_number || github.run_id }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
   pull-requests: write
 
 jobs:
   review:
+    # Job-level concurrency: skipped issue_comment runs must NOT cancel an
+    # in-flight review (workflow-level concurrency evaluates before job if).
+    concurrency:
+      group: openai-pr-review-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number || github.run_id }}
+      cancel-in-progress: true
     if: >-
       (github.event_name == 'pull_request' &&
        github.event.pull_request.draft == false &&

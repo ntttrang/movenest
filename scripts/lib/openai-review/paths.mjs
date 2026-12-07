@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { resolve, relative, normalize, sep, isAbsolute } from 'node:path'
 
 /** Relative path prefixes / names that tools must never touch. */
@@ -18,8 +19,27 @@ const BLOCKED_BASENAME_REGEXES = [
   /\.pem$/i,
 ]
 
+function pathPartsBlocked(parts) {
+  for (const part of parts) {
+    if (part === '..') return 'path escapes repository root'
+    if (BLOCKED_PATH_SEGMENTS.has(part)) return `path blocked: ${part}`
+    if (BLOCKED_BASENAME_REGEXES.some((re) => re.test(part))) {
+      return `path blocked: ${part}`
+    }
+  }
+  if (
+    parts.includes('node_modules') ||
+    parts.includes('.git') ||
+    parts[0] === 'node_modules' ||
+    parts[0] === '.git'
+  ) {
+    return 'path blocked: sensitive directory'
+  }
+  return null
+}
+
 /**
- * Normalize a repo-relative path and reject escapes / blocked areas.
+ * Normalize a repo-relative path and reject escapes / blocked areas / symlink escapes.
  * @param {string} root Absolute repo root
  * @param {string} requested User-supplied path (relative preferred)
  * @returns {{ ok: true, abs: string, rel: string } | { ok: false, error: string }}
@@ -34,6 +54,13 @@ export function resolveRepoPath(root, requested) {
   }
 
   const rootAbs = resolve(root)
+  let rootReal = rootAbs
+  try {
+    rootReal = realpathSync(rootAbs)
+  } catch {
+    // root may not exist in some unit tests that only check lexical rejects
+  }
+
   const candidate = isAbsolute(trimmed)
     ? resolve(trimmed)
     : resolve(rootAbs, trimmed)
@@ -44,32 +71,59 @@ export function resolveRepoPath(root, requested) {
   }
 
   const parts = normalize(rel).split(/[/\\]/).filter(Boolean)
-  for (const part of parts) {
-    if (part === '..') {
-      return { ok: false, error: 'path escapes repository root' }
+  const lexicalBlock = pathPartsBlocked(parts)
+  if (lexicalBlock) return { ok: false, error: lexicalBlock }
+
+  // Resolve symlinks and re-check containment (defense against symlink escape).
+  let real
+  try {
+    real = realpathSync(candidate)
+  } catch {
+    // Target may not exist yet (e.g. list_dir parent) — keep lexical abs.
+    return { ok: true, abs: candidate, rel: parts.join('/') || '.' }
+  }
+
+  const realRel = relative(rootReal, real)
+  if (realRel.startsWith('..') || isAbsolute(realRel)) {
+    return {
+      ok: false,
+      error: 'path resolves outside the repository or to a blocked file',
     }
-    if (BLOCKED_PATH_SEGMENTS.has(part)) {
-      return { ok: false, error: `path blocked: ${part}` }
-    }
-    if (BLOCKED_BASENAME_REGEXES.some((re) => re.test(part))) {
-      return { ok: false, error: `path blocked: ${part}` }
+  }
+  const realParts = realRel.split(/[/\\]/).filter(Boolean)
+  const realBlock = pathPartsBlocked(realParts)
+  if (realBlock) {
+    return {
+      ok: false,
+      error: 'path resolves outside the repository or to a blocked file',
     }
   }
 
-  // Block any path under node_modules / .git even if oddly joined
-  const relPosix = parts.join('/')
-  if (
-    relPosix === '.git' ||
-    relPosix.startsWith('.git/') ||
-    relPosix === 'node_modules' ||
-    relPosix.startsWith('node_modules/') ||
-    parts.includes('node_modules') ||
-    parts.includes('.git')
-  ) {
-    return { ok: false, error: 'path blocked: sensitive directory' }
-  }
+  return { ok: true, abs: real, rel: parts.join('/') || '.' }
+}
 
-  return { ok: true, abs: candidate, rel: parts.join('/') || '.' }
+/**
+ * Redact secrets from tool/model text before it can reach PR comments.
+ * @param {string} text
+ * @param {{ openaiKey?: string, githubToken?: string }} [secrets]
+ */
+export function redactSecrets(text, secrets = {}) {
+  let out = String(text ?? '')
+  const extras = [
+    secrets.openaiKey,
+    secrets.githubToken,
+    process.env.OPENAI_API_KEY,
+    process.env.GITHUB_TOKEN,
+  ].filter((v) => typeof v === 'string' && v.length >= 8)
+
+  for (const value of extras) {
+    out = out.split(value).join('[REDACTED]')
+  }
+  out = out
+    .replace(/\bsk-[A-Za-z0-9_-]{10,}\b/g, '[REDACTED_OPENAI_KEY]')
+    .replace(/\bghs_[A-Za-z0-9_]{10,}\b/g, '[REDACTED_GITHUB_TOKEN]')
+    .replace(/\bgithub_pat_[A-Za-z0-9_]{10,}\b/g, '[REDACTED_GITHUB_PAT]')
+  return out
 }
 
 /**

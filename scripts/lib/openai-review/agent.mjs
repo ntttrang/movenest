@@ -1,5 +1,6 @@
 import { TOOL_DEFINITIONS } from './tools.mjs'
 import { extractFunctionCalls, extractOutputText } from './client.mjs'
+import { redactSecrets } from './paths.mjs'
 
 export const CONFIDENCE_RANK = Object.freeze({ low: 1, medium: 2, high: 3 })
 
@@ -33,20 +34,18 @@ When finished investigating, output a draft Markdown report:
 Do not invent file:line without tool evidence.`
 }
 
+function toHistorySeed(input) {
+  if (typeof input === 'string') {
+    return [{ role: 'user', content: input }]
+  }
+  if (Array.isArray(input)) return [...input]
+  return [{ role: 'user', content: String(input ?? '') }]
+}
+
 /**
- * Run the tool-calling investigation loop.
+ * Run the tool-calling investigation loop (stateless: store=false + history replay).
  *
  * @param {object} opts
- * @param {{ createResponse: Function }} opts.client
- * @param {{ invoke: Function, evidence: object[] }} opts.tools
- * @param {string} opts.model
- * @param {string|object} opts.input
- * @param {string} [opts.reasoningEffort]
- * @param {number} [opts.maxSteps]
- * @param {number} [opts.maxWallMs]
- * @param {number} [opts.maxTotalTokens]
- * @param {number} [opts.maxOutputTokens]
- * @param {() => number} [opts.now]
  */
 export async function runAgentLoop(opts) {
   const {
@@ -69,11 +68,16 @@ export async function runAgentLoop(opts) {
   let inputTokens = 0
   let outputTokens = 0
   let stoppedReason = 'completed'
-  /** @type {string|undefined} */
-  let previousResponseId
   /** @type {any} */
   let lastResponse
-  let inputPayload = input
+  /** @type {any[]} */
+  const history = toHistorySeed(input)
+  /** @type {any[]|null} */
+  let pendingOutputs = null
+
+  // Reserve headroom so wrap-up can still run after budget stops.
+  const loopWallMs = Math.floor(maxWallMs * 0.85)
+  const loopTokenBudget = Math.floor(maxTotalTokens * 0.85)
 
   function addUsage(response) {
     totalTokens += Number(response?.usage?.total_tokens || 0)
@@ -81,39 +85,42 @@ export async function runAgentLoop(opts) {
     outputTokens += Number(response?.usage?.output_tokens || 0)
   }
 
+  function baseBody(extra = {}) {
+    return {
+      model,
+      instructions: buildInvestigateInstructions(),
+      input: history,
+      tools: TOOL_DEFINITIONS,
+      tool_choice: 'auto',
+      reasoning: { effort: reasoningEffort },
+      include: ['reasoning.encrypted_content'],
+      max_output_tokens: maxOutputTokens,
+      store: false,
+      ...extra,
+    }
+  }
+
   while (stepsUsed < maxSteps) {
-    if (now() - started > maxWallMs) {
+    if (now() - started > loopWallMs) {
       stoppedReason = 'wall_clock'
       break
     }
-    if (totalTokens >= maxTotalTokens) {
+    if (totalTokens >= loopTokenBudget) {
       stoppedReason = 'token_budget'
       break
     }
 
     stepsUsed += 1
-    const body = {
-      model,
-      instructions: buildInvestigateInstructions(),
-      input: inputPayload,
-      tools: TOOL_DEFINITIONS,
-      tool_choice: 'auto',
-      reasoning: { effort: reasoningEffort },
-      max_output_tokens: maxOutputTokens,
-      store: false,
-    }
-    if (previousResponseId) {
-      body.previous_response_id = previousResponseId
-      // When continuing, input is only the new function outputs
-    }
-
-    lastResponse = await client.createResponse(body)
-    previousResponseId = lastResponse.id
+    lastResponse = await client.createResponse(baseBody())
     addUsage(lastResponse)
+
+    // Replay full output (reasoning + function_call items) for store:false continuations.
+    history.push(...(lastResponse.output ?? []))
 
     const calls = extractFunctionCalls(lastResponse)
     if (calls.length === 0) {
       stoppedReason = 'completed'
+      pendingOutputs = null
       break
     }
 
@@ -124,38 +131,47 @@ export async function runAgentLoop(opts) {
       outputs.push({
         type: 'function_call_output',
         call_id: call.call_id,
-        output: String(result).slice(0, 60_000),
+        output: redactSecrets(String(result).slice(0, 60_000)),
       })
     }
-    inputPayload = outputs
+    // Always attach tool outputs to history before any break/wrap-up.
+    history.push(...outputs)
+    pendingOutputs = outputs
 
     if (stepsUsed >= maxSteps) {
       stoppedReason = 'max_steps'
-      // One more forced wrap-up without tools if we hit the cap mid-calls
       break
     }
   }
 
-  // If we stopped due to budget after tool calls, ask for a draft with remaining evidence.
   let draftText = lastResponse ? extractOutputText(lastResponse) : ''
-  if ((!draftText || stoppedReason !== 'completed') && previousResponseId) {
-    if (now() - started <= maxWallMs && totalTokens < maxTotalTokens) {
-      const wrap = await client.createResponse({
-        model,
-        previous_response_id: previousResponseId,
-        instructions: buildInvestigateInstructions(),
-        input:
-          'Budget is nearly exhausted. Using only verified tool evidence so far, write the draft Markdown report now. Do not call tools.',
-        // no tools → force text
-        reasoning: { effort: reasoningEffort },
-        max_output_tokens: maxOutputTokens,
-        store: false,
+  const needWrap =
+    !draftText ||
+    stoppedReason === 'max_steps' ||
+    stoppedReason === 'wall_clock' ||
+    stoppedReason === 'token_budget' ||
+    Boolean(pendingOutputs && stoppedReason !== 'completed')
+
+  if (needWrap && stoppedReason !== 'completed') {
+    // Prefer wrap-up even near budget; allow remaining 15% reserve.
+    if (now() - started < maxWallMs && totalTokens < maxTotalTokens) {
+      history.push({
+        role: 'user',
+        content:
+          'Budget exhausted or step limit reached. Using only verified tool evidence so far, write the draft Markdown report now. Do not call tools.',
       })
+      const wrap = await client.createResponse(
+        baseBody({ tool_choice: 'none' }),
+      )
       stepsUsed += 1
       addUsage(wrap)
+      history.push(...(wrap.output ?? []))
       draftText = extractOutputText(wrap) || draftText
       lastResponse = wrap
       if (stoppedReason === 'completed') stoppedReason = 'wrap_up'
+      else if (!['wall_clock', 'token_budget', 'max_steps'].includes(stoppedReason)) {
+        stoppedReason = 'wrap_up'
+      }
     }
   }
 
@@ -165,7 +181,7 @@ export async function runAgentLoop(opts) {
   }
 
   return {
-    draftText,
+    draftText: redactSecrets(draftText),
     stepsUsed,
     toolCalls,
     totalTokens,

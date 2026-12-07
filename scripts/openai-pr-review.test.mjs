@@ -4,11 +4,12 @@ import {
   mkdtempSync,
   mkdirSync,
   writeFileSync,
+  symlinkSync,
   rmSync,
 } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { resolveRepoPath } from './lib/openai-review/paths.mjs'
+import { resolveRepoPath, redactSecrets } from './lib/openai-review/paths.mjs'
 import {
   createToolRunner,
   DEFAULT_TOOL_CAPS,
@@ -66,6 +67,27 @@ describe('path sandbox', () => {
   it('rejects .env and secret-like names', () => {
     assert.equal(resolveRepoPath(root, '.env').ok, false)
     assert.equal(resolveRepoPath(root, 'secrets/key').ok, false)
+  })
+
+  it('rejects symlink escapes outside the repo', () => {
+    const outside = join(root, '..', `outside-${Date.now()}.txt`)
+    writeFileSync(outside, 'OPENAI_API_KEY=sk-leaked-secret-value\n')
+    try {
+      symlinkSync(outside, join(root, 'docs', 'notes.txt'))
+      const r = resolveRepoPath(root, 'docs/notes.txt')
+      assert.equal(r.ok, false)
+      assert.match(r.error, /outside|blocked/i)
+    } finally {
+      rmSync(outside, { force: true })
+    }
+  })
+
+  it('redacts API key patterns', () => {
+    const out = redactSecrets('key sk-abcdefghijklmnop and ghs_ABCDEFGHIJKLMN', {
+      openaiKey: 'sk-abcdefghijklmnop',
+    })
+    assert.doesNotMatch(out, /sk-abcdefghijklmnop/)
+    assert.match(out, /REDACTED/)
   })
 })
 
@@ -203,11 +225,14 @@ describe('agent loop with mocked OpenAI client', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  it('invokes tools then returns draft text', async () => {
+  it('invokes tools then returns draft text (stateless store:false history)', async () => {
     let calls = 0
     const client = {
       async createResponse(body) {
         calls += 1
+        assert.equal(body.store, false)
+        assert.equal(body.previous_response_id, undefined)
+        assert.ok(Array.isArray(body.input))
         if (calls === 1) {
           return {
             id: 'resp_1',
@@ -227,8 +252,10 @@ describe('agent loop with mocked OpenAI client', () => {
             ],
           }
         }
-        // After tool output (previous_response_id set) or wrap-up
-        assert.ok(body.previous_response_id === 'resp_1' || body.input)
+        // Step 2 must include prior function_call + function_call_output in history
+        const types = body.input.map((i) => i.type || i.role)
+        assert.ok(types.includes('function_call'))
+        assert.ok(types.includes('function_call_output'))
         return {
           id: 'resp_2',
           status: 'completed',
@@ -267,6 +294,69 @@ describe('agent loop with mocked OpenAI client', () => {
     assert.ok(result.stepsUsed >= 2)
     assert.match(result.draftText, /env leak|Found a leak/)
     assert.ok(tools.evidence.some((e) => e.tool === 'read_file'))
+  })
+
+  it('wrap-up includes pending tool outputs and rejects unanswered calls', async () => {
+    let calls = 0
+    const client = {
+      async createResponse(body) {
+        calls += 1
+        assert.equal(body.store, false)
+        assert.equal(body.previous_response_id, undefined)
+        const pending = (body.input || []).filter((i) => i.type === 'function_call')
+        for (const call of pending) {
+          const answered = (body.input || []).some(
+            (i) =>
+              i.type === 'function_call_output' && i.call_id === call.call_id,
+          )
+          if (!answered) {
+            throw new Error(`No tool output found for function call ${call.call_id}`)
+          }
+        }
+        if (calls === 1) {
+          return {
+            id: 'resp_1',
+            status: 'completed',
+            usage: { total_tokens: 10 },
+            output: [
+              {
+                type: 'function_call',
+                name: 'list_dir',
+                call_id: 'call_wrap',
+                arguments: JSON.stringify({ path: 'src' }),
+              },
+            ],
+          }
+        }
+        // Wrap-up (tool_choice none) after max_steps=1
+        assert.equal(body.tool_choice, 'none')
+        return {
+          id: 'resp_wrap',
+          status: 'completed',
+          usage: { total_tokens: 10 },
+          output_text: '## Summary\nwrap ok\n## Draft findings\n(none)',
+          output: [
+            {
+              type: 'message',
+              content: [{ type: 'output_text', text: '## Summary\nwrap ok\n## Draft findings\n(none)' }],
+            },
+          ],
+        }
+      },
+    }
+    const tools = createToolRunner({ root })
+    const result = await runAgentLoop({
+      client,
+      tools,
+      model: 'gpt-test',
+      input: 'x',
+      maxSteps: 1,
+      maxWallMs: 60_000,
+      maxTotalTokens: 100_000,
+    })
+    assert.equal(result.stoppedReason, 'max_steps')
+    assert.match(result.draftText, /wrap ok/)
+    assert.ok(result.toolCalls >= 1)
   })
 
   it('maps unified diff RIGHT lines and falls back outside the hunk', () => {
@@ -349,8 +439,19 @@ describe('agent loop with mocked OpenAI client', () => {
   it('stops when maxSteps would be exceeded and still publishes draft', async () => {
     let calls = 0
     const client = {
-      async createResponse() {
+      async createResponse(body) {
         calls += 1
+        assert.equal(body.previous_response_id, undefined)
+        const pending = (body.input || []).filter((i) => i.type === 'function_call')
+        for (const call of pending) {
+          const answered = (body.input || []).some(
+            (i) =>
+              i.type === 'function_call_output' && i.call_id === call.call_id,
+          )
+          if (!answered) {
+            throw new Error(`No tool output found for function call ${call.call_id}`)
+          }
+        }
         if (calls <= 2) {
           return {
             id: `resp_${calls}`,
@@ -371,7 +472,17 @@ describe('agent loop with mocked OpenAI client', () => {
           status: 'completed',
           usage: { total_tokens: 10 },
           output_text: '## Summary\nbudget wrap\n## Draft findings\n(none)',
-          output: [],
+          output: [
+            {
+              type: 'message',
+              content: [
+                {
+                  type: 'output_text',
+                  text: '## Summary\nbudget wrap\n## Draft findings\n(none)',
+                },
+              ],
+            },
+          ],
         }
       },
     }
@@ -382,15 +493,11 @@ describe('agent loop with mocked OpenAI client', () => {
       model: 'gpt-test',
       input: 'x',
       maxSteps: 2,
-      maxWallMs: 10_000,
+      maxWallMs: 60_000,
       maxTotalTokens: 100_000,
     })
     assert.ok(result.stepsUsed >= 2)
-    assert.ok(
-      result.stoppedReason === 'max_steps' ||
-        result.stoppedReason === 'wrap_up' ||
-        result.stoppedReason === 'completed',
-    )
+    assert.equal(result.stoppedReason, 'max_steps')
     assert.match(result.draftText, /Summary|budget|none/i)
   })
 })

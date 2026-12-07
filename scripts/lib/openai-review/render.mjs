@@ -1,6 +1,7 @@
 import { formatUsd } from './pricing.mjs'
 import { countBySeverity } from './self-check.mjs'
 import { fingerprintMarker } from './diff-map.mjs'
+import { redactSecrets } from './paths.mjs'
 
 export const COMMENT_MARKER = '<!-- openai-ai-review -->'
 export const COMMENT_MARKER_SUPERSEDED = '<!-- openai-ai-review-superseded -->'
@@ -37,7 +38,7 @@ export function renderInlineComment({ finding, fingerprint }) {
   }
 
   lines.push('', `_Confidence: ${finding.confidence || 'n/a'}_`)
-  return lines.filter((l) => l !== '').join('\n')
+  return redactSecrets(lines.filter((l) => l !== '').join('\n'))
 }
 
 /**
@@ -140,7 +141,7 @@ export function renderSummaryComment(opts) {
     '_Re-run: `/ai-review` (owner) or Actions → **OpenAI PR review**._',
   ]
 
-  return lines.filter((l) => l !== '').join('\n')
+  return redactSecrets(lines.filter((l) => l !== '').join('\n'))
 }
 
 /** @deprecated use renderSummaryComment */

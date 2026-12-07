@@ -70,7 +70,7 @@ Findings whose lines are not in the diff (or that GitHub rejects) go under **Out
 2. Paths outside the repo, `.git`, `node_modules`, `.env` / secrets-like names are rejected. There are **no** network or write tools; the reviewer **never executes** PR code (no shell, no `node` of repo entrypoints).
 3. Loop stops at `OPENAI_REVIEW_MAX_STEPS` (default **8**), wall-clock (`OPENAI_REVIEW_MAX_MINUTES`, default **8**), or token budget (`OPENAI_REVIEW_MAX_TOKENS`, default **200000**). On budget exhaustion it asks for a draft from verified evidence so far.
 4. **Self-check.** A second Responses call (same model) gets the draft + evidence, returns **JSON** (summary, walkthrough, findings with optional suggestion / start_line), drops low-confidence items, and filters to confidence ≥ `OPENAI_REVIEW_MIN_CONFIDENCE` (default **medium**).
-5. **Publish.** Upsert summary + post COMMENT review with validated inline anchors. Footer: model, steps, tool calls, tokens, cost. `store: false` on all API calls.
+5. **Publish.** Upsert summary + post COMMENT review with validated inline anchors. Footer: model, steps, tool calls, tokens, cost. API calls use `store: false` with **stateless history replay** (no `previous_response_id`), so OpenAI does not retain PR content.
 
 The workflow loads the **runner script from the default branch** when present (so a PR cannot rewrite the process holding `OPENAI_API_KEY`), while tools read the checked-out PR head via `REPO_ROOT`.
 
