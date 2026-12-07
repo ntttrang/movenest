@@ -1,4 +1,4 @@
-import type { FamilyId, JobId, PlayerId, SessionId } from './ids.js'
+import type { FamilyId, JobId, MatchId, PlayerId, SessionId } from './ids.js'
 
 /** DynamoDB single-table key helpers. PK is always FAMILY#<familyId>. */
 export function familyPk(familyId: FamilyId): string {
@@ -21,6 +21,11 @@ export function quotaSk(day: string): string {
   return `QUOTA#${day}`
 }
 
+export function matchSk(matchId: MatchId): string {
+  return `MATCH#${matchId}`
+}
+
 export const PLAYER_PREFIX = 'PLAYER#'
 export const SESSION_PREFIX = 'SESSION#'
 export const JOB_PREFIX = 'JOB#'
+export const MATCH_PREFIX = 'MATCH#'

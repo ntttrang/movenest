@@ -1,4 +1,12 @@
+import fs from 'node:fs'
 import { test, expect, type Page } from '@playwright/test'
+
+const ARTIFACTS = '/opt/cursor/artifacts'
+
+async function shot(page: Page, name: string) {
+  if (!fs.existsSync(ARTIFACTS)) return
+  await page.screenshot({ path: `${ARTIFACTS}/${name}`, fullPage: true })
+}
 
 /**
  * Smoke: home carousel + fixture-camera play flows. Fixture mode is
@@ -19,8 +27,8 @@ test.describe('MoveNest smoke', () => {
     await expect(page.locator('.brand').first()).toHaveText('MoveNest')
     await expect(page.getByRole('listbox', { name: 'Workouts' })).toBeVisible()
     await expect(page.getByRole('option', { name: /Touch Targets/i }).first()).toBeVisible()
-    // Nest Party is locked; Touch Targets is playable.
-    await expect(page.getByRole('option', { name: /Nest Party/i }).first()).toHaveClass(/is-locked/)
+    await expect(page.getByRole('option', { name: /Nest Party/i }).first()).not.toHaveClass(/is-locked/)
+    await shot(page, 'phase4-home-carousel.png')
     await page.keyboard.press('ArrowRight')
     await expect(page.getByRole('option', { name: /Touch Targets/i }).first()).toHaveAttribute(
       'aria-selected',
@@ -31,7 +39,7 @@ test.describe('MoveNest smoke', () => {
   test('keyboard select opens a playable card', async ({ page }) => {
     await page.goto('/#/')
     await waitForHome(page)
-    // Games[0] is Nest Party (locked); move to Touch Targets (index 1).
+    // Games[0] is Nest Party; move to Touch Targets (index 1).
     await page.keyboard.press('ArrowRight')
     await expect(page.getByRole('option', { name: /Touch Targets/i }).first()).toHaveAttribute(
       'aria-selected',
@@ -175,5 +183,14 @@ test.describe('MoveNest smoke', () => {
     // Enter must dismiss the gate — not just fire without effect.
     await expect(page.locator('#ready-check')).toBeHidden({ timeout: 10_000 })
     await expect(page.locator('#mode-badge')).toContainText(/Fixture/i, { timeout: 20_000 })
+  })
+
+  test('Nest Party reaches the podium on a two-player fixture', async ({ page }) => {
+    await page.goto('/?camera=fixture:duo&timeScale=24&partyRounds=3&partySeed=2#/party')
+    await expect(page.locator('#party-podium')).toBeVisible({ timeout: 45_000 })
+    await expect(page.locator('#party-podium')).toContainText(/Kip/)
+    await expect(page.locator('#party-podium')).toContainText(/Pia/)
+    await expect(page.locator('#history')).toContainText(/Nest Party/, { timeout: 10_000 })
+    await shot(page, 'phase4-party-podium.png')
   })
 })

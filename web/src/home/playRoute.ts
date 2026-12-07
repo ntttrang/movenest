@@ -1,0 +1,41 @@
+import type { ActivityKey } from '@movenest/shared'
+import type { ActivityChoice } from '../activities/manifest'
+
+/** Map a catalog play key to today's ActivityChoice. Kept off the catalog data module. */
+export function choiceFromPlayKey(key: string): ActivityChoice | null {
+  switch (key) {
+    case 'exercise:squat':
+      return { id: 'squat' }
+    case 'game:touch-targets':
+      return { id: 'targets' }
+    case 'game:duck-jump':
+      return { id: 'dodge' }
+    case 'pose:tree':
+      return { id: 'yoga', pose: 'tree' }
+    case 'pose:warrior2':
+      return { id: 'yoga', pose: 'warrior2' }
+    case 'pose:chair':
+      return { id: 'yoga', pose: 'chair' }
+    case 'game:dumpling-catch':
+    case 'game:jelly-bonk':
+    case 'game:statue-stop':
+      return { id: 'catalog', key }
+    default:
+      return null
+  }
+}
+
+export function playKeyFromChoice(choice: ActivityChoice): ActivityKey {
+  switch (choice.id) {
+    case 'squat':
+      return 'exercise:squat'
+    case 'targets':
+      return 'game:touch-targets'
+    case 'dodge':
+      return 'game:duck-jump'
+    case 'yoga':
+      return `pose:${choice.pose}`
+    case 'catalog':
+      return choice.key
+  }
+}

@@ -284,3 +284,52 @@ describe('GET /leaderboard', () => {
     expect(res.body.entries[0]).toMatchObject({ name: 'Mom', value: 4 })
   })
 })
+
+describe('matches', () => {
+  const matchBody = (players: string[]) => ({
+    id: '01JMATCHPARTY00000000000001',
+    players,
+    rounds: [
+      { key: 'game:dumpling-catch', winner: 'tie', scores: [10, 10] },
+      { key: 'game:jelly-bonk', winner: '0', scores: [6, 2] },
+      { key: 'game:statue-stop', winner: '1', scores: [1, 4] },
+    ],
+    winner: 'tie',
+    seed: 42,
+    createdAt: '2026-12-07T03:00:00.000Z',
+  })
+
+  it('stores a match for the signed-in family and reads it back', async () => {
+    const { call, addPlayer } = setup()
+    const kip = await addPlayer('Kip')
+    const pia = await addPlayer('Pia')
+    const created = await call('POST /matches', { body: matchBody([kip, pia]) })
+    expect(created.status).toBe(201)
+    const again = await call('POST /matches', { body: matchBody([kip, pia]) })
+    expect(again.status).toBe(200)
+    const listed = await call('GET /matches', { query: { playerId: pia } })
+    expect(listed.status).toBe(200)
+    expect(listed.body.matches).toHaveLength(1)
+    expect(listed.body.matches[0].seed).toBe(42)
+  })
+
+  it('does not leak matches across families', async () => {
+    const { call, addPlayer } = setup()
+    const kip = await addPlayer('Kip')
+    await call('POST /matches', { body: matchBody([kip]) })
+    const other = await call('GET /matches', { family: 'family-b' })
+    expect(other.status).toBe(200)
+    expect(other.body.matches).toEqual([])
+  })
+
+  it('rejects a match that names a player from outside the family', async () => {
+    const { call } = setup()
+    const res = await call('POST /matches', { body: matchBody(['missing-player']) })
+    expect(res.status).toBe(404)
+  })
+
+  it('requires a JWT', async () => {
+    const { call } = setup()
+    expect((await call('GET /matches', { family: null })).status).toBe(401)
+  })
+})

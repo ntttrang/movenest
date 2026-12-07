@@ -3,6 +3,7 @@
  * Heavy activity modules (targets, dodge, yoga) load via dynamic import().
  * Squat stays eager so the default activity boots without a network round-trip.
  */
+import type { ActivityKey } from '@movenest/shared'
 import { squatActivity } from './squatActivity'
 import { fromLegacy, LEGACY_META } from './legacy'
 import type { ActivityModule } from './types'
@@ -13,10 +14,12 @@ export type ActivityChoice =
   | { id: 'targets' }
   | { id: 'dodge' }
   | { id: 'yoga'; pose: PlayableYogaPoseId }
+  | { id: 'catalog'; key: ActivityKey }
 
 export type ActivityLoaderKey = 'squat' | 'targets' | 'dodge' | `yoga:${PlayableYogaPoseId}`
 
-export function choiceKey(choice: ActivityChoice): ActivityLoaderKey {
+export function choiceKey(choice: ActivityChoice): ActivityLoaderKey | ActivityKey {
+  if (choice.id === 'catalog') return choice.key
   return choice.id === 'yoga' ? `yoga:${choice.pose}` : choice.id
 }
 
@@ -61,7 +64,10 @@ const cache = new Map<ActivityLoaderKey, Promise<ActivityModule<unknown>>>()
 
 /** Load (and cache) an activity module; awaits the lazy chunk when needed. */
 export function loadActivity(choice: ActivityChoice): Promise<ActivityModule<unknown>> {
-  const key = choiceKey(choice)
+  if (choice.id === 'catalog') {
+    return Promise.reject(new Error('Catalog games run through the activity runtime'))
+  }
+  const key = choiceKey(choice) as ActivityLoaderKey
   let pending = cache.get(key)
   if (!pending) {
     pending = LOADERS[key]()

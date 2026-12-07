@@ -1,0 +1,53 @@
+import type { ActivityKey } from '@movenest/shared'
+import type { ActivityDefinition } from '../engine/activity'
+import { definitionFromLegacy } from './adapt'
+import { LEGACY_META } from './legacy'
+
+/**
+ * Eager table of lazy loaders. Importing this module does not load game code.
+ */
+export async function loadDefinitionByKey(
+  key: ActivityKey,
+): Promise<ActivityDefinition<unknown, unknown>> {
+  switch (key) {
+    case 'game:dumpling-catch': {
+      const mod = await import('./games/dumplingCatch')
+      return mod.dumplingCatch as ActivityDefinition<unknown, unknown>
+    }
+    case 'game:jelly-bonk': {
+      const mod = await import('./games/jellyBonk')
+      return mod.jellyBonk as ActivityDefinition<unknown, unknown>
+    }
+    case 'game:statue-stop': {
+      const mod = await import('./games/statueStop')
+      return mod.statueStop as ActivityDefinition<unknown, unknown>
+    }
+    case 'game:touch-targets': {
+      const { targetsActivity } = await import('./targetsActivity')
+      return definitionFromLegacy(targetsActivity, LEGACY_META.targets) as ActivityDefinition<
+        unknown,
+        unknown
+      >
+    }
+    case 'game:duck-jump': {
+      const { dodgeActivity } = await import('./dodgeActivity')
+      return definitionFromLegacy(dodgeActivity, LEGACY_META.dodge) as ActivityDefinition<
+        unknown,
+        unknown
+      >
+    }
+    default:
+      throw new Error(`No activity definition for ${key}`)
+  }
+}
+
+export function isRuntimeKey(key: string): boolean {
+  return (
+    key === 'game:dumpling-catch' ||
+    key === 'game:jelly-bonk' ||
+    key === 'game:statue-stop' ||
+    key === 'game:touch-targets' ||
+    key === 'game:duck-jump' ||
+    key === 'party:nest-party'
+  )
+}

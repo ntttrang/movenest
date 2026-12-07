@@ -1,6 +1,6 @@
 import type { Player } from '@movenest/shared'
 import type { TokenProvider } from '../storage/ApiSessionStore'
-import { CoachApiError } from './coachClient'
+import { CoachApiError } from './httpError'
 
 async function authHeaders(getToken: TokenProvider): Promise<HeadersInit> {
   const token = await getToken()

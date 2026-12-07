@@ -1,14 +1,18 @@
 import {
   familyPk,
   jobSk,
+  matchSk,
   playerSk,
   quotaSk,
   sessionSk,
   ulidLowerBound,
+  MATCH_PREFIX,
   PLAYER_PREFIX,
   SESSION_PREFIX,
   type FamilyId,
   type JobId,
+  type MatchId,
+  type MatchRecord,
   type Player,
   type PlayerId,
   type SessionId,
@@ -187,6 +191,39 @@ export class FamilyRepository {
 
   async updateJob(familyId: FamilyId, job: CoachJob): Promise<void> {
     await this.store.put(jobItem(familyId, job))
+  }
+
+  /** Idempotent by match id. A retry returns the match stored first. */
+  async saveMatch(
+    familyId: FamilyId,
+    match: MatchRecord,
+  ): Promise<{ created: boolean; match: MatchRecord }> {
+    const result = await this.store.put(
+      { PK: familyPk(familyId), SK: matchSk(match.id), entity: 'match', ...match },
+      'absent',
+    )
+    if (result === 'ok') return { created: true, match }
+    const existing = await this.getMatch(familyId, match.id)
+    return { created: false, match: existing ?? match }
+  }
+
+  async getMatch(familyId: FamilyId, matchId: MatchId): Promise<MatchRecord | null> {
+    const item = await this.store.get(familyPk(familyId), matchSk(matchId))
+    return item ? stripKeys<MatchRecord>(item) : null
+  }
+
+  async listMatches(
+    familyId: FamilyId,
+    opts: { playerId?: PlayerId; limit?: number } = {},
+  ): Promise<MatchRecord[]> {
+    const items = await this.store.query(
+      familyPk(familyId),
+      { prefix: MATCH_PREFIX },
+      opts.playerId ? undefined : opts.limit,
+    )
+    let matches = items.map(stripKeys<MatchRecord>)
+    if (opts.playerId) matches = matches.filter((m) => m.players.includes(opts.playerId!))
+    return opts.limit === undefined ? matches : matches.slice(0, opts.limit)
   }
 
   /** Counts one coach request against the family's daily limit; false once spent. */

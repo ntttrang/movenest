@@ -39,13 +39,19 @@ describe('carousel navigation', () => {
 describe('catalog cards', () => {
   it('marks only shipped activities playable', () => {
     expect(cardFromKey('exercise:squat').playable).toBe(true)
-    expect(cardFromKey('game:dumpling-catch').playable).toBe(false)
+    expect(cardFromKey('game:dumpling-catch').playable).toBe(true)
+    expect(cardFromKey('party:nest-party').playable).toBe(true)
+    expect(cardFromKey('game:rooftop-rush').playable).toBe(false)
     expect(PLAYABLE_KEYS.has('pose:tree')).toBe(true)
   })
 
   it('maps play keys to ActivityChoice', () => {
     expect(choiceFromPlayKey('game:duck-jump')).toEqual({ id: 'dodge' })
     expect(choiceFromPlayKey('pose:warrior2')).toEqual({ id: 'yoga', pose: 'warrior2' })
+    expect(choiceFromPlayKey('game:dumpling-catch')).toEqual({
+      id: 'catalog',
+      key: 'game:dumpling-catch',
+    })
     expect(choiceFromPlayKey('party:nest-party')).toBeNull()
   })
 })

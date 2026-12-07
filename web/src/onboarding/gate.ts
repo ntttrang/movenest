@@ -1,3 +1,4 @@
+import { ACTIVITY_CATALOG } from '@movenest/shared'
 import type { ActivityChoice } from '../activities/registry'
 import { LEGACY_META } from '../activities/legacy'
 import type { FramingRequirement } from '../engine/types'
@@ -6,6 +7,9 @@ import type { FramingRequirement } from '../engine/types'
 export function framingForChoice(choice: ActivityChoice): FramingRequirement {
   if (choice.id === 'yoga') {
     return LEGACY_META[`yoga-${choice.pose}`]?.framing ?? 'full-body'
+  }
+  if (choice.id === 'catalog') {
+    return ACTIVITY_CATALOG[choice.key]?.framing ?? 'full-body'
   }
   return LEGACY_META[choice.id]?.framing ?? 'full-body'
 }

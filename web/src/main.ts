@@ -1,7 +1,6 @@
 import './style.css'
 import {
-  ACTIVITY_CATALOG,
-  ACTIVITY_KEYS,
+  activityFromKey,
   activityKey,
   asPlayerId,
   asSessionId,
@@ -9,6 +8,7 @@ import {
   ulid,
   type Player,
   type SessionResult,
+  type SkeletonRecording,
 } from '@movenest/shared'
 import {
   CameraError,
@@ -17,12 +17,8 @@ import {
   stopStream,
   type CameraStatus,
 } from './camera/webcam'
-import {
-  createFixtureCamera,
-  parseFixtureCameraParam,
-  parseTimeScale,
-  type FixtureCamera,
-} from './camera/fixture'
+import { parseFixtureCameraParam, parseTimeScale } from './camera/fixtureQuery'
+import type { FixtureCamera } from './camera/fixture'
 import { drawSkeletons } from './pose/drawSkeleton'
 import type { PoseTracker } from './pose/landmarker'
 import {
@@ -55,7 +51,8 @@ import {
   viewKindForRoute,
   type AppFrame,
 } from './app/mountApp'
-import { choiceFromPlayKey } from './home/catalogCards'
+import { fillActivitySelect, loadCatalog } from './catalog/titles'
+import { choiceFromPlayKey } from './home/playRoute'
 import {
   activityHint,
   hideRoundSummary,
@@ -69,19 +66,6 @@ import {
   type LeaderboardActivityValue,
 } from './ui/render'
 import { renderHistory, renderLeaderboard } from './ui/history'
-import { mountReplayModal } from './ui/replay'
-import {
-  renderCoachError,
-  renderCoachReport,
-  renderPlanLab,
-} from './ui/coach'
-import {
-  CoachApiError,
-  requestCoachReport,
-  requestPlanLab,
-  waitForCoachReport,
-  waitForPlanLab,
-} from './api/coachClient'
 import {
   createPlayer,
   ensureDefaultPlayers,
@@ -99,6 +83,8 @@ import { drawCountdownOverlay, drawFramingBanner } from './engine/draw'
 import { createIdentityTracker } from './engine/identity'
 import { checkFraming } from './engine/landmarks'
 import { PerfMonitor } from './engine/perf'
+import type { CatalogApi } from './play/catalogSession'
+import type { PartyController } from './play/bootParty'
 /** Lazy Ready Check controller (loaded from onboarding/bootstrap). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ReadySession = {
@@ -131,7 +117,7 @@ let recordings: RecordingStore = new LocalRecordingStore()
 let config: RuntimeConfig
 let auth: AuthClient
 let authSession: AuthSession | null = null
-let replayModal: ReturnType<typeof mountReplayModal> | null = null
+let replayModal: { open(title: string, recording: SkeletonRecording): void } | null = null
 const recordingBuffer = new RecordingBuffer()
 
 let cameraStatus: CameraStatus = 'idle'
@@ -183,6 +169,11 @@ let readyPending = false
 let readyGen = 0
 const identity = createIdentityTracker(MAX_PLAYERS)
 const perf = new PerfMonitor()
+let catalogHold = false
+let catalogGen = 0
+let catalogApi: CatalogApi | null = null
+let partyCtrl: PartyController | null = null
+let partyHold = false
 
 function stopPlaySources(): void {
   stopLoop()
@@ -190,6 +181,12 @@ function stopPlaySources(): void {
   readyPending = false
   readySession?.destroy()
   readySession = null
+  catalogApi?.abort()
+  catalogApi = null
+  catalogHold = false
+  partyCtrl?.destroy()
+  partyCtrl = null
+  partyHold = false
   stopStream(mediaStream)
   mediaStream = null
   stopDemo?.()
@@ -385,9 +382,11 @@ async function refreshLists(): Promise<void> {
   // Serialize refreshes and skip superseded gens so stale filters never win.
   const run = async () => {
     if (gen !== refreshGen) return
-    const period = periodEl.value as 'week' | 'all'
-    const act = actEl.value as LeaderboardActivityValue
     try {
+      await fillActivitySelect(actEl)
+      if (gen !== refreshGen) return
+      const period = periodEl.value as 'week' | 'all'
+      const act = actEl.value as LeaderboardActivityValue
       await Promise.all([
         renderHistory(historyEl, store, {
           recordings,
@@ -398,12 +397,15 @@ async function refreshLists(): Promise<void> {
               // Replay lives on the play root — show play so the modal is visible.
               if (appFrame) appFrame.setView('play')
               if (!replayModal && appFrame) {
+                const { mountReplayModal } = await import('./ui/replay')
                 replayModal = mountReplayModal(appFrame.playRoot)
               }
-              replayModal?.open(
-                `${formatActivityShort(session)} · ${session.playerId}`,
-                recording,
-              )
+              const catalog = await loadCatalog()
+              const key = activityKey(session.activity)
+              const title =
+                catalog[key]?.title ??
+                (session.activity.kind === 'yoga' ? `Yoga ${session.activity.pose}` : session.activity.kind)
+              replayModal?.open(`${title} · ${session.playerId}`, recording)
             })()
           },
         }),
@@ -428,9 +430,22 @@ async function refreshLists(): Promise<void> {
   await p
 }
 
-function formatActivityShort(s: { activity: SessionResult['activity'] }): string {
-  const key = activityKey(s.activity)
-  return ACTIVITY_CATALOG[key]?.title ?? (s.activity.kind === 'yoga' ? `Yoga ${s.activity.pose}` : s.activity.kind)
+function paintHint(choice: ActivityChoice): void {
+  const el = $maybe('activity-hint')
+  if (!el) return
+  if (choice.id !== 'catalog') {
+    el.textContent = activityHint(choice)
+    return
+  }
+  const requested = choice.key
+  el.textContent = requested
+  void loadCatalog().then((catalog) => {
+    if (activityChoice.id !== 'catalog' || activityChoice.key !== requested) return
+    const entry = catalog[requested]
+    const hint = $maybe('activity-hint')
+    if (!entry || !hint) return
+    hint.textContent = `${entry.title} · ${entry.description}`
+  })
 }
 
 function updateStatus(status: CameraStatus, detail?: string): void {
@@ -472,7 +487,85 @@ function playerIdForIndex(index: number): ReturnType<typeof asPlayerId> {
   return guestPlayerIds[Math.min(index, guestPlayerIds.length - 1)]!
 }
 
+function defaultRuntimeSlots() {
+  const n = Math.max(1, Math.min(MAX_PLAYERS, identity.slotCount || activePlayerCount || 1))
+  return Array.from({ length: n }, (_, index) => ({
+    slot: (index === 0 ? 0 : 1) as 0 | 1,
+    playerId: playerIdForIndex(index),
+    name: index === 0 ? 'Kip' : 'Pia',
+    color: index === 0 ? '#3dd6c6' : '#ff8c5a',
+    kind: 'human' as const,
+  }))
+}
+
+function launchCatalog(): void {
+  if (activityChoice.id !== 'catalog') return
+  const key = activityChoice.key
+  catalogHold = true
+  catalogApi?.abort()
+  catalogApi = null
+  const gen = ++catalogGen
+  const slots = defaultRuntimeSlots()
+  void import('./play/catalogSession').then(async (mod) => {
+    if (gen !== catalogGen) return
+    catalogApi = await mod.attachCatalog({
+      key,
+      slots,
+      skipIntro: timeScale >= 4,
+      onEvent: (event) => {
+        if (event.type === 'cue' && event.speak) audioBus.speak(event.cue)
+        if (event.type === 'sfx' && event.sound === 'pop') audioBus.play('pop')
+        if (event.type === 'sfx' && event.sound === 'hit') audioBus.play('hit')
+        if (event.type === 'sfx' && event.sound === 'hold') audioBus.play('hold')
+      },
+    })
+    catalogHold = false
+    sessionStartedAt = new Date().toISOString()
+  })
+}
+
+async function finishCatalog(): Promise<void> {
+  const outcome = catalogApi?.takeOutcome()
+  if (!outcome || activityChoice.id !== 'catalog') return
+  const startedAt = sessionStartedAt ?? new Date().toISOString()
+  sessionStartedAt = null
+  const endedAt = new Date().toISOString()
+  for (let i = 0; i < outcome.perSlot.length; i++) {
+    const score = outcome.perSlot[i]?.score
+    if (!score) continue
+    await store.save({
+      id: asSessionId(ulid()),
+      playerId: playerIdForIndex(i),
+      activity: activityFromKey(activityChoice.key),
+      score,
+      startedAt,
+      endedAt,
+      v: 2,
+      catalogVersion: 1,
+    })
+  }
+  stopLoop()
+  if (appRoot) {
+    showRoundSummary(
+      appRoot,
+      (catalogApi?.hud() ?? []).map((h) => ({
+        label: h.label,
+        primary: h.primary,
+        detail: h.detail,
+        color: h.color,
+      })),
+    )
+  }
+  audioBus.play('fanfare')
+  await refreshLists()
+}
+
 function beginCountdownThenActivity(): void {
+  if (partyHold) return
+  if (activityChoice.id === 'catalog') {
+    launchCatalog()
+    return
+  }
   const wall = performance.now()
   if (fixtureCamera && fixtureOriginMs == null) fixtureOriginMs = wall
   countdown = createCountdown(scaledNow(wall), 3)
@@ -482,6 +575,10 @@ function beginCountdownThenActivity(): void {
 }
 
 async function startActivity(nowMs = performance.now()): Promise<void> {
+  if (activityChoice.id === 'catalog' || partyHold) {
+    paintHint(activityChoice)
+    return
+  }
   activity = await loadActivity(activityChoice)
   // Slots lock at round start (roadmap PR 2.1): never shrink mid-round on save.
   const slots = Math.max(1, Math.min(MAX_PLAYERS, identity.slotCount || activePlayerCount || 1))
@@ -489,7 +586,7 @@ async function startActivity(nowMs = performance.now()): Promise<void> {
   activityState = activity.init(slots, nowMs)
   sessionStartedAt = new Date().toISOString()
   recordingBuffer.reset()
-  $('activity-hint').textContent = activityHint(activityChoice)
+  paintHint(activityChoice)
   lastSpokenCue = ''
   syncHud()
 }
@@ -645,6 +742,37 @@ function onFrame(now: number): void {
   // Slot-indexed poses for activities (undefined = empty slot this frame).
   const poseList = slotted.map((p) => p as (typeof screenPoses)[number] | undefined)
   activePlayerCount = screenPoses.length
+  if (partyHold || partyCtrl || catalogHold || catalogApi) {
+    drawSkeletons(
+      ctx,
+      canvas.width,
+      canvas.height,
+      screenPoses as Parameters<typeof drawSkeletons>[3],
+      [...connections],
+    )
+    const slottedPoses = poseList.map((pose) => pose ?? null)
+    if (partyCtrl) {
+      partyCtrl.onFrame(slottedPoses, timestampMs, { ctx, w: canvas.width, h: canvas.height })
+      renderActivityHud($('player-cards'), partyCtrl.hud())
+    } else if (catalogApi) {
+      const done = catalogApi.tick(slottedPoses, timestampMs, {
+        ctx,
+        w: canvas.width,
+        h: canvas.height,
+      })
+      renderActivityHud($('player-cards'), [...catalogApi.hud()])
+      if (done) void finishCatalog()
+    }
+    fpsFrames += 1
+    if (!fpsWindowStart) fpsWindowStart = now
+    if (now - fpsWindowStart >= 1000) {
+      fps = fpsFrames
+      fpsFrames = 0
+      fpsWindowStart = now
+      $('fps').textContent = `FPS ${fps}`
+    }
+    return
+  }
   if (identity.slotCount > sessionPlayerCount) {
     sessionPlayerCount = identity.slotCount
   }
@@ -841,6 +969,7 @@ async function startFixture(name: string): Promise<void> {
   setBusy(true)
   updateStatus('requesting', `Loading fixture “${name}”…`)
   try {
+    const { createFixtureCamera } = await import('./camera/fixture')
     const fixture = createFixtureCamera(name)
     await bindStream(fixture.stream, fixture.stop, { fixture })
   } catch (err) {
@@ -915,6 +1044,11 @@ function coachPlayerId(): string {
 }
 
 async function runCoach(): Promise<void> {
+  const [{ renderCoachError, renderCoachReport }, coachApi] = await Promise.all([
+    import('./ui/coach'),
+    import('./api/coachClient'),
+  ])
+  const { CoachApiError, requestCoachReport, waitForCoachReport } = coachApi
   const resultEl = $('coach-result')
   if (!authSession || !isCloudConfigured(config)) {
     setCoachStatus('Sign in after deploy to request a coach report.')
@@ -954,6 +1088,11 @@ async function runCoach(): Promise<void> {
 }
 
 async function runPlanLab(): Promise<void> {
+  const [{ renderCoachError, renderPlanLab }, coachApi] = await Promise.all([
+    import('./ui/coach'),
+    import('./api/coachClient'),
+  ])
+  const { CoachApiError, requestPlanLab, waitForPlanLab } = coachApi
   const resultEl = $('coach-result')
   if (!authSession || !isCloudConfigured(config)) {
     setCoachStatus('Sign in after deploy to run Plan Lab.')
@@ -1012,17 +1151,26 @@ function toggleFullscreen(): void {
   }
 }
 
+function sameChoice(a: ActivityChoice, b: ActivityChoice): boolean {
+  if (a.id !== b.id) return false
+  if (a.id === 'yoga' && b.id === 'yoga') return a.pose === b.pose
+  if (a.id === 'catalog' && b.id === 'catalog') return a.key === b.key
+  return true
+}
+
 function selectActivity(choice: ActivityChoice, opts: { fromRoute?: boolean } = {}): void {
-  if (
-    selectingActivity &&
-    activityChoice.id === choice.id &&
-    (choice.id !== 'yoga' ||
-      (activityChoice.id === 'yoga' && activityChoice.pose === choice.pose))
-  ) {
-    return
-  }
+  if (selectingActivity && sameChoice(activityChoice, choice)) return
   activityChoice = choice
   if (!opts.fromRoute) ensurePlayHash(choice)
+  if (choice.id === 'catalog') {
+    partyHold = false
+    paintHint(choice)
+    if (playBooted && cameraStatus === 'ready') launchCatalog()
+    return
+  }
+  catalogApi?.abort()
+  catalogApi = null
+  catalogHold = false
   const select = document.getElementById('activity-select') as HTMLSelectElement | null
   if (select) {
     const value =
@@ -1084,18 +1232,8 @@ async function showHomeView(kind: 'home' | 'family' | 'coach'): Promise<void> {
   }
   if (kind === 'family') {
     homeMount = mod.mountFamily(appFrame.homeRoot)
-    const lb = document.getElementById('lb-activity') as HTMLSelectElement | null
-    if (lb && lb.options.length === 0) {
-      const keys = [
-        'exercise:squat',
-        'game:touch-targets',
-        'game:duck-jump',
-        ...ACTIVITY_KEYS.filter((k) => k.startsWith('pose:')),
-      ] as const
-      lb.innerHTML = keys
-        .map((key) => `<option value="${key}">${ACTIVITY_CATALOG[key]?.title ?? key}</option>`)
-        .join('')
-    }
+    const lb = appFrame.homeRoot.querySelector<HTMLSelectElement>('#lb-activity')
+    if (lb) await fillActivitySelect(lb)
     document.getElementById('lb-period')?.addEventListener('change', () => void refreshLists())
     document.getElementById('lb-activity')?.addEventListener('change', () => void refreshLists())
     document.getElementById('btn-refresh-history')?.addEventListener('click', () => void refreshLists())
@@ -1197,17 +1335,18 @@ function wireAuthPanel(): void {
 
 async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
   if (!appFrame) return
-  const bootId = ++playBootGen
   appFrame.setView('play')
   activityChoice = choice
   if (playBooted) {
     selectActivity(choice, { fromRoute: true })
     return
   }
+  const bootId = ++playBootGen
   playBooted = true
   const root = appFrame.playRoot
   appRoot = root
   mountShell(root)
+  const { mountReplayModal } = await import('./ui/replay')
   replayModal = mountReplayModal(root)
 
   const authPanel = document.getElementById('auth-panel')
@@ -1317,7 +1456,7 @@ async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
 
   updateStatus('idle')
   if (bootId !== playBootGen) return
-  await startActivity()
+  if (choice.id !== 'catalog') await startActivity()
   if (bootId !== playBootGen) return
   await refreshLists()
   syncDownloadButton()
@@ -1331,15 +1470,19 @@ async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
   $('btn-demo').addEventListener('click', () => void startDemo())
   $('btn-reset').addEventListener('click', () => void resetActivity(true))
 
-  const value =
-    choice.id === 'yoga' ? `yoga:${choice.pose}` : choice.id
-  activitySelect.value = value
-  activity = await loadActivity(choice)
-  if (bootId !== playBootGen) return
-  activityState = activity.init(1, performance.now())
-  $('activity-hint').textContent = activityHint(choice)
+  if (choice.id === 'catalog') {
+    activitySelect.value = 'squat'
+    paintHint(choice)
+  } else {
+    const value = choice.id === 'yoga' ? `yoga:${choice.pose}` : choice.id
+    activitySelect.value = value
+    activity = await loadActivity(choice)
+    if (bootId !== playBootGen) return
+    activityState = activity.init(1, performance.now())
+    paintHint(choice)
+  }
 
-  if (fixtureName) {
+  if (fixtureName && !partyHold) {
     if (bootId !== playBootGen) return
     await startFixture(fixtureName)
   }
@@ -1365,9 +1508,56 @@ async function boot(): Promise<void> {
     ensurePlayHash(choice0)
   }
 
+  const openParty = async () => {
+    partyHold = true
+    const mod = await import('./play/bootParty')
+    if (!playBooted) {
+      await ensurePlayBooted({ id: 'squat' })
+    }
+    if (!appFrame) return
+    appFrame.setView('play')
+    partyCtrl?.destroy()
+    const skipIntro = timeScale >= 4
+    partyCtrl = await mod.mountParty({
+      root: appFrame.playRoot,
+      slots: [
+        { slot: 0, playerId: playerIdForIndex(0), name: 'Kip', color: '#3dd6c6', kind: 'human' },
+        { slot: 1, playerId: playerIdForIndex(1), name: 'Pia', color: '#ff8c5a', kind: 'human' },
+      ],
+      rounds: mod.partyRoundCountFromSearch(),
+      seed: mod.partySeedFromSearch(),
+      autoStart: !!fixtureName,
+      skipIntro,
+      onEvent: (event) => {
+        if (event.type === 'cue' && event.speak) audioBus.speak(event.cue)
+        if (event.type === 'sfx' && event.sound === 'pop') audioBus.play('pop')
+        if (event.type === 'sfx' && event.sound === 'hit') audioBus.play('hit')
+      },
+      onSessions: async (sessions) => {
+        for (const session of sessions) await store.save(session)
+        await refreshLists()
+      },
+      onMatch: async (match) => {
+        if (!authSession || !isCloudConfigured(config)) return
+        const token = await freshIdToken()
+        if (!token) return
+        const { postMatch } = await import('./api/matchesClient')
+        await postMatch(config.apiBaseUrl, token, match)
+      },
+    })
+    const hint = $maybe('activity-hint')
+    if (hint) hint.textContent = 'Nest Party · stars each round, podium at the end.'
+    if (fixtureName && cameraStatus !== 'ready') await startFixture(fixtureName)
+    else if (cameraStatus === 'ready' && !rafId) rafId = requestAnimationFrame(onFrame)
+  }
+
   const applyRoute = async () => {
     const route = initialRoute()
     const kind = viewKindForRoute(route)
+    if (route.name === 'party') {
+      await openParty()
+      return
+    }
     if (kind === 'play') {
       const choice = activityFromRoute(route)
       if (!choice) {

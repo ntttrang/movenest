@@ -960,3 +960,52 @@ body.play-compact .panels {
   color: #8b97ad;
   font-size: 0.85rem;
 }
+
+.party-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: 0.75rem;
+}
+
+.party-card,
+.party-podium {
+  pointer-events: auto;
+  align-self: center;
+  max-width: 36rem;
+  background: rgba(15, 18, 32, 0.88);
+  border: 1px solid #2a3050;
+  border-radius: 16px;
+  padding: 0.9rem 1rem;
+}
+
+.party-kicker {
+  margin: 0;
+  color: #3dd6c6;
+  font-size: 0.85rem;
+}
+
+.party-rule,
+.cue-caption {
+  color: #d5dcf2;
+}
+
+.party-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.6rem;
+}
+
+.party-podium ol {
+  margin: 0.4rem 0 0;
+  padding-left: 1.2rem;
+}
+
+.cue-caption:empty {
+  display: none;
+}

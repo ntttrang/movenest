@@ -5,16 +5,9 @@ import {
   type PlanLabResult,
 } from '@movenest/shared'
 import type { TokenProvider } from '../storage/ApiSessionStore'
+import { CoachApiError } from './httpError'
 
-export class CoachApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(message)
-    this.name = 'CoachApiError'
-  }
-}
+export { CoachApiError } from './httpError'
 
 async function authHeaders(getToken: TokenProvider): Promise<HeadersInit> {
   const token = await getToken()

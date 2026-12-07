@@ -12,6 +12,7 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('node_modules/zod')) return 'zod'
+          if (id.includes('/catalogData')) return 'catalog'
           if (id.includes('node_modules/@mediapipe')) return 'vision'
           if (
             id.includes('node_modules/aws-amplify') ||
@@ -21,6 +22,10 @@ export default defineConfig({
             return 'amplify'
           }
           if (id.includes('/pose/landmarker')) return 'vision'
+          if (id.includes('/activities/party/kit/')) return 'minigame-kit'
+          if (id.includes('/activities/gym/')) return 'gym'
+          if (id.includes('/activities/yoga/')) return 'yoga'
+          if (id.includes('node_modules/three')) return 'rooftop-three'
         },
       },
     },

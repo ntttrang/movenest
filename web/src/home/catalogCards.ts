@@ -3,8 +3,6 @@ import {
   type ActivityKey,
   type CatalogEntry,
 } from '@movenest/shared'
-import type { ActivityChoice } from '../activities/manifest'
-
 /** Cards shown in the GAMES carousel (party + arcade). */
 export const GAMES_CAROUSEL_KEYS: ActivityKey[] = [
   'party:nest-party',
@@ -37,11 +35,15 @@ export const WORKOUTS_CAROUSEL_KEYS: ActivityKey[] = [
   'flow:little-tree',
 ]
 
-/** Keys that currently have a playable ActivityModule. */
+/** Keys that currently launch a round (legacy modules or the activity runtime). */
 export const PLAYABLE_KEYS = new Set<ActivityKey>([
   'exercise:squat',
   'game:touch-targets',
   'game:duck-jump',
+  'game:dumpling-catch',
+  'game:jelly-bonk',
+  'game:statue-stop',
+  'party:nest-party',
   'pose:tree',
   'pose:warrior2',
   'pose:chair',
@@ -78,35 +80,4 @@ export function workoutsCards(): HomeCard[] {
   return WORKOUTS_CAROUSEL_KEYS.map(cardFromKey)
 }
 
-/** Map a catalog play key to today's ActivityChoice. */
-export function choiceFromPlayKey(key: string): ActivityChoice | null {
-  switch (key) {
-    case 'exercise:squat':
-      return { id: 'squat' }
-    case 'game:touch-targets':
-      return { id: 'targets' }
-    case 'game:duck-jump':
-      return { id: 'dodge' }
-    case 'pose:tree':
-      return { id: 'yoga', pose: 'tree' }
-    case 'pose:warrior2':
-      return { id: 'yoga', pose: 'warrior2' }
-    case 'pose:chair':
-      return { id: 'yoga', pose: 'chair' }
-    default:
-      return null
-  }
-}
-
-export function playKeyFromChoice(choice: ActivityChoice): ActivityKey {
-  switch (choice.id) {
-    case 'squat':
-      return 'exercise:squat'
-    case 'targets':
-      return 'game:touch-targets'
-    case 'dodge':
-      return 'game:duck-jump'
-    case 'yoga':
-      return `pose:${choice.pose}`
-  }
-}
+export { choiceFromPlayKey, playKeyFromChoice } from './playRoute'

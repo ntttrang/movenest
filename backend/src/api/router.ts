@@ -13,7 +13,9 @@ import {
   asPlayerId,
   asSessionId,
   isActivityKey,
+  MatchRecordSchema,
   ulid,
+  type MatchRecord,
   type Activity,
   type ActivityKey,
   type FamilyId,
@@ -198,6 +200,44 @@ const handlers: Record<FamilyRouteKey, FamilyHandler> = {
       color: byId.get(e.playerId)?.color ?? PLAYER_COLORS[0],
     }))
     return json(200, { activity, activityKey: key, period: q.period, entries })
+  },
+
+  'POST /matches': async ({ familyId, body }, deps) => {
+    const input = parseWith(MatchRecordSchema, body)
+    const match: MatchRecord = {
+      id: asMatchId(input.id),
+      players: input.players.map((id) => asPlayerId(id)),
+      rounds: input.rounds.map((round) => ({
+        key: round.key as MatchRecord['rounds'][number]['key'],
+        winner: round.winner,
+        scores: round.scores,
+      })),
+      winner: input.winner,
+      seed: input.seed,
+      createdAt: input.createdAt,
+    }
+    for (const playerId of match.players) {
+      if (!(await deps.repo.getPlayer(familyId, playerId))) {
+        return json(404, { error: 'player_not_found' })
+      }
+    }
+    const saved = await deps.repo.saveMatch(familyId, match)
+    return json(saved.created ? 201 : 200, { match: saved.match })
+  },
+
+  'GET /matches': async ({ familyId, query }, deps) => {
+    const q = parseWith(
+      z.object({
+        playerId: z.string().min(1).optional(),
+        limit: z.coerce.number().int().min(1).max(50).default(20),
+      }),
+      query,
+    )
+    const matches = await deps.repo.listMatches(familyId, {
+      playerId: q.playerId === undefined ? undefined : asPlayerId(q.playerId),
+      limit: q.limit,
+    })
+    return json(200, { matches })
   },
 
   'POST /coach/reports': (req, deps) => startCoachJob('report', req, deps),
