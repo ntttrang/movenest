@@ -46,7 +46,15 @@ export function choiceFromPlayKey(key: string): ActivityChoice | null {
     case 'game:ufo-weave':
       return { id: 'catalog', key }
     default:
-      if (GYM_ROUTE_KEYS.has(key)) return { id: 'catalog', key: key as ActivityKey }
+      if (
+        GYM_ROUTE_KEYS.has(key) ||
+        key.startsWith('pose:') ||
+        key.startsWith('flow:') ||
+        key.startsWith('exercise:') ||
+        key.startsWith('workout:')
+      ) {
+        return { id: 'catalog', key: key as ActivityKey }
+      }
       return null
   }
 }

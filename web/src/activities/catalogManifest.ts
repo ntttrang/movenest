@@ -69,6 +69,10 @@ export async function loadDefinitionByKey(
       >
     }
     default: {
+      if (key === 'flow:moon-breath' || key === 'flow:starlight-rest') {
+        const breath = await import('./yoga/breath')
+        return breath.breathDefinition(key) as ActivityDefinition<unknown, unknown>
+      }
       if (key.startsWith('exercise:') || key.startsWith('workout:')) {
         const gym = await import('./gym/session')
         if (gym.isGymKey(key)) {

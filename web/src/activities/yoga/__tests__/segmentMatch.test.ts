@@ -82,5 +82,23 @@ describe('segment match', () => {
     expect(flowScore?.kind).toBe('flow')
     if (flowScore?.kind === 'flow') expect(flowScore.posesTotal).toBe(5)
     expect(ctx.rng).toBeTypeOf('function')
+    expect(yogaDefinition('flow:warrior-path').durationMs).toBe(10 * 60_000)
+    expect(yogaDefinition('flow:desk-unwind').framing).toBe('upper-body')
+  })
+
+  it('matches every pose, including a mirror and a cropped desk seat', () => {
+    const poses = Object.values(YOGA_LIBRARY)
+    expect(poses).toHaveLength(28)
+    expect(YOGA_LIBRARY['childs-pose']?.title).toBe("Child's Pose")
+    for (const def of poses) {
+      const pose = realizePose(def)
+      expect(matchSegments(pose, def.segments, SEGMENT_TAU_DEG.beginner).matched, def.id).toBe(true)
+      expect(matchSegments(swapSides(pose), def.segments, SEGMENT_TAU_DEG.beginner).matched, def.id).toBe(true)
+      expect(matchSegments(faceOtherWay(pose), def.segments, SEGMENT_TAU_DEG.beginner).matched, def.id).toBe(true)
+    }
+    const desk = realizePose(YOGA_LIBRARY['easy-seat'])
+    desk[23]!.visibility = 0
+    desk[24]!.visibility = 0
+    expect(matchSegments(desk, YOGA_LIBRARY['easy-seat'].segments, SEGMENT_TAU_DEG.beginner).matched).toBe(true)
   })
 })

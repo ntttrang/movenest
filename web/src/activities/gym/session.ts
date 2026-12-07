@@ -18,7 +18,17 @@ import {
   type CueCandidate,
 } from './cueArbiter'
 
-export type GymKind = 'squat' | 'lunge' | 'jack' | 'knees' | 'hold'
+export type GymKind =
+  | 'squat'
+  | 'lunge'
+  | 'jack'
+  | 'knees'
+  | 'hold'
+  | 'knee-tap'
+  | 'side-raise'
+  | 'wall-push'
+  | 'stand-plank'
+  | 'hinge'
 
 export const GYM_EXERCISE_KEYS: Record<string, GymKind> = {
   'exercise:squat': 'squat',
@@ -26,6 +36,11 @@ export const GYM_EXERCISE_KEYS: Record<string, GymKind> = {
   'exercise:jumping-jack': 'jack',
   'exercise:high-knees': 'knees',
   'exercise:squat-hold': 'hold',
+  'exercise:knee-tap': 'knee-tap',
+  'exercise:side-leg-raise': 'side-raise',
+  'exercise:wall-push-up': 'wall-push',
+  'exercise:standing-plank': 'stand-plank',
+  'exercise:standing-hip-hinge': 'hinge',
 }
 
 /** Rest between blocks in a real workout. Shortened only when a fixture test passes `blockMs`. */
@@ -93,10 +108,28 @@ const CARDIO: BlockDef[] = [
   { key: 'exercise:squat', title: 'Squats' },
 ]
 
-const WORKOUT_BLOCKS: Record<string, { title: string; blocks: BlockDef[] }> = {
-  'workout:wake-up-five': { title: 'Wake-Up Five', blocks: WAKE_UP },
-  'workout:leg-day-lite': { title: 'Leg Day Lite', blocks: LEG_DAY },
-  'workout:cardio-burst': { title: 'Cardio Burst', blocks: CARDIO },
+const CORE: BlockDef[] = [
+  { key: 'exercise:standing-plank', title: 'Standing plank' },
+  { key: 'exercise:knee-tap', title: 'Knee taps' },
+  { key: 'exercise:standing-hip-hinge', title: 'Hip hinges' },
+  { key: 'exercise:wall-push-up', title: 'Wall push-ups' },
+  { key: 'exercise:side-leg-raise', title: 'Side leg raises' },
+]
+
+const FAMILY: BlockDef[] = [
+  { key: 'exercise:squat', title: 'Squats together' },
+  { key: 'exercise:jumping-jack', title: 'Jacks together' },
+  { key: 'exercise:knee-tap', title: 'Knee taps' },
+  { key: 'exercise:wall-push-up', title: 'Wall push-ups' },
+  { key: 'exercise:standing-plank', title: 'Standing plank' },
+]
+
+const WORKOUT_BLOCKS: Record<string, { title: string; blocks: BlockDef[]; coop: boolean }> = {
+  'workout:wake-up-five': { title: 'Wake-Up Five', blocks: WAKE_UP, coop: false },
+  'workout:leg-day-lite': { title: 'Leg Day Lite', blocks: LEG_DAY, coop: false },
+  'workout:cardio-burst': { title: 'Cardio Burst', blocks: CARDIO, coop: false },
+  'workout:core-builder': { title: 'Core Builder', blocks: CORE, coop: false },
+  'workout:family-circuit': { title: 'Family Circuit', blocks: FAMILY, coop: true },
 }
 
 interface Baseline {
@@ -124,6 +157,10 @@ export interface ExerciseState {
   cue: CueArbiterState
   cueText: string
   quietSince: number
+  /** 1 while a tap, raise, push, or hinge is in its closed phase. */
+  gesture: 0 | 1
+  /** Shoulder-to-wrist length on the first extended frame. */
+  reach0: number
 }
 
 export interface BlockScore {
@@ -147,6 +184,8 @@ export interface WorkoutState {
   doneBlocks: BlockScore[]
   cueEvents: number
   done: boolean
+  coop: boolean
+  partner: ExerciseState | null
 }
 
 let keyQueue: string[] = []
@@ -254,6 +293,8 @@ export function createExercise(kind: GymKind): ExerciseState {
     cue: createCueArbiter(),
     cueText: '',
     quietSince: 0,
+    gesture: 0,
+    reach0: 0,
   }
 }
 
@@ -268,8 +309,25 @@ function metricsOf(state: ExerciseState): SessionMetrics {
   }
 }
 
+function jointDist(a: Joint | undefined, b: Joint | undefined): number {
+  if (!a || !b || a.v < 0.45 || b.v < 0.45) return 99
+  return Math.hypot(a.x - b.x, a.y - b.y)
+}
+
+function addScores(a: Score, b: Score): Score {
+  if (a.kind === 'reps' && b.kind === 'reps') return { kind: 'reps', reps: a.reps + b.reps }
+  if (a.kind === 'hold' && b.kind === 'hold') {
+    return {
+      kind: 'hold',
+      bestHoldMs: a.bestHoldMs + b.bestHoldMs,
+      avgAccuracy: (a.avgAccuracy + b.avgAccuracy) / 2,
+    }
+  }
+  return a
+}
+
 export function exerciseScore(state: ExerciseState): Score {
-  if (state.kind === 'hold') {
+  if (state.kind === 'hold' || state.kind === 'stand-plank') {
     return {
       kind: 'hold',
       bestHoldMs: Math.round(state.bestHoldMs),
@@ -363,6 +421,75 @@ export function stepExercise(
     }
     if (frame.tMs < next.praiseUntil) {
       candidates.push({ id: 'nice_depth', priority: 8, text: 'Nice depth!' })
+    }
+  } else if (
+    state.kind === 'knee-tap' ||
+    state.kind === 'side-raise' ||
+    state.kind === 'wall-push' ||
+    state.kind === 'stand-plank' ||
+    state.kind === 'hinge'
+  ) {
+    const close = () => {
+      if (state.gesture === 1) {
+        next.gesture = 0
+        next.reps += 1
+      }
+    }
+    if (state.kind === 'knee-tap') {
+      const tap = Math.min(
+        jointDist(joints[LM.LEFT_WRIST], joints[LM.RIGHT_KNEE]),
+        jointDist(joints[LM.RIGHT_WRIST], joints[LM.LEFT_KNEE]),
+      )
+      if (tap < baseline.L * 0.35) next.gesture = 1
+      else close()
+    } else if (state.kind === 'side-raise') {
+      const left = joints[LM.LEFT_ANKLE]
+      const right = joints[LM.RIGHT_ANKLE]
+      const out = Math.max(
+        left && hipL ? Math.abs(left.x - hipL.x) : 0,
+        right && hipR ? Math.abs(right.x - hipR.x) : 0,
+      )
+      if (out > baseline.L * 0.45) next.gesture = 1
+      else close()
+      if (out > 0 && out < baseline.L * 0.3) {
+        candidates.push({ id: 'feet_wider', priority: 4, text: 'Lift the leg out' })
+      }
+    } else if (state.kind === 'wall-push' || state.kind === 'stand-plank') {
+      const reach =
+        (jointDist(joints[LM.LEFT_SHOULDER], joints[LM.LEFT_WRIST]) +
+          jointDist(joints[LM.RIGHT_SHOULDER], joints[LM.RIGHT_WRIST])) /
+        2
+      const wristY =
+        ((joints[LM.LEFT_WRIST]?.y ?? baseline.shoulderY) + (joints[LM.RIGHT_WRIST]?.y ?? baseline.shoulderY)) / 2
+      if (next.reach0 === 0 && reach < 90) next.reach0 = reach
+      const straight = next.reach0 || reach
+      if (state.kind === 'wall-push') {
+        if (reach < straight * 0.65) next.gesture = 1
+        else if (reach > straight * 0.88) close()
+        if (next.gesture === 0 && reach > straight * 0.75) {
+          candidates.push({ id: 'go_lower', priority: 4, text: 'Bend the elbows' })
+        }
+      } else {
+        const forward = Math.abs(wristY - baseline.shoulderY) < baseline.L * 0.4 && reach > baseline.L * 0.35
+        const still = updateStillness(state.still, asLandmarks(joints), baseline.L, frame.tMs, { beginner: true })
+        next.still = still.state
+        if (forward && still.output.still && !still.output.moving) {
+          next.holdMs += dt
+          next.bestHoldMs = Math.max(next.bestHoldMs, next.holdMs)
+        } else if (!forward) {
+          next.holdMs = 0
+          candidates.push({ id: 'body_line', priority: 4, text: 'Arms to the wall' })
+        }
+        if (still.output.moving) candidates.push({ id: 'stay_still', priority: 5, text: 'Hold still' })
+      }
+    } else {
+      const shoulderNow = shoulderY ?? baseline.shoulderY
+      const fold = (shoulderNow - baseline.shoulderY) / baseline.L
+      const hipFold = hipY !== null ? (hipY - baseline.hipY) / baseline.L : 0
+      if (fold > 0.22 && hipFold < 0.15) next.gesture = 1
+      else if (fold < 0.08) close()
+      if (hipFold > 0.15) candidates.push({ id: 'hinge_hips', priority: 5, text: 'Hinge from the hips' })
+      if (fold < 0.12) candidates.push({ id: 'go_lower', priority: 4, text: 'Fold forward' })
     }
   } else if (state.kind === 'jack') {
     const jacks = updateJacks(state.jacks, asLandmarks(joints), baseline.W)
@@ -471,6 +598,11 @@ const EXERCISE_TITLES: Record<GymKind, { title: string; rule: string }> = {
   jack: { title: 'Jumping jacks', rule: 'Open your feet and reach overhead, then close.' },
   knees: { title: 'High knees', rule: 'Lift each knee above the hip line.' },
   hold: { title: 'Squat hold', rule: 'Sit to the line and hold still.' },
+  'knee-tap': { title: 'Knee taps', rule: 'Touch each hand to the opposite knee.' },
+  'side-raise': { title: 'Side leg raise', rule: 'Lift one leg out to the side, then the other.' },
+  'wall-push': { title: 'Wall push-up', rule: 'Hands on the wall. Bend the elbows, then press back.' },
+  'stand-plank': { title: 'Standing plank', rule: 'Arms to the wall and hold a still line. No floor plank.' },
+  hinge: { title: 'Standing hip hinge', rule: 'Fold from the hips, then stand tall. No floor bridge.' },
 }
 
 export function exerciseDefinition(key: ActivityKey): ActivityDefinition<ExerciseState> {
@@ -479,14 +611,22 @@ export function exerciseDefinition(key: ActivityKey): ActivityDefinition<Exercis
   const copy = EXERCISE_TITLES[kind]
   return {
     key,
-    framing: 'full-body',
+    framing: kind === 'wall-push' || kind === 'stand-plank' ? 'upper-body' : kind === 'hinge' ? 'hips-up' : 'full-body',
     players: { min: 1, max: 1 },
     durationMs: 20_000,
     rules: { title: copy.title, rule: copy.rule, demo: 'gym' },
     init: () => createExercise(kind),
     step: (state, frame, ctx) => stepExercise(state, frame, ctx, 0),
     draw: (state, frame, r) => drawDepth(state, frame, r),
-    hud: (state) => [hudOf(copy.title, state.kind === 'hold' ? `${(state.bestHoldMs / 1000).toFixed(1)}s` : `${state.reps}`, state.cueText)],
+    hud: (state) => [
+      hudOf(
+        copy.title,
+        state.kind === 'hold' || state.kind === 'stand-plank'
+          ? `${(state.bestHoldMs / 1000).toFixed(1)}s`
+          : `${state.reps}`,
+        state.cueText,
+      ),
+    ],
     phase: () => 'playing',
     result: (state) => ({ score: exerciseScore(state), metrics: metricsOf(state) }),
   }
@@ -495,19 +635,26 @@ export function exerciseDefinition(key: ActivityKey): ActivityDefinition<Exercis
 function commitBlock(state: WorkoutState): WorkoutState {
   const block = state.blocks[state.index]
   if (!block) return state
+  const solo = exerciseScore(state.exercise)
   const doneBlocks = [
     ...state.doneBlocks,
-    { key: block.key, score: exerciseScore(state.exercise), metrics: metricsOf(state.exercise) },
+    {
+      key: block.key,
+      score: state.partner ? addScores(solo, exerciseScore(state.partner)) : solo,
+      metrics: metricsOf(state.exercise),
+    },
   ]
   const index = state.index + 1
   const done = index >= state.blocks.length
+  const nextKind = GYM_EXERCISE_KEYS[state.blocks[index]?.key ?? ''] ?? 'squat'
   return {
     ...state,
     doneBlocks,
     index,
     elapsed: 0,
     restMs: done ? 0 : state.restBudget,
-    exercise: createExercise(GYM_EXERCISE_KEYS[state.blocks[index]?.key ?? ''] ?? 'squat'),
+    exercise: createExercise(nextKind),
+    partner: state.coop ? createExercise(nextKind) : null,
     cueEvents: state.cueEvents + Object.values(state.exercise.cue.counts).reduce((a, n) => a + n, 0),
     done,
   }
@@ -520,7 +667,7 @@ export function workoutDefinition(key: ActivityKey): ActivityDefinition<WorkoutS
   return {
     key,
     framing: 'full-body',
-    players: { min: 1, max: 1 },
+    players: { min: 1, max: spec.coop ? 2 : 1 },
     durationMs: catalogPace.durationMs,
     rules: {
       title: spec.title,
@@ -543,6 +690,8 @@ export function workoutDefinition(key: ActivityKey): ActivityDefinition<WorkoutS
         doneBlocks: [],
         cueEvents: 0,
         done: false,
+        coop: spec.coop,
+        partner: spec.coop ? createExercise(GYM_EXERCISE_KEYS[spec.blocks[0]!.key] ?? 'squat') : null,
       }
     },
     step: (state, frame, ctx) => {
@@ -561,7 +710,12 @@ export function workoutDefinition(key: ActivityKey): ActivityDefinition<WorkoutS
         const restMs = Math.max(0, next.restMs - dt)
         return { ...next, restMs }
       }
-      next = { ...next, exercise: stepExercise(next.exercise, frame, ctx, 0), elapsed: next.elapsed + dt }
+      next = {
+        ...next,
+        exercise: stepExercise(next.exercise, frame, ctx, 0),
+        partner: next.partner ? stepExercise(next.partner, frame, ctx, 1) : null,
+        elapsed: next.elapsed + dt,
+      }
       if (next.elapsed >= next.blockMs) {
         next = commitBlock(next)
         paintSummary(next)

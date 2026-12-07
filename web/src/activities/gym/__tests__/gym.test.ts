@@ -35,20 +35,36 @@ function joints(mutate?: (j: Joint[]) => void): Joint[] {
   return j
 }
 
-function frame(tMs: number, mutate?: (j: Joint[]) => void): FrameInput {
+function body(slot: 0 | 1, mutate?: (j: Joint[]) => void): BodyFrame {
   const bodyJoints = joints(mutate)
-  const body: BodyFrame = {
-    slot: 0,
+  return {
+    slot,
     joints: bodyJoints,
     raw: bodyJoints,
     L: 0.25,
     W: 0.16,
-    hipCenter: { x: 0.5, y: 0.55 },
-    shoulderCenter: { x: 0.5, y: 0.3 },
+    hipCenter: { x: 0.5, y: (bodyJoints[LM.LEFT_HIP]!.y + bodyJoints[LM.RIGHT_HIP]!.y) / 2 },
+    shoulderCenter: { x: 0.5, y: (bodyJoints[LM.LEFT_SHOULDER]!.y + bodyJoints[LM.RIGHT_SHOULDER]!.y) / 2 },
     regions: { head: true, arms: true, hips: true, knees: true, ankles: true },
     baseline: null,
   }
-  return { tMs, dtMs: 16, aspect: 16 / 9, bodies: [body] }
+}
+
+function frame(tMs: number, mutate?: (j: Joint[]) => void, other?: (j: Joint[]) => void): FrameInput {
+  return {
+    tMs,
+    dtMs: 16,
+    aspect: 16 / 9,
+    bodies: other ? [body(0, mutate), body(1, other)] : [body(0, mutate)],
+  }
+}
+
+const initCtx = {
+  seed: 1,
+  slots: [{ slot: 0 as const, playerId: 'p', name: 'Kip', color: '#3dd6c6', kind: 'human' as const }],
+  difficulty: 'beginner' as const,
+  config: undefined,
+  nowMs: 0,
 }
 
 describe('cue arbiter', () => {
@@ -82,13 +98,7 @@ describe('cue arbiter', () => {
 describe('gym exercises', () => {
   it('counts a squat rep and prefers knees-out over sit-lower', () => {
     const def = exerciseDefinition('exercise:squat')
-    let state = def.init({
-      seed: 1,
-      slots: [{ slot: 0, playerId: 'p', name: 'Kip', color: '#3dd6c6', kind: 'human' }],
-      difficulty: 'beginner',
-      config: undefined,
-      nowMs: 0,
-    })
+    let state = def.init(initCtx)
     state = def.step(state, frame(0), ctx)
     const drop = (j: Joint[]) => {
       j[LM.LEFT_HIP]!.y = 0.7
@@ -114,13 +124,7 @@ describe('gym exercises', () => {
 
   it('announces the shoulder fallback when hips disappear', () => {
     const def = exerciseDefinition('exercise:squat')
-    let state = def.init({
-      seed: 1,
-      slots: [{ slot: 0, playerId: 'p', name: 'Kip', color: '#3dd6c6', kind: 'human' }],
-      difficulty: 'beginner',
-      config: undefined,
-      nowMs: 0,
-    })
+    let state = def.init(initCtx)
     state = def.step(state, frame(0), ctx)
     const hide = (j: Joint[]) => {
       j[LM.LEFT_HIP]!.v = 0
@@ -131,6 +135,44 @@ describe('gym exercises', () => {
     state = def.step(state, frame(800, hide), ctx)
     expect(state.cueText).toBe('Counting from shoulders')
     expect(def.result(state, 0)?.metrics?.fallback?.shoulderMs).toBeGreaterThan(0)
+  })
+
+  it('counts a knee tap, a side raise, a wall push-up, and a hip hinge', () => {
+    const run = (key: 'exercise:knee-tap' | 'exercise:side-leg-raise' | 'exercise:wall-push-up' | 'exercise:standing-hip-hinge', down: (j: Joint[]) => void) => {
+      const def = exerciseDefinition(key)
+      let state = def.init(initCtx)
+      state = def.step(state, frame(0), ctx)
+      state = def.step(state, frame(200, down), ctx)
+      state = def.step(state, frame(400, down), ctx)
+      state = def.step(state, frame(700), ctx)
+      expect(state.reps).toBeGreaterThan(0)
+    }
+    run('exercise:knee-tap', (j) => {
+      j[LM.LEFT_WRIST] = { ...j[LM.RIGHT_KNEE]! }
+    })
+    run('exercise:side-leg-raise', (j) => {
+      j[LM.LEFT_ANKLE]!.x = 0.05
+    })
+    run('exercise:wall-push-up', (j) => {
+      j[LM.LEFT_WRIST] = { x: 0.42, y: 0.32, v: 1 }
+      j[LM.RIGHT_WRIST] = { x: 0.58, y: 0.32, v: 1 }
+    })
+    run('exercise:standing-hip-hinge', (j) => {
+      j[LM.LEFT_SHOULDER]!.y = 0.42
+      j[LM.RIGHT_SHOULDER]!.y = 0.42
+    })
+  })
+
+  it('holds a standing plank while the arms stay on the wall', () => {
+    const def = exerciseDefinition('exercise:standing-plank')
+    const plank = (j: Joint[]) => {
+      j[LM.LEFT_WRIST] = { x: 0.22, y: 0.3, v: 1 }
+      j[LM.RIGHT_WRIST] = { x: 0.78, y: 0.3, v: 1 }
+    }
+    let state = def.init(initCtx)
+    for (let t = 0; t <= 900; t += 100) state = def.step(state, frame(t, plank), ctx)
+    expect(state.bestHoldMs).toBeGreaterThan(200)
+    expect(def.result(state, 0)?.score.kind).toBe('hold')
   })
 })
 
@@ -201,5 +243,38 @@ describe('workouts', () => {
     })
     legState = leg.step(legState, frame(0), ctx)
     expect(legState.index).toBe(1)
+  })
+
+  it('adds both players into a Family Circuit total', () => {
+    resetGymInput()
+    const def = workoutDefinition('workout:family-circuit')
+    expect(def.players.max).toBe(2)
+    expect(def.durationMs).toBe(10 * 60_000 + 5_000)
+    const drop = (j: Joint[]) => {
+      j[LM.LEFT_HIP]!.y = 0.72
+      j[LM.RIGHT_HIP]!.y = 0.72
+    }
+    let state = def.init({
+      seed: 1,
+      slots: [
+        { slot: 0, playerId: 'p', name: 'Kip', color: '#3dd6c6', kind: 'human' },
+        { slot: 1, playerId: 'q', name: 'Pia', color: '#ff8c5a', kind: 'human' },
+      ],
+      difficulty: 'beginner',
+      config: { blockMs: 8000 },
+      nowMs: 0,
+    })
+    state = def.step(state, frame(0, () => undefined, () => undefined), ctx)
+    state = def.step(state, frame(200, drop, drop), ctx)
+    state = def.step(state, frame(500, drop, drop), ctx)
+    state = def.step(state, frame(900, () => undefined, () => undefined), ctx)
+    expect(state.exercise.reps).toBeGreaterThan(0)
+    expect(state.partner?.reps).toBeGreaterThan(0)
+    const together = state.exercise.reps + (state.partner?.reps ?? 0)
+    pushGymKey('n')
+    state = def.step(state, frame(1000), ctx)
+    const block = state.doneBlocks[0]?.score
+    expect(block).toMatchObject({ kind: 'reps', reps: together })
+    expect(together).toBeGreaterThanOrEqual(2)
   })
 })

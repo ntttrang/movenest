@@ -1,4 +1,4 @@
-import type { ActivityKey, Difficulty } from '@movenest/shared'
+import { ACTIVITY_CATALOG, type ActivityKey, type Difficulty } from '@movenest/shared'
 import type { ActivityDefinition, OutlineSeg, SlotHud } from '../../engine/activity'
 import { toIso } from '../../render/renderer'
 import type { FrameInput, Vec2 } from '../../engine/types'
@@ -10,8 +10,7 @@ import {
 } from '../../motion/segmentMatch'
 import { createStillnessState, updateStillness, type StillnessState } from '../../motion/stillness'
 import {
-  LITTLE_TREE_POSES,
-  SUNRISE_POSES,
+  FLOW_POSES,
   YOGA_LIBRARY,
   type YogaPoseDef,
   type YogaPoseId,
@@ -33,13 +32,21 @@ interface YogaState {
 }
 
 function posesFor(key: ActivityKey): YogaPoseDef[] {
-  if (key === 'flow:sunrise-stretch') return SUNRISE_POSES.map((id) => YOGA_LIBRARY[id])
-  if (key === 'flow:little-tree') return LITTLE_TREE_POSES.map((id) => YOGA_LIBRARY[id])
+  const flow = FLOW_POSES[key]
+  if (flow) return flow.map((id) => YOGA_LIBRARY[id])
   const id = key.slice('pose:'.length) as YogaPoseId
   const pose = YOGA_LIBRARY[id]
   if (!pose) throw new Error(`Unknown yoga key ${key}`)
   return [pose]
 }
+
+const UPPER_KEYS = new Set([
+  'pose:easy-seat',
+  'pose:butterfly',
+  'pose:seated-forward-fold',
+  'pose:seated-twist',
+  'flow:desk-unwind',
+])
 
 function paintDom(match: SegmentMatch | null): void {
   if (typeof document === 'undefined') return
@@ -84,11 +91,11 @@ export function yogaDefinition(key: ActivityKey): ActivityDefinition<YogaState, 
   const flow = key.startsWith('flow:')
   return {
     key,
-    framing: key === 'pose:easy-seat' ? 'upper-body' : 'full-body',
+    framing: UPPER_KEYS.has(key) ? 'upper-body' : 'full-body',
     players: { min: 1, max: 1 },
-    durationMs: flow ? 36_000 : 20_000,
+    durationMs: (ACTIVITY_CATALOG[key]?.minutes ?? 1) * 60_000,
     rules: {
-      title: flow ? (key === 'flow:little-tree' ? 'Little Tree Adventure' : 'Sunrise Stretch') : posesFor(key)[0]!.title,
+      title: flow ? (ACTIVITY_CATALOG[key]?.title ?? 'Flow') : posesFor(key)[0]!.title,
       rule: 'Match the outline. The hold counts only while you are still.',
       demo: 'pose',
     },
@@ -204,7 +211,7 @@ export function yogaDefinition(key: ActivityKey): ActivityDefinition<YogaState, 
 }
 
 export function isYogaKey(key: string): boolean {
-  if (key === 'flow:sunrise-stretch' || key === 'flow:little-tree') return true
+  if (key in FLOW_POSES) return true
   if (!key.startsWith('pose:')) return false
   return key.slice(5) in YOGA_LIBRARY
 }

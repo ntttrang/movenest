@@ -222,6 +222,13 @@ test.describe('MoveNest smoke', () => {
     await expect(page.locator('#round-summary')).toBeVisible({ timeout: 30_000 })
   })
 
+  test('Moon Breath finishes the box breath with nobody required to match a pose', async ({ page }) => {
+    await page.goto('/?camera=fixture:standing&timeScale=32&breath=kids#/play/flow%3Amoon-breath')
+    await expect(page.locator('#moon-phase')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('#round-summary')).toBeVisible({ timeout: 30_000 })
+    await shot(page, 'phase11-moon-breath.png')
+  })
+
   test('Rain Maker shows the flower chip and reaches the summary', async ({ page }) => {
     await page.goto('/?camera=fixture:squat&timeScale=16#/play/game%3Arain-maker')
     await expect(page.locator('#rain-flowers')).toBeVisible({ timeout: 15_000 })
