@@ -1,0 +1,69 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit V2 config for MoveNest (public OSS / free Team features).
+language: en-US
+
+reviews:
+  profile: assertive
+  high_level_summary: true
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "^main$"
+  path_filters:
+    # Lockfiles
+    - "!**/package-lock.json"
+    - "!**/yarn.lock"
+    - "!**/pnpm-lock.yaml"
+    # Vendored MediaPipe / WASM assets (npm package or local copies)
+    - "!**/node_modules/@mediapipe/**"
+    - "!**/vendor/mediapipe/**"
+    - "!**/*mediapipe*/**/*.wasm"
+    - "!**/*mediapipe*/**/*.task"
+    # Generated / fixture JSON and build outputs
+    - "!**/__fixtures__/**/*.json"
+    - "!**/*fixture*.json"
+    - "!**/fixtures/**/*.json"
+    - "!**/dist/**"
+    - "!**/dist-ssr/**"
+    - "!**/cdk.out/**"
+    - "!**/coverage/**"
+  path_instructions:
+    - path: "web/src/engine/**"
+      instructions: |
+        Focus on pose/motion math correctness: joint angles, hysteresis, thresholds,
+        left/right mirroring, two-player identity, and per-frame performance
+        (avoid allocations or heavy work on the hot path). Prefer behavioral
+        regressions over cosmetic refactors.
+    - path: "backend/src/**"
+      instructions: |
+        Review Lambda handlers for auth (Cognito / IAM), least-privilege access,
+        input validation, and DynamoDB access patterns (key design, pagination,
+        conditional writes, idempotency). Flag secrets, over-broad IAM, and
+        missing error handling that could leak internals.
+    - path: "backend/lib/**"
+      instructions: |
+        CDK / infra: watch cost (provisioned capacity, log retention, Bedrock
+        quotas), least-privilege IAM, no public S3 buckets or overly open
+        CloudFront/API policies, and that alarms/dashboards cover critical paths.
+        Prefer least privilege over convenience wildcards.
+    - path: "**/*.{test,spec}.{ts,tsx,js,mjs}"
+      instructions: |
+        Prefer tests that assert observable behavior and contracts, not internal
+        implementation details. Check edge cases and failure paths; avoid brittle
+        mocks of private helpers when a public API test would suffice.
+    - path: "**/__tests__/**"
+      instructions: |
+        Prefer tests that assert observable behavior and contracts, not internal
+        implementation details. Check edge cases and failure paths.
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - docs/ROADMAP-PARITY.md
+      - docs/AI-WORKFLOW.md
+      - docs/AI-REVIEW.md
+      - README.md
+      - AGENTS.md
+      - PLAN.md
