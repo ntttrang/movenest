@@ -105,7 +105,7 @@ Lockfiles, vendored MediaPipe/WASM, fixture JSON, `dist` / `cdk.out` / coverage,
 - Manual re-run: PR comment **`/ai-review`** from the repo **OWNER** (`issue_comment`).
 - Actions UI: **OpenAI PR review** → **Run workflow** with a PR number (`workflow_dispatch`).
 
-Permissions are minimal (`contents: read`, `pull-requests: write`). Concurrency is per PR with `cancel-in-progress`. Job timeout is 10 minutes. The script checks out reviewer tooling only and loads the PR diff through the GitHub API — it does not execute PR code with the secret.
+Permissions are minimal (`contents: read`, `pull-requests: write`). Concurrency is per PR with `cancel-in-progress`. Job timeout is 10 minutes. Reviewer tooling and `docs/ROADMAP-PARITY.md` decisions are checked out from the **default branch** (`main`); the PR diff is loaded only through the GitHub API and is never executed with the secret. Residual note: a collaborator with push access can still edit the workflow YAML on a same-repo branch (GitHub runs that YAML for same-repo `pull_request` events) — keep write access limited to trusted people.
 
 ### Disable the OpenAI reviewer
 
