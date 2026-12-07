@@ -68,9 +68,9 @@ Findings whose lines are not in the diff (or that GitHub rejects) go under **Out
    - `get_diff(file)` — single-file patch from the PR
    - `read_doc(section)` — sections of `docs/ROADMAP-PARITY.md`
 2. Paths outside the repo (including symlink escapes), `.git`, `node_modules`, `.env` / secrets-like names are rejected; model prose is sanitized before posting. There are **no** network or write tools; the reviewer **never executes** PR code (no shell, no `node` of repo entrypoints).
-3. Loop stops at `OPENAI_REVIEW_MAX_STEPS` (default **8**), wall-clock (`OPENAI_REVIEW_MAX_MINUTES`, default **8**), or token budget (`OPENAI_REVIEW_MAX_TOKENS`, default **200000**). On budget exhaustion it asks for a draft from verified evidence so far.
-4. **Self-check.** A second Responses call (same model) gets the draft + evidence, returns **JSON** (summary, walkthrough, findings with optional suggestion / start_line), drops low-confidence items, and filters to confidence ≥ `OPENAI_REVIEW_MIN_CONFIDENCE` (default **medium**).
-5. **Publish.** Upsert summary + post COMMENT review with validated inline anchors. Footer: model, steps, tool calls, tokens, cost. API calls use `store: false` with **stateless history replay** (no `previous_response_id`), so OpenAI does not retain PR content.
+3. Loop stops at `OPENAI_REVIEW_MAX_STEPS` (default **15**), wall-clock (`OPENAI_REVIEW_MAX_MINUTES`, default **8**), or uncached-token budget (`OPENAI_REVIEW_MAX_TOKENS`, default **200000**). On budget exhaustion it asks for a draft from verified evidence so far. Investigation uses a hypothesis → evidence → verdict protocol with a severity rubric and `.coderabbit.yaml`-aligned path guidance.
+4. **Self-check.** A second Responses call gets the draft, **±15-line cited excerpts**, and evidence previews; returns **JSON** with `verdict` / hypotheses / walkthrough / findings. Only `confirmed` findings with grounded evidence quotes are published (confidence ≥ `OPENAI_REVIEW_MIN_CONFIDENCE`, default **medium**).
+5. **Publish.** Upsert summary + post COMMENT review with validated inline anchors. Summary includes dropped-finding + “how this review was done” `<details>` (coverage, hypotheses, tool trace, reasoning summary). Footer: model, steps, tool calls, tokens, cost. API calls use `store: false` with **stateless history replay** (no `previous_response_id`), so OpenAI does not retain PR content.
 
 The workflow prefers the **runner script from the default branch** when present. That helps for `issue_comment` / `workflow_dispatch` (which already run the default-branch YAML). On `pull_request` / `pull_request_review_comment`, GitHub still evaluates the **workflow YAML from the PR**, so anyone with push access can edit this workflow and read `OPENAI_API_KEY`. Accepted residual risk for a write-access-only, budget-capped project secret (forks stay skipped; we avoid `pull_request_target`). Tools read the checked-out PR head via `REPO_ROOT`.
 
@@ -146,20 +146,20 @@ Until this secret exists, the workflow **skips cleanly** with an Actions notice 
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `OPENAI_REVIEW_MODEL` | `gpt-6.1-terra` | Responses model id |
-| `OPENAI_REVIEW_REASONING` | `medium` | `reasoning.effort` |
-| `OPENAI_REVIEW_MAX_STEPS` | `8` | Max investigate tool-loop steps |
+| `OPENAI_REVIEW_MODEL` | `gpt-6.1-terra` | Responses model id (set `gpt-6.2-sol` for higher-quality coding reviews) |
+| `OPENAI_REVIEW_REASONING` | `medium` | `reasoning.effort` (`none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`; invalid values fall back) |
+| `OPENAI_REVIEW_MAX_STEPS` | `15` | Max investigate tool-loop steps |
 | `OPENAI_REVIEW_MAX_MINUTES` | `8` | Wall-clock budget inside the 15-minute job |
-| `OPENAI_REVIEW_MAX_TOKENS` | `200000` | Soft total-token budget across investigate calls |
+| `OPENAI_REVIEW_MAX_TOKENS` | `200000` | Soft budget on **uncached** input + output tokens across investigate calls |
 | `OPENAI_REVIEW_MIN_CONFIDENCE` | `medium` | Publish findings with confidence ≥ this (`low`/`medium`/`high`) |
 
 Set under **Settings → Secrets and variables → Actions → Variables**.
 
 | Model | Rough fit | Approx. list price (short context) |
 | --- | --- | --- |
-| `gpt-6.1-terra` (default) | Coding-capable default | ~$1 / $5 per 1M input/output tokens |
+| `gpt-6.1-terra` (default) | Fast / efficient (visual + computer-use oriented); cheaper default | ~$1 / $5 per 1M input/output tokens |
 | `gpt-6-luna` | Cheapest high-volume | ~$0.10 / $0.50 per 1M |
-| `gpt-6.2-sol` | Higher quality everyday coding | ~$2 / $10 per 1M |
+| `gpt-6.2-sol` | Recommended for coding / agent quality (set via `OPENAI_REVIEW_MODEL`) | ~$2 / $10 per 1M |
 
 ### Expected cost per review (agentic)
 

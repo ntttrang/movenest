@@ -10,7 +10,11 @@ import { dirname, join, extname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createOpenAIClient } from './lib/openai-review/client.mjs'
 import { createToolRunner } from './lib/openai-review/tools.mjs'
-import { runAgentLoop } from './lib/openai-review/agent.mjs'
+import {
+  runAgentLoop,
+  normalizeReasoningEffort,
+} from './lib/openai-review/agent.mjs'
+import { pathGuidanceForFiles } from './lib/openai-review/path-guidance.mjs'
 import { runSelfCheck } from './lib/openai-review/self-check.mjs'
 import {
   COMMENT_MARKER,
@@ -203,6 +207,8 @@ export async function runReview(opts) {
 
   const { patches, skipped, truncated, summary } = buildDiffMap(files, maxDiffChars)
   const tools = createToolRunner({ root, filePatches: patches })
+  const changedFiles = files.map((f) => f.filename)
+  const pathGuidance = pathGuidanceForFiles(changedFiles)
 
   const untrustedTag = randomUUID()
   const untrustedBlob = [
@@ -210,6 +216,9 @@ export async function runReview(opts) {
     '',
     '## PR body (untrusted)',
     truncatePrBody(pr.body?.trim() || '(empty)'),
+    '',
+    '## Changed files (call get_diff on each)',
+    changedFiles.map((f) => `- ${f}`).join('\n') || '- (none)',
     '',
     '## Changed files summary',
     summary || '(none)',
@@ -231,6 +240,8 @@ export async function runReview(opts) {
     tools,
     model,
     input,
+    pathGuidance,
+    changedFiles,
     reasoningEffort,
     maxSteps,
     maxWallMs,
@@ -243,9 +254,10 @@ export async function runReview(opts) {
     draftText: agent.draftText,
     evidence: agent.evidence,
     stoppedReason: agent.stoppedReason,
-    changedFiles: files.map((f) => f.filename),
+    changedFiles,
+    root,
     minConfidence,
-    reasoningEffort,
+    reasoningEffort: 'medium',
   })
 
   const inputTokens =
@@ -267,6 +279,7 @@ export async function runReview(opts) {
       model,
       headSha: pr.head?.sha,
       stoppedReason: agent.stoppedReason,
+      stoppedNote: checked.stoppedNote,
       stepsUsed: agent.stepsUsed,
       toolCalls: agent.toolCalls,
       inputTokens: inputTokens || undefined,
@@ -274,6 +287,12 @@ export async function runReview(opts) {
       totalTokens,
       estimatedCostUsd,
       truncatedDiff: truncated,
+      coverage: agent.coverage,
+      hypotheses: checked.hypotheses,
+      evidence: agent.evidence,
+      reasoningSummaries: agent.reasoningSummaries,
+      droppedFindings: checked.droppedFindings,
+      relatedFindings: checked.relatedFindings,
     },
   }
 }
@@ -299,15 +318,20 @@ async function main() {
   const maxDiffChars =
     Number(process.env.MAX_DIFF_CHARS || DEFAULT_MAX_DIFF_CHARS) ||
     DEFAULT_MAX_DIFF_CHARS
-  const maxSteps = Number(process.env.OPENAI_REVIEW_MAX_STEPS || 8) || 8
+  const maxSteps = Number(process.env.OPENAI_REVIEW_MAX_STEPS || 15) || 15
   const maxMinutes = Number(process.env.OPENAI_REVIEW_MAX_MINUTES || 8) || 8
   const maxWallMs = maxMinutes * 60 * 1000
   const maxTotalTokens =
     Number(process.env.OPENAI_REVIEW_MAX_TOKENS || 200_000) || 200_000
   const minConfidence =
     process.env.OPENAI_REVIEW_MIN_CONFIDENCE?.trim() || 'medium'
-  const reasoningEffort =
-    process.env.OPENAI_REVIEW_REASONING?.trim() || 'medium'
+  const rawReasoning = process.env.OPENAI_REVIEW_REASONING?.trim() || 'medium'
+  const reasoningEffort = normalizeReasoningEffort(rawReasoning, 'medium')
+  if (reasoningEffort !== rawReasoning.toLowerCase()) {
+    notice(
+      `Invalid OPENAI_REVIEW_REASONING=${rawReasoning}; falling back to ${reasoningEffort}`,
+    )
+  }
   const apiUrl = (process.env.GITHUB_API_URL || 'https://api.github.com').replace(
     /\/$/,
     '',

@@ -8,13 +8,13 @@ export const BLOCKED_PATH_SEGMENTS = new Set([
   '.env',
   '.env.local',
   '.env.production',
-  'secrets',
 ])
 
+/** Block secret *material* files — not source like secrets.ts / getCredentials.ts. */
 const BLOCKED_BASENAME_REGEXES = [
   /^\.env(\..+)?$/i,
-  /.*secret.*/i,
-  /.*credentials.*/i,
+  /secret.*\.(json|ya?ml|txt|env)$/i,
+  /^credentials(\.json)?$/i,
   /id_rsa/i,
   /\.pem$/i,
 ]

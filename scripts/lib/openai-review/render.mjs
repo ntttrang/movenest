@@ -73,6 +73,62 @@ export function renderInlineComment({ finding, fingerprint }) {
 /**
  * Top-level walkthrough / summary comment (upserted).
  */
+export function renderHowThisReviewWasDone({
+  stepsUsed,
+  toolCalls,
+  coverage,
+  hypotheses = [],
+  evidence = [],
+  reasoningSummaries = [],
+}) {
+  const covered = coverage?.covered || []
+  const missing = coverage?.missing || []
+  const changedCount = covered.length + missing.length
+  const covLine = [
+    ...covered.map((f) => `✅ \`${escapePathForMarkdown(f)}\``),
+    ...missing.map((f) => `⚠️ \`${escapePathForMarkdown(f)}\` (not inspected)`),
+  ]
+    .slice(0, 40)
+    .join(' · ')
+
+  const hypLines = (hypotheses || [])
+    .slice(0, 20)
+    .map((h) => {
+      const status = String(h.status || '').toLowerCase()
+      const mark =
+        status === 'confirmed' ? '✅' : status === 'refuted' ? '❌' : '❔'
+      return `${mark} ${sanitizeProse(h.id || 'H?', 20)}: ${sanitizeProse(h.claim, 160)}`
+    })
+
+  const trace = (evidence || [])
+    .slice(0, 25)
+    .map((e) => {
+      const args = e.args || {}
+      const target = args.path || args.file || args.path_glob || args.pattern || ''
+      return `${sanitizeProse(e.tool, 40)}(${sanitizeProse(String(target), 80)})`
+    })
+
+  const reasonText = sanitizeProse(
+    (reasoningSummaries || []).join(' ').trim(),
+    1200,
+  )
+
+  if (!covLine && !hypLines.length && !trace.length && !reasonText) return ''
+
+  return [
+    `<details><summary>How this review was done (${stepsUsed ?? '?'} steps · ${toolCalls ?? '?'} tool calls · ${covered.length}/${changedCount || '?'} changed files inspected)</summary>`,
+    '',
+    covLine ? `**Coverage:** ${covLine}` : '',
+    hypLines.length ? `**Hypotheses:** ${hypLines.join(' · ')}` : '',
+    trace.length ? `**Tool trace:** ${trace.join(' → ')}` : '',
+    reasonText ? `**Reasoning summary (truncated):** ${reasonText}` : '',
+    '',
+    '</details>',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
 export function renderSummaryComment(opts) {
   const {
     model,
@@ -84,7 +140,13 @@ export function renderSummaryComment(opts) {
     planConformance,
     findings = [],
     outsideFindings = [],
+    relatedFindings = [],
     skippedDupes = [],
+    droppedFindings = [],
+    coverage,
+    hypotheses = [],
+    evidence = [],
+    reasoningSummaries = [],
     stoppedReason,
     stoppedNote,
     stepsUsed,
@@ -135,6 +197,43 @@ export function renderSummaryComment(opts) {
           })
           .join('\n')
 
+  const relatedBlocks =
+    relatedFindings.length === 0
+      ? ''
+      : [
+          '### Related code (not in this PR)',
+          ...relatedFindings.slice(0, 10).map((f, i) => {
+            const loc = f.line
+              ? `${escapePathForMarkdown(f.file)}:${f.line}`
+              : escapePathForMarkdown(f.file)
+            return `${i + 1}. **[${sanitizeProse(f.severity, 20)}]** \`${loc}\` — ${sanitizeProse(f.title, 200)}`
+          }),
+        ].join('\n')
+
+  const droppedBlock =
+    droppedFindings.length === 0
+      ? ''
+      : [
+          `<details><summary>${droppedFindings.length} draft finding(s) dropped by self-check</summary>`,
+          '',
+          ...droppedFindings.slice(0, 15).map((f) => {
+            const title = sanitizeProse(f.title || '(untitled)', 160)
+            const reason = sanitizeProse(f.dropReason || 'filtered', 120)
+            return `- ${title} — _${reason}_`
+          }),
+          '',
+          '</details>',
+        ].join('\n')
+
+  const how = renderHowThisReviewWasDone({
+    stepsUsed,
+    toolCalls,
+    coverage,
+    hypotheses,
+    evidence,
+    reasoningSummaries,
+  })
+
   const lines = [
     COMMENT_MARKER,
     headMarker(headSha),
@@ -165,6 +264,9 @@ export function renderSummaryComment(opts) {
     '',
     '### Outside diff range',
     outsideBlocks,
+    relatedBlocks,
+    droppedBlock,
+    how,
     '',
     '---',
     `**Model:** \`${sanitizeProse(model, 80)}\` · **Head:** \`${headSha || 'unknown'}\`  `,

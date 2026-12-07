@@ -80,9 +80,12 @@ describe('path sandbox', () => {
     assert.equal(resolveRepoPath(root, 'node_modules/x/index.js').ok, false)
   })
 
-  it('rejects .env and secret-like names', () => {
+  it('rejects .env and secret material, but allows secrets.ts source', () => {
     assert.equal(resolveRepoPath(root, '.env').ok, false)
-    assert.equal(resolveRepoPath(root, 'secrets/key').ok, false)
+    assert.equal(resolveRepoPath(root, 'secret-values.json').ok, false)
+    assert.equal(resolveRepoPath(root, 'credentials.json').ok, false)
+    writeFileSync(join(root, 'secrets.ts'), 'export const x = 1\n')
+    assert.equal(resolveRepoPath(root, 'secrets.ts').ok, true)
   })
 
   it('rejects symlink escapes outside the repo', () => {
@@ -385,35 +388,56 @@ describe('confidence filter', () => {
     assert.equal(confidenceMeetsThreshold('low', 'medium'), false)
   })
 
-  it('filterFindings drops low confidence and duplicates', () => {
-    const kept = filterFindings(
+  it('filterFindings drops low confidence and duplicates by file+category', () => {
+    const { kept, dropped } = filterFindings(
       [
         {
           severity: 'high',
           confidence: 'low',
+          verdict: 'confirmed',
           file: 'a.ts',
           line: 1,
           title: 'x',
+          category: 'auth',
+          evidence: 'const x = 1',
         },
         {
           severity: 'medium',
           confidence: 'medium',
+          verdict: 'confirmed',
           file: 'a.ts',
           line: 2,
-          title: 'y',
+          title: 'y phrasing A',
+          category: 'null-deref',
+          evidence: 'foo()',
         },
         {
           severity: 'medium',
           confidence: 'high',
+          verdict: 'confirmed',
           file: 'a.ts',
-          line: 2,
-          title: 'y',
+          line: 9,
+          title: 'y phrasing B',
+          category: 'null-deref',
+          evidence: 'foo()',
+        },
+        {
+          severity: 'low',
+          confidence: 'high',
+          verdict: 'refuted',
+          refutation_reason: 'already guarded',
+          file: 'a.ts',
+          line: 3,
+          title: 'z',
+          category: 'style',
+          evidence: 'bar()',
         },
       ],
       'medium',
     )
     assert.equal(kept.length, 1)
-    assert.equal(kept[0].line, 2)
+    assert.equal(kept[0].category, 'null-deref')
+    assert.ok(dropped.length >= 2)
   })
 })
 
