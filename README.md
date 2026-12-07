@@ -11,7 +11,7 @@ It is a slim take on the idea behind Fire Motion, built as a portfolio project t
 | Day | Scope | State |
 | --- | --- | --- |
 | 1 | Webcam + MediaPipe pose (2 people), skeleton overlay, FPS, squat counter with smoothing + hysteresis, local session storage, unit tests | Done |
-| 2–5 | AWS backend (CDK, Cognito, API Gateway, Lambda, DynamoDB, S3, CloudFront), Bedrock AI coach, minigames, yoga, leaderboard, history, coach/Plan Lab UI, Amplify Auth wiring, CI/CD via OIDC | Product UI + offline backend green. Deploy waits on your AWS steps in [docs/SETUP-AWS.md](./docs/SETUP-AWS.md). How it was built with AI: [docs/AI-WORKFLOW.md](./docs/AI-WORKFLOW.md). |
+| 2–5 | AWS backend (CDK, Cognito, API Gateway, Lambda, DynamoDB, S3, CloudFront), Bedrock AI coach, minigames, yoga, leaderboard, history, coach/Plan Lab UI, Amplify Auth wiring, CI/CD via OIDC | Product UI + offline backend green. **P9** skeleton recordings (presigned S3 upload + History replay) and **P10** CloudWatch dashboard/alarms/Powertools logs are in code — see [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md). Deploy waits on your AWS steps in [docs/SETUP-AWS.md](./docs/SETUP-AWS.md). How it was built with AI: [docs/AI-WORKFLOW.md](./docs/AI-WORKFLOW.md). |
 
 ## Run it locally
 
@@ -88,7 +88,7 @@ Full phase plan, with dependency graph, pass/fail checks, cut-lines and cost est
 
 - **Day 2** – CDK foundation: S3 + CloudFront hosting, Budgets alert, GitHub OIDC deploy role; CI/CD; Cognito + HTTP API + Lambda + DynamoDB with an API-backed `SessionStore`.
 - **Day 3** – Bedrock AI coach (tool use, structured output, async jobs, quota) with an eval harness; family leaderboard and history.
-- **Day 4** – Activity registry, Touch Targets minigame, three yoga poses scored by joint angles; CloudWatch dashboard and alarms; skeleton recordings to S3.
+- **Day 4** – Activity registry, Touch Targets minigame, three yoga poses scored by joint angles; **CloudWatch dashboard and alarms (done in code)**; **skeleton recordings to S3 + History replay (done in code)**.
 - **Day 5** – Plan Lab if on schedule, the portfolio package (README showcase, ADRs, diagrams, 2–3 min demo video, LinkedIn post) and buffer.
 
 ## Coach eval results
@@ -105,7 +105,7 @@ Offline harness (`npm run eval:coach`) runs the Bedrock tool loop against a rule
 
 Last offline run in this checkout: **5/5** passed; p95 latency **5 ms** (budget 25 000 ms); highest input token use **2852** on `consistent` (budget 15 000). Live Bedrock is opt-in: `npm run eval:coach -- --live` after [SETUP-AWS.md](./docs/SETUP-AWS.md).
 
-Unit tests in the same checkout: **97** passing (`shared` 8, `web` 32, `backend` 57).
+Unit tests in the same checkout: **113** passing (`shared` 12, `web` 35, `backend` 66).
 
 ## Known limitations
 

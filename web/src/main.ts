@@ -15,10 +15,14 @@ import {
 import { drawSkeletons } from './pose/drawSkeleton'
 import { createPoseTracker, type PoseTracker } from './pose/landmarker'
 import {
+  ApiRecordingStore,
   ApiSessionStore,
+  LocalRecordingStore,
   LocalSessionStore,
+  RecordingBuffer,
   loadRuntimeConfig,
   isCloudConfigured,
+  type RecordingStore,
   type RuntimeConfig,
   type SessionStore,
 } from './storage'
@@ -33,6 +37,7 @@ import {
   renderStatus,
 } from './ui/render'
 import { renderHistory, renderLeaderboard } from './ui/history'
+import { mountReplayModal } from './ui/replay'
 import {
   renderCoachError,
   renderCoachReport,
@@ -50,9 +55,12 @@ const MAX_PLAYERS = 2
 const DEMO_IMAGE = '/sample-pose.jpg'
 
 let store: SessionStore = new LocalSessionStore()
+let recordings: RecordingStore = new LocalRecordingStore()
 let config: RuntimeConfig
 let auth: AuthClient
 let authSession: AuthSession | null = null
+let replayModal: ReturnType<typeof mountReplayModal> | null = null
+const recordingBuffer = new RecordingBuffer()
 
 let cameraStatus: CameraStatus = 'idle'
 let mediaStream: MediaStream | null = null
@@ -104,9 +112,23 @@ async function refreshLists(): Promise<void> {
     | 'yoga'
     | 'dodge'
   await Promise.all([
-    renderHistory($('history'), store),
+    renderHistory($('history'), store, {
+      recordings,
+      onReplay: (session) => {
+        void (async () => {
+          const recording = await recordings.get(session.id)
+          if (!recording || !replayModal) return
+          replayModal.open(`${formatActivityShort(session)} · ${session.playerId}`, recording)
+        })()
+      },
+    }),
     renderLeaderboard($('leaderboard'), store, period, act),
   ])
+}
+
+function formatActivityShort(s: { activity: SessionResult['activity'] }): string {
+  if (s.activity.kind === 'yoga') return `Yoga ${s.activity.pose}`
+  return s.activity.kind
 }
 
 function updateStatus(status: CameraStatus, detail?: string): void {
@@ -140,6 +162,7 @@ function startActivity(nowMs = performance.now()): void {
   activity = getActivity(activityChoice)
   activityState = activity.init(playerCountForInit(), nowMs)
   sessionStartedAt = new Date().toISOString()
+  recordingBuffer.reset()
   $('activity-hint').textContent = activityHint(activityChoice)
   syncHud()
 }
@@ -149,6 +172,7 @@ async function persistSessionSnapshot(): Promise<void> {
   saving = true
   try {
     const endedAt = new Date().toISOString()
+    const snapshot = recordingBuffer.isEmpty() ? null : recordingBuffer.snapshot()
     const saves: Promise<void>[] = []
     const n = Math.max(1, Math.min(MAX_PLAYERS, activePlayerCount || 1))
     for (let i = 0; i < n; i++) {
@@ -162,9 +186,21 @@ async function persistSessionSnapshot(): Promise<void> {
         startedAt: sessionStartedAt,
         endedAt,
       }
-      saves.push(store.save(record))
+      saves.push(
+        (async () => {
+          await store.save(record)
+          if (snapshot) {
+            try {
+              await recordings.save(record.id, snapshot)
+            } catch (err) {
+              console.warn('recording save failed', err)
+            }
+          }
+        })(),
+      )
     }
     await Promise.all(saves)
+    recordingBuffer.reset()
     await refreshLists()
   } finally {
     saving = false
@@ -193,6 +229,16 @@ function onFrame(now: number): void {
   const result = tracker.detect(video, timestampMs)
   const poses = result.landmarks ?? []
   activePlayerCount = poses.length
+  recordingBuffer.push(
+    timestampMs,
+    poses.map((pose) =>
+      pose.map((lm) => ({
+        x: lm.x,
+        y: lm.y,
+        visibility: lm.visibility,
+      })),
+    ),
+  )
 
   drawSkeletons(ctx, canvas.width, canvas.height, poses, tracker.connections)
   activityState = activity.step(activityState, poses, timestampMs)
@@ -281,13 +327,16 @@ function applyAuthSession(session: AuthSession | null): void {
   const signUpBtn = $('btn-signup') as HTMLButtonElement
   const demoBtn = $('btn-demo-login') as HTMLButtonElement
   if (session && isCloudConfigured(config)) {
-    store = new ApiSessionStore(config.apiBaseUrl, async () => session.idToken)
+    const getToken = async () => session.idToken
+    store = new ApiSessionStore(config.apiBaseUrl, getToken)
+    recordings = new ApiRecordingStore(config.apiBaseUrl, getToken)
     signOutBtn.hidden = false
     signInBtn.hidden = true
     signUpBtn.hidden = true
     demoBtn.hidden = true
   } else {
     store = new LocalSessionStore()
+    recordings = new LocalRecordingStore()
     signOutBtn.hidden = true
     signInBtn.hidden = false
     signUpBtn.hidden = false
@@ -395,6 +444,8 @@ async function boot(): Promise<void> {
   config = await loadRuntimeConfig()
   auth = createAuthClient(config)
   store = new LocalSessionStore()
+  recordings = new LocalRecordingStore()
+  replayModal = mountReplayModal(root)
 
   const authPanel = $('auth-panel')
   authPanel.hidden = false

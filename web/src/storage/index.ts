@@ -6,3 +6,9 @@ export {
   isCloudConfigured,
   type RuntimeConfig,
 } from './config'
+export { RecordingBuffer } from './recordingBuffer'
+export {
+  LocalRecordingStore,
+  ApiRecordingStore,
+  type RecordingStore,
+} from './recordingStore'

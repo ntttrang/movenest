@@ -156,8 +156,58 @@ describe('MoveNestStack', () => {
   it('exports what the web app and CI read', () => {
     const outputs = Object.keys(template.toJSON().Outputs)
     expect(outputs).toEqual(
-      expect.arrayContaining(['CloudFrontURL', 'ApiUrl', 'UserPoolId', 'UserPoolClientId', 'TableName', 'Region']),
+      expect.arrayContaining([
+        'CloudFrontURL',
+        'ApiUrl',
+        'UserPoolId',
+        'UserPoolClientId',
+        'TableName',
+        'Region',
+        'AlertTopicArn',
+        'DashboardName',
+      ]),
     )
     expect(template.toJSON().Outputs.Region.Value).toBe('ap-southeast-1')
+  })
+
+  it('keeps 14-day log retention on api, coach, and access logs', () => {
+    const logGroups = resources('AWS::Logs::LogGroup')
+    expect(logGroups.length).toBeGreaterThanOrEqual(3)
+    for (const group of logGroups) {
+      expect(group.Properties.RetentionInDays).toBe(14)
+    }
+  })
+
+  it('defines a MoveNest dashboard and alarms to an SNS email topic', () => {
+    template.hasResourceProperties('AWS::CloudWatch::Dashboard', {
+      DashboardName: 'MoveNest',
+    })
+    template.hasResourceProperties('AWS::SNS::Topic', {
+      DisplayName: 'MoveNest alerts',
+    })
+    template.hasResourceProperties('AWS::SNS::Subscription', {
+      Protocol: 'email',
+    })
+    const alarms = resources('AWS::CloudWatch::Alarm')
+    const descriptions = alarms.map((a) => a.Properties.AlarmDescription as string)
+    expect(descriptions.some((d) => /api Lambda errors/i.test(d))).toBe(true)
+    expect(descriptions.some((d) => /5xx/i.test(d))).toBe(true)
+    expect(descriptions.some((d) => /throttles/i.test(d))).toBe(true)
+    expect(descriptions.some((d) => /DLQ/i.test(d))).toBe(true)
+    expect(descriptions.some((d) => /coach job failures/i.test(d))).toBe(true)
+  })
+
+  it('caps recording uploads by content-type and size via IAM', () => {
+    const [statement] = policyStatements('PresignRecordingUploads')
+    expect(statement!.Action).toBe('s3:PutObject')
+    expect(statement).toEqual(
+      expect.objectContaining({
+        Condition: expect.objectContaining({
+          StringEquals: { 's3:x-amz-content-type': 'application/json' },
+          NumericLessThanEquals: { 's3:content-length': 512 * 1024 },
+        }),
+      }),
+    )
+    expect(policyStatements('PresignRecordingDownloads')[0]!.Action).toBe('s3:GetObject')
   })
 })

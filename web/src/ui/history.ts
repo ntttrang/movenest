@@ -1,6 +1,7 @@
 import type { SessionResult } from '@movenest/shared'
 import { rankPlayers, type LeaderboardPeriod } from '@movenest/shared'
 import type { SessionStore } from '../storage'
+import type { RecordingStore } from '../storage/recordingStore'
 
 function formatActivity(s: SessionResult): string {
   if (s.activity.kind === 'yoga') return `yoga · ${s.activity.pose}`
@@ -31,30 +32,67 @@ function formatWhen(iso: string): string {
   }
 }
 
+export interface HistoryRenderOptions {
+  recordings?: RecordingStore
+  onReplay?: (session: SessionResult) => void
+}
+
 export async function renderHistory(
   container: HTMLElement,
   store: SessionStore,
+  opts: HistoryRenderOptions = {},
 ): Promise<void> {
   const sessions = await store.list({ limit: 40 })
   if (sessions.length === 0) {
     container.innerHTML = `<p class="empty-note">No sessions yet. Play a round and hit Reset to save.</p>`
     return
   }
+
+  const replayable = new Set<string>()
+  if (opts.recordings && opts.onReplay) {
+    await Promise.all(
+      sessions.map(async (s) => {
+        // Cloud sessions advertise recordingKey; guest sessions need a local copy.
+        if (s.recordingKey) {
+          replayable.add(s.id)
+          return
+        }
+        const local = await opts.recordings!.get(s.id)
+        if (local) replayable.add(s.id)
+      }),
+    )
+  }
+
   container.innerHTML = `
     <ul class="history-list">
       ${sessions
-        .map(
-          (s) => `
+        .map((s) => {
+          const canReplay = replayable.has(s.id)
+          return `
         <li>
           <span class="history-when">${formatWhen(s.startedAt)}</span>
           <span class="history-player">${s.playerId}</span>
           <span class="history-activity">${formatActivity(s)}</span>
           <span class="history-score">${formatScore(s)}</span>
-        </li>`,
-        )
+          ${
+            canReplay
+              ? `<button type="button" class="btn ghost compact history-replay" data-session-id="${s.id}">Replay</button>`
+              : `<span class="history-replay-missing" title="No skeleton recording for this session"></span>`
+          }
+        </li>`
+        })
         .join('')}
     </ul>
   `
+
+  if (!opts.onReplay || !opts.recordings) return
+  container.querySelectorAll<HTMLButtonElement>('.history-replay').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.sessionId
+      const session = sessions.find((s) => s.id === id)
+      if (session) opts.onReplay?.(session)
+    })
+  })
 }
 
 export async function renderLeaderboard(

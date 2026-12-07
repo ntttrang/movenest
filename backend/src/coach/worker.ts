@@ -10,6 +10,11 @@ export interface WorkerDeps {
   model: ModelConfig
   movementStats: MovementStatsSource
   now: () => number
+  onJobFinished?: (outcome: {
+    status: 'done' | 'failed'
+    latencyMs: number
+    usage?: { inputTokens: number; outputTokens: number; toolCalls: number }
+  }) => void
 }
 
 /**
@@ -22,13 +27,14 @@ export async function processCoachJob(event: CoachWorkerEvent, deps: WorkerDeps)
   const job = await deps.repo.getJob(familyId, asJobId(event.jobId))
   if (!job || job.status !== 'pending') return
 
+  const started = deps.now()
   const run = {
     model: deps.model,
     repo: deps.repo,
     familyId,
     playerId: job.input.playerId,
     days: job.input.days,
-    nowMs: deps.now(),
+    nowMs: started,
     movementStats: deps.movementStats,
   }
   const base = { input: job.input, jobId: job.jobId, createdAt: job.createdAt }
@@ -51,4 +57,9 @@ export async function processCoachJob(event: CoachWorkerEvent, deps: WorkerDeps)
         : { ...base, kind: 'planLab', status: 'failed', error }
   }
   await deps.repo.updateJob(familyId, finished)
+  deps.onJobFinished?.({
+    status: finished.status === 'done' ? 'done' : 'failed',
+    latencyMs: Math.max(0, deps.now() - started),
+    usage: finished.status === 'done' ? finished.usage : undefined,
+  })
 }
