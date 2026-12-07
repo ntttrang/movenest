@@ -10,6 +10,7 @@ on:
         description: Optional comma-separated case ids (empty = all)
         required: false
         type: string
+        default: ''
       model:
         description: Override OPENAI_REVIEW_MODEL for this run
         required: false
@@ -69,15 +70,23 @@ jobs:
           EVAL_MIN_RECALL: ${{ vars.EVAL_MIN_RECALL }}
           EVAL_MIN_PRECISION: ${{ vars.EVAL_MIN_PRECISION }}
           EVAL_MAX_FP_PER_CLEAN: ${{ vars.EVAL_MAX_FP_PER_CLEAN }}
+          EVAL_CASES: ${{ inputs.cases }}
           GITHUB_STEP_SUMMARY: ${{ github.step_summary }}
         run: |
           set -euo pipefail
           ARGS=(--out evals/ai-review/results/ci-run.json)
-          if [ -n "${{ inputs.cases }}" ]; then
-            IFS=',' read -ra IDS <<< "${{ inputs.cases }}"
+          # Bind dispatch input via env so Bash never parses the value as source.
+          if [ -n "${EVAL_CASES}" ]; then
+            IFS=',' read -ra IDS <<< "${EVAL_CASES}"
             for id in "${IDS[@]}"; do
               id="$(echo "$id" | xargs)"
-              [ -n "$id" ] && ARGS+=(--case "$id")
+              # Only allow simple case ids (folder names under evals/ai-review/cases).
+              if [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]; then
+                ARGS+=(--case "$id")
+              else
+                echo "::error::Invalid eval case id: ${id}"
+                exit 1
+              fi
             done
           fi
           node evals/ai-review/run.mjs "${ARGS[@]}"

@@ -38,6 +38,9 @@ export async function collectPostedFingerprints({
     )
     if (!Array.isArray(data) || data.length === 0) break
     for (const c of data) {
+      // Only our publisher's comments count — a human/CodeRabbit quote of a
+      // fingerprint must not suppress the finding from summary + inline.
+      if (!isOurBotUser(c.user)) continue
       for (const fp of extractFingerprintsFromText(c.body)) fps.add(fp)
     }
     if (data.length < 100) break

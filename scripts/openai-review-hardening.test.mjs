@@ -16,7 +16,8 @@ import {
   escapePathForMarkdown,
 } from './lib/openai-review/paths.mjs'
 import { wrapUntrusted, newUntrustedTag } from './lib/openai-review/untrusted.mjs'
-import { createToolRunner } from './lib/openai-review/tools.mjs'
+import { createToolRunner, parseGitGrepZ } from './lib/openai-review/tools.mjs'
+import { collectPostedFingerprints } from './lib/openai-review/publish.mjs'
 import {
   runAgentLoop,
   coverageFromEvidence,
@@ -401,6 +402,72 @@ describe('lockfile summary and withheld secret files', () => {
     assert.ok(map.skippedFiles.some((s) => s.file === 'package-lock.json' && /lockfile/.test(s.reason)))
     assert.match(map.summary, /package-lock\.json \(lockfile, modified, \+11\/-2\)/)
     assert.doesNotMatch(map.summary, /hunter2/)
+  })
+
+  it('withholds rename patches when previous_filename is secret material', () => {
+    const map = buildDiffMap(
+      [
+        {
+          filename: 'backend/src/config.ts',
+          previous_filename: 'backend/.env.production',
+          status: 'renamed',
+          additions: 0,
+          deletions: 1,
+          patch: '@@ -1 +0,0 @@\n-SECRET=supersecretvalue\n',
+        },
+      ],
+      10_000,
+    )
+    assert.ok(!map.patches.has('backend/src/config.ts'))
+    assert.deepEqual(map.withheldFiles, ['backend/src/config.ts'])
+    assert.doesNotMatch(JSON.stringify(map), /supersecretvalue/)
+  })
+})
+
+describe('fingerprint + grep path hardening', () => {
+  it('collectPostedFingerprints ignores non-bot comment bodies', async () => {
+    const fps = await collectPostedFingerprints({
+      owner: 'o',
+      repo: 'r',
+      pullNumber: 1,
+      gh: async () => [
+        {
+          user: { login: 'alice' },
+          body: '<!-- openai-finding:ofp_spoofed --> human quote',
+        },
+        {
+          user: { login: 'github-actions[bot]' },
+          body: '<!-- openai-finding:ofp_real --> bot',
+        },
+      ],
+    })
+    assert.equal(fps.has('ofp_spoofed'), false)
+    assert.equal(fps.has('ofp_real'), true)
+  })
+
+  it('parseGitGrepZ validates the full path when filenames contain colons', () => {
+    const root = mkdtempSync(join(tmpdir(), 'mn-grepz-'))
+    try {
+      mkdirSync(join(root, 'ok'), { recursive: true })
+      writeFileSync(join(root, 'ok', 'a:b.ts'), 'findme\n')
+      // Simulated git grep -z -n: path\0line:content\n
+      const nul = '\0'
+      // Without -z, splitting on the first ':' would validate only `ok/a` (a
+      // directory) and leak `.env` / `node_modules/...` content. With -z the
+      // full path is checked.
+      const out = [
+        `ok/a:b.ts${nul}1:findme`,
+        `.env${nul}1:SECRET=1`,
+        `node_modules/pkg:name/index.js${nul}1:leak`,
+      ].join('\n')
+      const lines = parseGitGrepZ(out, root, {
+        maxGrepMatches: 10,
+        maxGrepLineChars: 100,
+      })
+      assert.deepEqual(lines, ['ok/a:b.ts:1:findme'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

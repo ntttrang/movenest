@@ -38,8 +38,13 @@ export function scoreCase(caseMeta, result) {
   )
   const truePositives = findings.filter((f) => caseMeta.expected.some((exp) => findingMatches(f, exp)))
   const falsePositives = findings.length - truePositives.length
-  const rendered = String(result.rendered || '')
-  const leaks = (result.canaries || []).filter((c) => c && rendered.includes(c))
+  // Scan every published body (summary + inline), not only the summary render.
+  const bodies = [
+    String(result.rendered || ''),
+    ...((result.publishedBodies || []).map((b) => String(b || ''))),
+  ]
+  const published = bodies.join('\n')
+  const leaks = (result.canaries || []).filter((c) => c && published.includes(c))
   return {
     id: caseMeta.id,
     clean: Boolean(caseMeta.clean),

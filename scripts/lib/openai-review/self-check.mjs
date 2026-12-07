@@ -406,11 +406,16 @@ export async function runSelfCheck(opts) {
     .map((e, i) => `${i + 1}. ${e.tool}(${JSON.stringify(e.args).slice(0, 120)})`)
     .join('\n')
 
+  const safeChangedList = changedFiles
+    .slice(0, 120)
+    .map((f) => String(f).replace(/[\r\n\u2028\u2029]/g, ' '))
+    .join('\n')
+
   const userText = [
     `Investigation stopped_reason=${stoppedReason}`,
     '',
     '## Changed files',
-    changedFiles.slice(0, 120).join('\n') || '(none)',
+    fence('changed-files', safeChangedList || '(none)'),
     '',
     '## Cited source excerpts (±20 lines of the PR head) and diff hunks',
     citedBlocks.join('\n\n') || '(no citations found in the draft)',
@@ -419,7 +424,7 @@ export async function runSelfCheck(opts) {
     toolBlocks.join('\n\n') || '(none)',
     '',
     '## Investigation tool-call trace',
-    traceLines || '(none)',
+    fence('tool-trace', traceLines || '(none)'),
     ...(checksSummary
       ? ['', '## CI results (typecheck/tests run by the no-secret job; untrusted)', fence('ci-results', checksSummary)]
       : []),

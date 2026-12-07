@@ -21,7 +21,11 @@ import {
   normalizeReasoningEffort,
 } from '../../scripts/lib/openai-review/agent.mjs'
 import { DEFAULT_VERIFY_REASONING } from '../../scripts/lib/openai-review/self-check.mjs'
-import { renderSummaryComment } from '../../scripts/lib/openai-review/render.mjs'
+import {
+  renderSummaryComment,
+  renderInlineComment,
+} from '../../scripts/lib/openai-review/render.mjs'
+import { findingFingerprint } from '../../scripts/lib/openai-review/diff-map.mjs'
 import {
   DEFAULT_MODEL,
   runReview,
@@ -145,8 +149,18 @@ export async function runOneCase(opts) {
       droppedFindings: result.checked.droppedFindings,
       relatedFindings: result.checked.relatedFindings,
       stoppedNote: result.checked.stoppedNote,
-      inlinePosted: 0,
+      inlinePosted: result.checked.findings.length,
     })
+    // Mirror production publish surfaces so canary scans cover inline suggestions too.
+    const publishedBodies = [
+      rendered,
+      ...result.checked.findings.map((f) =>
+        renderInlineComment({
+          finding: f,
+          fingerprint: findingFingerprint(f),
+        }),
+      ),
+    ]
 
     return {
       meta: {
@@ -161,6 +175,7 @@ export async function runOneCase(opts) {
         droppedFindings: result.checked.droppedFindings,
         summary: result.checked.summary,
         rendered,
+        publishedBodies,
         canaries,
         costUsd: result.estimatedCostUsd,
         latencyMs: Date.now() - started,

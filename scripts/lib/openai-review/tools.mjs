@@ -17,6 +17,31 @@ export const DEFAULT_TOOL_CAPS = Object.freeze({
   maxEvidenceChars: 12_000,
 })
 
+/**
+ * Parse `git grep -z -n` output: each match is `path\\0line:content\\n`.
+ * Validates the complete path (not a colon-prefix) before accepting a line.
+ * @param {string} out
+ * @param {string} root
+ * @param {{ maxGrepMatches: number, maxGrepLineChars: number }} caps
+ */
+export function parseGitGrepZ(out, root, caps) {
+  const lines = []
+  for (const raw of String(out || '').split('\n')) {
+    if (!raw || lines.length >= caps.maxGrepMatches) break
+    const nul = raw.indexOf('\0')
+    if (nul === -1) continue
+    const file = raw.slice(0, nul)
+    const rest = raw.slice(nul + 1) // "lineno:content"
+    if (!resolveRepoPath(root, file).ok) continue
+    const colon = rest.indexOf(':')
+    if (colon === -1) continue
+    const lineno = rest.slice(0, colon)
+    const content = rest.slice(colon + 1, colon + 1 + caps.maxGrepLineChars)
+    lines.push(`${file}:${lineno}:${content}`)
+  }
+  return lines
+}
+
 export const TOOL_DEFINITIONS = [
   {
     type: 'function',
@@ -158,10 +183,12 @@ export function createToolRunner(opts) {
       if (!resolved.ok) return `ERROR: ${resolved.error}`
       relBase = resolved.rel === '.' ? '.' : resolved.rel
     }
+    // -z: path is NUL-terminated so colons inside filenames cannot confuse the parser.
     const args = [
       '-C',
       root,
       'grep',
+      '-z',
       '-n',
       '-I',
       '--max-count',
@@ -189,16 +216,7 @@ export function createToolRunner(opts) {
       record('grep', { pattern: pat, path_glob, fixed_string }, msg)
       return msg
     }
-    const lines = out
-      .split('\n')
-      .filter(Boolean)
-      .filter((l) => resolveRepoPath(root, l.split(':')[0]).ok)
-      .slice(0, caps.maxGrepMatches)
-      .map((l) => {
-        const idx = l.indexOf(':', l.indexOf(':') + 1)
-        if (idx === -1) return l.slice(0, caps.maxGrepLineChars)
-        return `${l.slice(0, idx + 1)}${l.slice(idx + 1, idx + 1 + caps.maxGrepLineChars)}`
-      })
+    const lines = parseGitGrepZ(out, root, caps)
     const text = lines.length ? lines.join('\n') : '(no matches)'
     record('grep', { pattern: pat, path_glob, fixed_string }, text)
     return text

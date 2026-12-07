@@ -181,7 +181,12 @@ export function buildDiffMap(files, maxChars) {
       skip(path, 'lockfile: summarized diff stat only', 'lockfile summary only')
       continue
     }
-    if (isSecretMaterialPath(path)) {
+    // Withhold when either the new or old name is secret material (rename patches
+    // can still carry deleted lines from the previous path).
+    if (
+      isSecretMaterialPath(path) ||
+      isSecretMaterialPath(file.previous_filename || '')
+    ) {
       summaryLines.push(`- ${path} (${stat}, secret-like path; content withheld)`)
       withheldFiles.push(path)
       skip(path, 'secret-like path: content withheld from the model', 'secret-like path; content withheld')
