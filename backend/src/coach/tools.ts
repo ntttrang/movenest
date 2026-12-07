@@ -12,7 +12,7 @@ import type { ToolSpec } from './bedrock.js'
 export interface MovementStats {
   sessionId: string
   recording: 'present' | 'missing'
-  /** Per-rep depth and tempo; empty until recording analysis lands (PLAN P9). */
+  /** Per-rep depth (min knee angle) and tempo (ms between stand-ups). */
   reps: Array<{ depthDeg: number; tempoMs: number }>
 }
 

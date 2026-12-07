@@ -17,10 +17,14 @@ import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs'
 import * as logs from 'aws-cdk-lib/aws-logs'
 import * as s3 from 'aws-cdk-lib/aws-s3'
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment'
+import * as sqs from 'aws-cdk-lib/aws-sqs'
+import * as lambda_destinations from 'aws-cdk-lib/aws-lambda-destinations'
 import type { IConstruct } from 'constructs'
 import { Construct } from 'constructs'
 import { FAMILY_ROUTES, PUBLIC_ROUTES, splitRouteKey } from '../src/api/routes.js'
 import { DEFAULT_MAX_TOKENS } from '../src/coach/bedrock.js'
+import { MAX_RECORDING_BYTES } from '../src/lib/recordings.js'
+import { MoveNestObservability } from './observability.js'
 
 const backendDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -196,6 +200,12 @@ export class MoveNestStack extends cdk.Stack {
     const bundling = { minify: true, sourceMap: true, externalModules: [] }
     const sourceMaps = { NODE_OPTIONS: '--enable-source-maps' }
 
+    const coachDlq = new sqs.Queue(this, 'CoachDlq', {
+      retentionPeriod: cdk.Duration.days(14),
+      encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+    })
+
     const coachWorker = new NodejsFunction(this, 'CoachWorker', {
       entry: path.join(backendDir, 'src/coach/handler.ts'),
       runtime,
@@ -206,11 +216,14 @@ export class MoveNestStack extends cdk.Stack {
       maxEventAge: cdk.Duration.minutes(6),
       retryAttempts: 0,
       reservedConcurrentExecutions: 2,
+      onFailure: new lambda_destinations.SqsDestination(coachDlq),
       environment: {
         TABLE_NAME: table.tableName,
         RECORDINGS_BUCKET: recordings.bucketName,
         MODEL_ID: props.modelId,
         MAX_TOKENS: String(DEFAULT_MAX_TOKENS),
+        POWERTOOLS_SERVICE_NAME: 'coachWorker',
+        POWERTOOLS_METRICS_NAMESPACE: 'MoveNest',
         ...sourceMaps,
       },
       logGroup: new logs.LogGroup(this, 'CoachWorkerLogs', {
@@ -269,6 +282,8 @@ export class MoveNestStack extends cdk.Stack {
         RECORDINGS_BUCKET: recordings.bucketName,
         COACH_WORKER_NAME: coachWorker.functionName,
         DAILY_COACH_QUOTA: '5',
+        POWERTOOLS_SERVICE_NAME: 'api',
+        POWERTOOLS_METRICS_NAMESPACE: 'MoveNest',
         ...sourceMaps,
       },
       logGroup: new logs.LogGroup(this, 'ApiLogs', {
@@ -288,6 +303,17 @@ export class MoveNestStack extends cdk.Stack {
       new iam.PolicyStatement({
         sid: 'PresignRecordingUploads',
         actions: ['s3:PutObject'],
+        resources: [familyRecordings],
+        conditions: {
+          StringEquals: { 's3:x-amz-content-type': 'application/json' },
+          NumericLessThanEquals: { 's3:content-length': MAX_RECORDING_BYTES },
+        },
+      }),
+    )
+    apiFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'PresignRecordingDownloads',
+        actions: ['s3:GetObject'],
         resources: [familyRecordings],
       }),
     )
@@ -384,6 +410,23 @@ export class MoveNestStack extends cdk.Stack {
     // Demo family credentials live in the SecureString /movenest/demo-family, created by hand
     // (docs/SETUP-AWS.md step 8): CloudFormation cannot create SecureString parameters.
 
+    const observability = new MoveNestObservability(this, 'Observability', {
+      budgetEmail: props.budgetEmail,
+      apiFunction: apiFn,
+      coachWorker,
+      httpApi,
+      coachDlqMetric: coachDlq.metricApproximateNumberOfMessagesVisible({
+        period: cdk.Duration.minutes(5),
+        statistic: 'Sum',
+      }),
+    })
+    acknowledge(observability.alertTopic, {
+      SNS3: 'Alert emails go to the same operator address as the Budgets alarm; no producer publishes without SSL (enforceSSL).',
+    })
+    acknowledge(coachDlq, {
+      SQS3: 'DLQ holds failed coach async invokes for operator inspection; no other consumers.',
+    })
+
     new cdk.CfnOutput(this, 'CloudFrontURL', { value: `https://${distribution.distributionDomainName}` })
     new cdk.CfnOutput(this, 'ApiUrl', { value: httpApi.apiEndpoint })
     new cdk.CfnOutput(this, 'UserPoolId', { value: userPool.userPoolId })
@@ -391,5 +434,7 @@ export class MoveNestStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'TableName', { value: table.tableName })
     new cdk.CfnOutput(this, 'Region', { value: this.region })
     new cdk.CfnOutput(this, 'DeployRoleArn', { value: deployRole.roleArn })
+    new cdk.CfnOutput(this, 'AlertTopicArn', { value: observability.alertTopic.topicArn })
+    new cdk.CfnOutput(this, 'DashboardName', { value: 'MoveNest' })
   }
 }

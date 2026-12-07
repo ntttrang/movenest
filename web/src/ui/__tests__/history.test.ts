@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   asPlayerId,
   asSessionId,
+  createEmptyRecording,
   type SessionResult,
 } from '@movenest/shared'
 import { MemorySessionStore } from '../../storage'
+import type { RecordingStore } from '../../storage/recordingStore'
 import { renderHistory, renderLeaderboard } from '../history'
 
 function session(
@@ -58,5 +60,26 @@ describe('history + leaderboard UI', () => {
     expect(board.textContent).toMatch(/player-2/)
     expect(board.textContent).toMatch(/#1/)
     expect(board.textContent).toMatch(/12/)
+  })
+
+  it('shows a Replay button when a local recording exists', async () => {
+    const store = new MemorySessionStore()
+    const s = session({
+      id: asSessionId('01HXTESTSESSION000000000003'),
+      score: { kind: 'reps', reps: 2 },
+      activity: { kind: 'squat' },
+    })
+    await store.save(s)
+    const recordings: RecordingStore = {
+      save: async () => undefined,
+      get: async (id) => (id === s.id ? createEmptyRecording() : null),
+    }
+    const onReplay = vi.fn()
+    const el = document.createElement('div')
+    await renderHistory(el, store, { recordings, onReplay })
+    const btn = el.querySelector('.history-replay') as HTMLButtonElement
+    expect(btn).toBeTruthy()
+    btn.click()
+    expect(onReplay).toHaveBeenCalledWith(expect.objectContaining({ id: s.id }))
   })
 })

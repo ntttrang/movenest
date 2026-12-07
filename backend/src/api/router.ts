@@ -4,6 +4,7 @@ import {
   CreatePlanLabBodySchema,
   CreatePlayerBodySchema,
   CreateSessionBodySchema,
+  MAX_RECORDING_BYTES,
   asFamilyId,
   asJobId,
   asPlayerId,
@@ -34,14 +35,22 @@ import type { FamilyRepository } from '../lib/repository.js'
 import { saigonDay, saigonWeekStartMs } from '../lib/time.js'
 import { isFamilyRoute, type FamilyRouteKey } from './routes.js'
 
+export interface ApiMetricsSink {
+  sessionsSaved?(count: number): void
+  quotaRejected?(): void
+}
+
 export interface ApiDeps {
   repo: FamilyRepository
   /** Fire-and-forget start of coachWorker (Lambda async invoke in production). */
   invokeWorker: (event: CoachWorkerEvent) => Promise<void>
   /** Presigned S3 PUT URL for a recordings key. */
   presignRecordingPut: (key: string) => Promise<string>
+  /** Presigned S3 GET URL for replaying a recording. */
+  presignRecordingGet: (key: string) => Promise<string>
   dailyCoachQuota: number
   now: () => number
+  metrics?: ApiMetricsSink
 }
 
 interface FamilyRequest {
@@ -102,6 +111,7 @@ const handlers: Record<FamilyRouteKey, FamilyHandler> = {
       playerId: asPlayerId(input.playerId),
     }
     const saved = await deps.repo.saveSession(familyId, session)
+    if (saved.created) deps.metrics?.sessionsSaved?.(1)
     return json(saved.created ? 201 : 200, { session: saved.session })
   },
 
@@ -110,10 +120,26 @@ const handlers: Record<FamilyRouteKey, FamilyHandler> = {
     const session = await deps.repo.getSession(familyId, sessionId)
     if (!session) return json(404, { error: 'session_not_found' })
     const key = recordingKey(familyId, sessionId)
+    await deps.repo.attachRecordingKey(familyId, sessionId, key)
     return json(200, {
       uploadUrl: await deps.presignRecordingPut(key),
       recordingKey: key,
       uploadHeaders: RECORDING_UPLOAD_HEADERS,
+      maxBytes: MAX_RECORDING_BYTES,
+      expiresInSeconds: RECORDING_URL_TTL_SECONDS,
+    })
+  },
+
+  'GET /sessions/{id}/recording-url': async ({ familyId, params }, deps) => {
+    const sessionId = asSessionId(params.id ?? '')
+    const session = await deps.repo.getSession(familyId, sessionId)
+    if (!session) return json(404, { error: 'session_not_found' })
+    if (!session.recordingKey) return json(404, { error: 'recording_not_found' })
+    const key = recordingKey(familyId, sessionId)
+    if (session.recordingKey !== key) return json(404, { error: 'recording_not_found' })
+    return json(200, {
+      downloadUrl: await deps.presignRecordingGet(key),
+      recordingKey: key,
       expiresInSeconds: RECORDING_URL_TTL_SECONDS,
     })
   },
@@ -158,6 +184,7 @@ async function startCoachJob(
     return json(404, { error: 'player_not_found' })
   }
   if (!(await deps.repo.tryConsumeQuota(familyId, saigonDay(nowMs), deps.dailyCoachQuota))) {
+    deps.metrics?.quotaRejected?.()
     return json(429, {
       error: 'quota_exceeded',
       message: `The coach has helped your family ${deps.dailyCoachQuota} times today. Come back tomorrow!`,

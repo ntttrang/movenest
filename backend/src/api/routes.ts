@@ -8,6 +8,7 @@ export const FAMILY_ROUTES = [
   'GET /sessions',
   'POST /sessions',
   'POST /sessions/{id}/recording-url',
+  'GET /sessions/{id}/recording-url',
   'GET /leaderboard',
   'POST /coach/reports',
   'GET /coach/reports/{jobId}',

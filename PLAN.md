@@ -305,19 +305,19 @@ Each PR is one change with its own evidence. "Live" means driving the deployed s
 
 ### P9: Skeleton recordings to S3 + movement-stats tool
 
-- [ ] Depends on: P4, P8.
-- [ ] One change: sessions upload gzipped landmark samples through a presigned PUT; the coach can call `get_movement_stats`.
-- [ ] Unit: `repStats(landmarkFrames)` (depth, tempo) from shared fixtures; the presign key is always under the caller's family prefix.
-- [ ] Live: play a squat session → the object exists under `families/<sub>/sessions/<id>.json.gz`; a coach report on that player cites depth/tempo.
-- [ ] Perf: recording size per minute of play. Fails above 200 kB/min gzipped.
+- [x] Depends on: P4, P8.
+- [x] One change: sessions upload gzipped landmark samples through a presigned PUT; the coach can call `get_movement_stats`.
+- [x] Unit: `repStats(landmarkFrames)` (depth, tempo) from shared fixtures; the presign key is always under the caller's family prefix.
+- [ ] Live: play a squat session → the object exists under `families/<sub>/sessions/<id>.json.gz`; a coach report on that player cites depth/tempo. (needs deployed stack)
+- [ ] Perf: recording size per minute of play. Fails above 200 kB/min gzipped. (needs live capture)
 
 ### P10: Observability
 
-- [ ] Depends on: P4, P8.
-- [ ] One change: Powertools Logger/Metrics (and Tracer if on time); a CloudWatch dashboard (API 4xx/5xx, Lambda errors/duration, coach tokens, job outcomes); alarms on 5xx > 5 in 5 min and coach failures → SNS email; 14-day log retention.
-- [ ] Unit: CDK assertions for alarms, retention and dashboard widgets.
-- [ ] Live: trigger a forced coach failure (bad model ID through a test flag) → the alarm email arrives; the dashboard shows the spike.
-- [ ] Perf: cold start p95 of `api`. Baseline: before Powertools. Fails if more than 300 ms worse.
+- [x] Depends on: P4, P8.
+- [x] One change: Powertools Logger/Metrics (X-Ray left optional / off); a CloudWatch dashboard (API 4xx/5xx, Lambda errors/duration, coach tokens, job outcomes); alarms on 5xx > 5 in 5 min and coach failures → SNS email; 14-day log retention; coach DLQ.
+- [x] Unit: CDK assertions for alarms, retention and dashboard widgets.
+- [ ] Live: trigger a forced coach failure (bad model ID through a test flag) → the alarm email arrives; the dashboard shows the spike. (needs deployed stack)
+- [ ] Perf: cold start p95 of `api`. Baseline: before Powertools. Fails if more than 300 ms worse. (needs live probe)
 
 ### P11: Plan Lab (review-gated, cut-line)
 

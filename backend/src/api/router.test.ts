@@ -11,7 +11,8 @@ const NOW = Date.parse('2026-12-07T03:00:00.000Z')
 function setup(opts: { quota?: number } = {}) {
   const repo = new FamilyRepository(new InMemoryDocumentStore())
   const invoked: CoachWorkerEvent[] = []
-  const presigned: string[] = []
+  const presignedPuts: string[] = []
+  const presignedGets: string[] = []
   let nowMs = NOW
   const api = createApiHandler({
     repo,
@@ -19,8 +20,12 @@ function setup(opts: { quota?: number } = {}) {
       invoked.push(event)
     },
     presignRecordingPut: async (key) => {
-      presigned.push(key)
+      presignedPuts.push(key)
       return `https://recordings.example/${key}?signed`
+    },
+    presignRecordingGet: async (key) => {
+      presignedGets.push(key)
+      return `https://recordings.example/${key}?download`
     },
     dailyCoachQuota: opts.quota ?? 5,
     now: () => nowMs,
@@ -60,7 +65,8 @@ function setup(opts: { quota?: number } = {}) {
   return {
     repo,
     invoked,
-    presigned,
+    presigned: presignedPuts,
+    presignedGets,
     call,
     addPlayer,
     advance: (ms: number) => {
@@ -132,7 +138,7 @@ describe('POST /sessions', () => {
 })
 
 describe('recording upload URL', () => {
-  it('presigns only a key under the caller family prefix', async () => {
+  it('presigns only a key under the caller family prefix and attaches it to the session', async () => {
     const { call, presigned } = setup()
     const s = session('p1', NOW)
     await call('POST /sessions', { body: s })
@@ -143,8 +149,26 @@ describe('recording upload URL', () => {
     expect(presigned).toEqual([`families/family-a/sessions/${s.id}.json.gz`])
     expect(res.body).toMatchObject({
       recordingKey: `families/family-a/sessions/${s.id}.json.gz`,
-      uploadHeaders: { 'content-encoding': 'gzip' },
+      uploadHeaders: { 'content-encoding': 'gzip', 'content-type': 'application/json' },
+      maxBytes: expect.any(Number),
     })
+    expect((await call('GET /sessions')).body.sessions[0].recordingKey).toBe(
+      `families/family-a/sessions/${s.id}.json.gz`,
+    )
+  })
+
+  it('issues a download URL only for sessions that already have a recording key', async () => {
+    const { call, presignedGets } = setup()
+    const s = session('p1', NOW)
+    await call('POST /sessions', { body: s })
+
+    expect((await call('GET /sessions/{id}/recording-url', { params: { id: s.id } })).status).toBe(404)
+
+    await call('POST /sessions/{id}/recording-url', { params: { id: s.id } })
+    const res = await call('GET /sessions/{id}/recording-url', { params: { id: s.id } })
+    expect(res.status).toBe(200)
+    expect(presignedGets).toEqual([`families/family-a/sessions/${s.id}.json.gz`])
+    expect(res.body.downloadUrl).toContain('download')
   })
 })
 

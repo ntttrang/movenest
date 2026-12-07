@@ -158,6 +158,24 @@ export class FamilyRepository {
     return item ? stripKeys<SessionResult>(item) : null
   }
 
+  /** Attaches the deterministic S3 recording key after a presigned URL is issued. */
+  async attachRecordingKey(
+    familyId: FamilyId,
+    sessionId: SessionId,
+    recordingKey: string,
+  ): Promise<SessionResult | null> {
+    const existing = await this.getSession(familyId, sessionId)
+    if (!existing) return null
+    const session: SessionResult = { ...existing, recordingKey }
+    await this.store.put({
+      PK: familyPk(familyId),
+      SK: sessionSk(sessionId),
+      entity: 'session',
+      ...session,
+    })
+    return session
+  }
+
   async saveJob(familyId: FamilyId, job: CoachJob): Promise<void> {
     await this.store.put(jobItem(familyId, job), 'absent')
   }
