@@ -1,0 +1,66 @@
+# Posts `@coderabbitai review` so OSS repos with <10 stars get a manual-style
+# trigger without relying on CodeRabbit auto-review alone. Prefer a human PAT
+# (CODERABBIT_TRIGGER_TOKEN) because bot-authored commands may be ignored.
+name: CodeRabbit review trigger
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [main]
+
+concurrency:
+  group: coderabbit-trigger-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  pull-requests: write
+  issues: write
+
+jobs:
+  trigger:
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Request CodeRabbit review
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ secrets.CODERABBIT_TRIGGER_TOKEN || github.token }}
+          script: |
+            const marker = '<!-- coderabbit-trigger -->';
+            const body = `${marker}\n@coderabbitai review`;
+            const action = context.payload.action;
+            const issue_number = context.issue.number;
+            const { owner, repo } = context.repo;
+
+            if (action === 'synchronize') {
+              const comments = await github.paginate(
+                github.rest.issues.listComments,
+                { owner, repo, issue_number, per_page: 100 },
+              );
+              const triggers = comments.filter(
+                (c) => typeof c.body === 'string' && c.body.includes(marker),
+              );
+              if (triggers.length > 0) {
+                const latest = triggers.reduce((a, b) =>
+                  Date.parse(a.created_at) > Date.parse(b.created_at) ? a : b,
+                );
+                const ageMs = Date.now() - Date.parse(latest.created_at);
+                const tenMinutes = 10 * 60 * 1000;
+                if (ageMs < tenMinutes) {
+                  core.info(
+                    `Skipping synchronize trigger; last trigger was ${Math.round(ageMs / 1000)}s ago.`,
+                  );
+                  return;
+                }
+              }
+            }
+
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number,
+              body,
+            });
