@@ -11,7 +11,7 @@ It is a slim take on the idea behind Fire Motion, built as a portfolio project t
 | Day | Scope | State |
 | --- | --- | --- |
 | 1 | Webcam + MediaPipe pose (2 people), skeleton overlay, FPS, squat counter with smoothing + hysteresis, local session storage, unit tests | Done |
-| 2–5 | AWS backend (CDK, Cognito, API Gateway, Lambda, DynamoDB, S3, CloudFront), Bedrock AI coach, minigame, yoga, leaderboard, CI/CD via OIDC | Scaffolded offline (synth + unit tests + evals). Deploy waits on your AWS steps in [docs/SETUP-AWS.md](./docs/SETUP-AWS.md). Product features continue in [PLAN.md](./PLAN.md). |
+| 2–5 | AWS backend (CDK, Cognito, API Gateway, Lambda, DynamoDB, S3, CloudFront), Bedrock AI coach, minigames, yoga, leaderboard, history, coach/Plan Lab UI, Amplify Auth wiring, CI/CD via OIDC | Product UI + offline backend green. Deploy waits on your AWS steps in [docs/SETUP-AWS.md](./docs/SETUP-AWS.md). How it was built with AI: [docs/AI-WORKFLOW.md](./docs/AI-WORKFLOW.md). |
 
 ## Run it locally
 
@@ -49,7 +49,8 @@ src/
 
 - **Squat detection.** The knee angle is the hip–knee–ankle angle, averaged over the sides whose landmarks are visible, then smoothed with an exponential moving average. A rep starts when the smoothed angle drops below 100° and counts when it rises back above 155°. The gap between the two thresholds stops jitter from double counting.
 - **Pure logic first.** Angle math and the rep state machine have no DOM or MediaPipe dependency and are covered by Vitest.
-- **Storage seam.** Sessions go through `SessionStore` (`save`, `list`, `get`, `clear`). Today it is backed by localStorage; the plan swaps in an API-backed store without touching the game code.
+- **Storage seam.** Sessions go through `SessionStore` (`save`, `list`, `get`, `clear`). Guest mode uses localStorage; after Cognito sign-in the app swaps in `ApiSessionStore` without branching game code on the store type.
+- **Activities.** Squats, Touch Targets, yoga (tree / warrior II / chair) and Duck & Jump share one `ActivityModule` registry. History, leaderboard, coach and Plan Lab panels sit below the stage.
 
 ## Target architecture (days 2–5)
 
@@ -90,13 +91,30 @@ Full phase plan, with dependency graph, pass/fail checks, cut-lines and cost est
 - **Day 4** – Activity registry, Touch Targets minigame, three yoga poses scored by joint angles; CloudWatch dashboard and alarms; skeleton recordings to S3.
 - **Day 5** – Plan Lab if on schedule, the portfolio package (README showcase, ADRs, diagrams, 2–3 min demo video, LinkedIn post) and buffer.
 
-## Known limitations (day 1)
+## Coach eval results
 
-- Verified in a cloud VM with a still photo, both through demo mode and through Chrome's fake camera. It has not yet been tested with a real webcam and a person squatting; rep counting is covered by unit tests only.
+Offline harness (`npm run eval:coach`) runs the Bedrock tool loop against a rule-based stand-in and checks schema, groundedness, rest-day and safety rules on five family fixtures from [PLAN.md](./PLAN.md):
+
+| Fixture | Result (offline) |
+| --- | --- |
+| `new` | PASS |
+| `consistent` | PASS |
+| `lapsed` | PASS |
+| `child` | PASS |
+| `two-player` | PASS |
+
+Last offline run in this checkout: **5/5** passed; p95 latency **5 ms** (budget 25 000 ms); highest input token use **2852** on `consistent` (budget 15 000). Live Bedrock is opt-in: `npm run eval:coach -- --live` after [SETUP-AWS.md](./docs/SETUP-AWS.md).
+
+Unit tests in the same checkout: **97** passing (`shared` 8, `web` 32, `backend` 57).
+
+## Known limitations
+
+- Verified in a cloud VM with a still photo, both through demo mode and through Chrome's fake camera. It has not yet been tested with a real webcam and a person squatting; rep counting and yoga holds are covered by unit tests plus demo/fake-camera UI checks.
 - Frame rate in the VM was 2–4 FPS on software WebGL; real laptops with GPU acceleration should be much faster, but this is unmeasured.
 - Multi-person identity is by detection order, so players can swap counters if they cross paths.
 - The MediaPipe WASM runtime and model load from public CDNs (jsDelivr, Google Cloud Storage) at startup.
 - `public/sample-pose.jpg` comes from MediaPipe's public test assets; confirm its license before a public launch or replace it.
+- Cognito sign-in, cloud session sync, live coach and Plan Lab need a deployed stack and `config.json` from CDK; guest mode keeps working without them.
 
 ## License
 
