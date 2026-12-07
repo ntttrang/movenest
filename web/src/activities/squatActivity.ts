@@ -1,4 +1,10 @@
 import type { Activity, Score } from '@movenest/shared'
+import {
+  drawProgressGauge,
+  drawRuleLine,
+  fillUnmirroredText,
+} from '../engine/draw'
+import { checkFraming, poseMetrics } from '../engine/landmarks'
 import { PLAYER_COLORS } from '../pose/drawSkeleton'
 import {
   createSquatCounterState,
@@ -9,6 +15,8 @@ import type { ActivityModule, LandmarkLike } from './types'
 
 export interface SquatActivityState {
   players: SquatCounterState[]
+  /** Latest poses for overlay drawing. */
+  lastPoses: LandmarkLike[][]
 }
 
 export const squatActivity: ActivityModule<SquatActivityState> = {
@@ -20,6 +28,7 @@ export const squatActivity: ActivityModule<SquatActivityState> = {
       players: Array.from({ length: Math.max(1, playerCount) }, () =>
         createSquatCounterState(),
       ),
+      lastPoses: [],
     }
   },
   step(state, poses, nowMs) {
@@ -27,9 +36,15 @@ export const squatActivity: ActivityModule<SquatActivityState> = {
     const players: SquatCounterState[] = []
     for (let i = 0; i < n; i++) {
       const prev = state.players[i] ?? createSquatCounterState()
-      players.push(updateSquatCounter(prev, (poses[i] as LandmarkLike[] | undefined) ?? null, nowMs))
+      players.push(
+        updateSquatCounter(
+          prev,
+          (poses[i] as LandmarkLike[] | undefined) ?? null,
+          nowMs,
+        ),
+      )
     }
-    return { players }
+    return { players, lastPoses: poses }
   },
   result(state, playerIndex): Score | null {
     const reps = state.players[playerIndex]?.reps ?? 0
@@ -48,9 +63,50 @@ export const squatActivity: ActivityModule<SquatActivityState> = {
             : p.cue === 'ready'
               ? 'Ready'
               : '',
-      detail: p.smoothedAngle === null ? undefined : `${Math.round(p.smoothedAngle)}° knee`,
+      detail:
+        p.depthTorsos !== null
+          ? `Depth ${p.depthTorsos.toFixed(2)}L`
+          : p.smoothedAngle === null
+            ? undefined
+            : `${Math.round(p.smoothedAngle)}° knee`,
       color: PLAYER_COLORS[i % PLAYER_COLORS.length] ?? PLAYER_COLORS[0],
     }))
+  },
+  draw(ctx, state, width, height) {
+    for (let i = 0; i < state.players.length; i++) {
+      const p = state.players[i]!
+      const pose = state.lastPoses[i]
+      const color = PLAYER_COLORS[i % PLAYER_COLORS.length] ?? '#3dd6c6'
+      if (!pose) continue
+
+      const framing = checkFraming(pose)
+      if (framing.message && !framing.ok) {
+        // Banner drawn once by main when any player fails; per-player skip here.
+      }
+
+      const m = poseMetrics(pose)
+      if (p.baselineHipY !== null && m.torsoLength) {
+        const targetY = p.baselineHipY + 0.28 * m.torsoLength
+        drawRuleLine(ctx, targetY * height, width, color, {
+          dash: [14, 10],
+          alpha: 0.7,
+        })
+        ctx.fillStyle = color
+        ctx.font = `700 ${Math.round(height * 0.032)}px Nunito, system-ui, sans-serif`
+        fillUnmirroredText(
+          ctx,
+          width,
+          'Squat to this line',
+          width * 0.22,
+          targetY * height - 12,
+        )
+      }
+
+      const depth01 =
+        p.depthTorsos === null ? 0 : Math.min(1, Math.max(0, p.depthTorsos / 0.28))
+      const gaugeX = 0.08 + i * 0.06
+      drawProgressGauge(ctx, gaugeX, depth01, width, height, color)
+    }
   },
 }
 
@@ -61,7 +117,7 @@ export function ensureSquatPlayers(
   if (state.players.length >= count) return state
   const players = [...state.players]
   while (players.length < count) players.push(createSquatCounterState())
-  return { players }
+  return { ...state, players }
 }
 
 export type { Activity }

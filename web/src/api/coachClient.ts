@@ -79,8 +79,8 @@ export async function pollJob<T>(
   if (!res.ok) {
     throw new CoachApiError(`Job poll failed (${res.status})`, res.status)
   }
-  const data = (await res.json()) as { job: Job<T> }
-  return data.job
+  // Router returns publicJob(...) at the top level (not wrapped in `{ job }`).
+  return (await res.json()) as Job<T>
 }
 
 export async function waitForCoachReport(

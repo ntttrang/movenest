@@ -12,6 +12,8 @@ const config: SquatCounterConfig = {
   upThresholdDeg: 155,
   smoothingAlpha: 1, // no lag in tests
   minVisibility: 0.5,
+  downDepthTorsos: 0.28,
+  upDepthTorsos: 0.1,
 }
 
 /** Build landmarks whose average knee angle approximates `deg`. */
@@ -97,6 +99,16 @@ describe('updateSquatCounter', () => {
     state = resetSquatCounter()
     expect(state.reps).toBe(0)
     expect(state.phase).toBe('standing')
+    expect(state.cue).toBe('ready')
+  })
+
+  it('clears sticky go_lower when the player stands back up without completing a rep', () => {
+    let state = createSquatCounterState()
+    state = updateSquatCounter(state, landmarksAtAngle(130), 0, config)
+    expect(state.cue).toBe('go_lower')
+    state = updateSquatCounter(state, landmarksAtAngle(170), 50, config)
+    expect(state.phase).toBe('standing')
+    expect(state.reps).toBe(0)
     expect(state.cue).toBe('ready')
   })
 })

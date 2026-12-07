@@ -95,17 +95,39 @@ export async function renderHistory(
   })
 }
 
+export type LeaderboardActivityFilter =
+  | 'squat'
+  | 'targets'
+  | 'dodge'
+  | 'yoga:tree'
+  | 'yoga:warrior2'
+  | 'yoga:chair'
+  | 'yoga'
+
+function parseLeaderboardActivity(
+  activityKind: LeaderboardActivityFilter,
+): { kind: 'squat' } | { kind: 'targets' } | { kind: 'dodge' } | { kind: 'yoga'; pose: 'tree' | 'warrior2' | 'chair' } {
+  if (activityKind === 'yoga') return { kind: 'yoga', pose: 'warrior2' }
+  if (activityKind.startsWith('yoga:')) {
+    const pose = activityKind.slice(5)
+    if (pose === 'tree' || pose === 'warrior2' || pose === 'chair') {
+      return { kind: 'yoga', pose }
+    }
+  }
+  if (activityKind === 'targets' || activityKind === 'dodge' || activityKind === 'squat') {
+    return { kind: activityKind }
+  }
+  return { kind: 'squat' }
+}
+
 export async function renderLeaderboard(
   container: HTMLElement,
   store: SessionStore,
   period: LeaderboardPeriod,
-  activityKind: 'squat' | 'targets' | 'yoga' | 'dodge' = 'squat',
+  activityKind: LeaderboardActivityFilter = 'squat',
 ): Promise<void> {
   const sessions = await store.list({ limit: 500 })
-  const activity =
-    activityKind === 'yoga'
-      ? ({ kind: 'yoga', pose: 'warrior2' } as const)
-      : ({ kind: activityKind } as const)
+  const activity = parseLeaderboardActivity(activityKind)
   const rows = rankPlayers(sessions, activity, period, Date.now())
   if (rows.length === 0) {
     container.innerHTML = `<p class="empty-note">No ${activityKind} scores for this period yet.</p>`
