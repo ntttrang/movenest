@@ -4,7 +4,8 @@ import {
   fillUnmirroredText,
 } from '../engine/draw'
 import { LM, poseMetrics, visible } from '../engine/landmarks'
-import { detectDuckJump, mulberry32 } from '../engine/motion'
+import { mulberry32 } from '../engine/rng'
+import { detectDuckJump } from '../motion/duckJump'
 import { PLAYER_COLORS } from '../pose/drawSkeleton'
 import type { ActivityModule, LandmarkLike } from './types'
 
