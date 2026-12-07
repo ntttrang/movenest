@@ -17,7 +17,7 @@ No credit card is required for public OSS repos. Team-level review features appl
 
 CodeRabbit’s OSS / rate-limit docs require **manual** review triggers for public repositories with **fewer than 10 stars**: either use **Trigger review** on CodeRabbit’s status comment, or comment `@coderabbitai review` / `@coderabbitai full review`.
 
-[`.github/workflows/coderabbit-trigger.yml`](../.github/workflows/coderabbit-trigger.yml) posts `@coderabbitai review` when a non-draft PR targeting `main` is opened, reopened, marked ready for review, or synchronized (with a 10-minute cooldown on `synchronize` so push spam does not burn the review allowance). Fork PRs are skipped.
+[`.github/workflows/coderabbit-trigger.yml`](../.github/workflows/coderabbit-trigger.yml) posts `@coderabbitai review` when a non-draft PR targeting `main` is opened, reopened, marked ready for review, or synchronized. On `synchronize`, if a trigger comment was posted within the last 10 minutes, the job **waits out the remaining cooldown** (instead of dropping the request) so the latest push still gets reviewed; concurrency cancels superseded runs. Fork PRs are skipped.
 
 Review profile and path guidance are controlled by `.coderabbit.yaml` (`assertive` profile, path instructions for `web/src/engine`, Lambda, CDK, and tests). Prefer checking product PRs against [ROADMAP-PARITY.md](./ROADMAP-PARITY.md) and recorded decisions.
 
@@ -28,10 +28,10 @@ CodeRabbit may ignore review commands authored by bots (`github-actions[bot]`). 
 1. Create a **fine-grained personal access token** as **ntttrang**:
    - Resource owner: **ntttrang**
    - Repository access: **Only select repositories** → **movenest**
-   - Permissions: **Pull requests** Read and write; **Issues** Read and write (needed to post PR comments)
+   - Permissions: **Pull requests** Read and write (enough to post PR conversation comments; do not grant Issues write)
 2. In the repo **Settings → Secrets and variables → Actions**, add a repository secret named `CODERABBIT_TRIGGER_TOKEN` with that token value.
 
-The workflow uses `CODERABBIT_TRIGGER_TOKEN` when set, otherwise falls back to `GITHUB_TOKEN`.
+The workflow uses `CODERABBIT_TRIGGER_TOKEN` when set, otherwise falls back to `GITHUB_TOKEN`. The PAT’s access comes only from the scopes you grant it (workflow `permissions:` do not narrow a PAT).
 
 ## Disable
 

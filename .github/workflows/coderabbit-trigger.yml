@@ -14,7 +14,6 @@ concurrency:
 
 permissions:
   pull-requests: write
-  issues: write
 
 jobs:
   trigger:
@@ -22,7 +21,8 @@ jobs:
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Allow waiting out the 10-minute synchronize cooldown (plus margin).
+    timeout-minutes: 15
     steps:
       - name: Request CodeRabbit review
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -34,6 +34,7 @@ jobs:
             const action = context.payload.action;
             const issue_number = context.issue.number;
             const { owner, repo } = context.repo;
+            const tenMinutes = 10 * 60 * 1000;
 
             if (action === 'synchronize') {
               const comments = await github.paginate(
@@ -48,13 +49,25 @@ jobs:
                   Date.parse(a.created_at) > Date.parse(b.created_at) ? a : b,
                 );
                 const ageMs = Date.now() - Date.parse(latest.created_at);
-                const tenMinutes = 10 * 60 * 1000;
-                if (ageMs < tenMinutes) {
+                const waitMs = tenMinutes - ageMs;
+                if (waitMs > 0) {
+                  // Defer instead of dropping so the latest push still gets a
+                  // review. Concurrency cancel-in-progress coalesces rapid syncs.
                   core.info(
-                    `Skipping synchronize trigger; last trigger was ${Math.round(ageMs / 1000)}s ago.`,
+                    `Deferring synchronize trigger ${Math.ceil(waitMs / 1000)}s for cooldown.`,
                   );
-                  return;
+                  await new Promise((resolve) => setTimeout(resolve, waitMs));
                 }
+              }
+
+              const pr = await github.rest.pulls.get({
+                owner,
+                repo,
+                pull_number: issue_number,
+              });
+              if (pr.data.state !== 'open' || pr.data.draft) {
+                core.info('PR is no longer open/non-draft after cooldown; skipping.');
+                return;
               }
             }
 
