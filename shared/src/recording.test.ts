@@ -1,15 +1,24 @@
+import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
+import { analyzeMovement } from './movementAnalyzers.js'
+import { repStats } from './movement.js'
 import {
   appendRecordingFrame,
+  appendSlotFrame,
   createEmptyRecording,
+  createSlotRecording,
   decodeRecording,
   encodeRecording,
   estimateUncompressedBytes,
-  packPose,
-  unpackPose,
+  expandSlotPose,
   MAX_RECORDING_BYTES,
+  MAX_RECORDING_BYTES_PER_MINUTE,
+  packPose,
+  perSlotRecordings,
+  shouldUploadRecording,
+  unpackPose,
 } from './recording.js'
-import { repStats } from './movement.js'
+import { squatBottomPose, standingPose as skeletonStanding } from './testing/skeleton.js'
 
 function standingPose() {
   // Vertical hip→knee→ankle ≈ 180°.
@@ -93,5 +102,69 @@ describe('repStats', () => {
     expect(reps.length).toBe(2)
     expect(reps[0]!.depthDeg).toBeLessThan(110)
     expect(reps[1]!.tempoMs).toBe(500)
+  })
+})
+
+describe('slot recordings', () => {
+  it('keeps only player 2 in that slot', () => {
+    let rec = createEmptyRecording()
+    const pia = standingPose()
+    pia[11] = { x: 0.91, y: 0.2, visibility: 1 }
+    rec = appendRecordingFrame(rec, 0, [standingPose(), pia])
+    const slots = perSlotRecordings(rec, 'exercise:squat')
+    expect(slots).toHaveLength(2)
+    const expanded = expandSlotPose(slots[1]!, slots[1]!.frames[0]!.poses[0]!)
+    expect(expanded[11]!.x).toBeCloseTo(0.91, 2)
+    expect(expanded[11]!.x).not.toBeCloseTo(0.4, 2)
+    expect(shouldUploadRecording('game:dumpling-catch', false)).toBe(false)
+    expect(shouldUploadRecording('exercise:squat', false)).toBe(true)
+  })
+
+  it('stays under 200 kB per minute with core17', () => {
+    let rec = createSlotRecording(0, 'exercise:squat', 'core17')
+    const pose = standingPose()
+    for (let i = 0; i < 600; i++) rec = appendSlotFrame(rec, i * 100, [pose])
+    const gz = gzipSync(Buffer.from(JSON.stringify(rec)))
+    expect(gz.byteLength).toBeLessThanOrEqual(MAX_RECORDING_BYTES_PER_MINUTE)
+  })
+})
+
+describe('movement analyzers', () => {
+  it('reports squat depth in L, jack cadence, lunge balance, and hold sway', () => {
+    let squat = createSlotRecording(0, 'exercise:squat')
+    squat = appendSlotFrame(squat, 0, [skeletonStanding()])
+    squat = appendSlotFrame(squat, 400, [squatBottomPose()])
+    squat = appendSlotFrame(squat, 800, [skeletonStanding()])
+    const squatSummary = analyzeMovement(squat)
+    expect(squatSummary.analyzer).toBe('squat')
+    expect(squatSummary.depthL).toBeGreaterThan(0.2)
+    expect(squatSummary.summary).toMatch(/Squat depth/)
+
+    let jack = createSlotRecording(0, 'exercise:jumping-jack')
+    const closed = skeletonStanding()
+    const open = skeletonStanding()
+    open[27] = { ...open[27]!, x: open[27]!.x - 0.2 }
+    open[28] = { ...open[28]!, x: open[28]!.x + 0.2 }
+    jack = appendSlotFrame(jack, 0, [closed])
+    jack = appendSlotFrame(jack, 300, [open])
+    jack = appendSlotFrame(jack, 600, [closed])
+    expect(analyzeMovement(jack).cadencePerSec).toBeGreaterThan(0)
+
+    let lunge = createSlotRecording(0, 'exercise:reverse-lunge')
+    const left = skeletonStanding()
+    left[25] = { ...left[25]!, y: left[25]!.y - 0.2 }
+    lunge = appendSlotFrame(lunge, 0, [skeletonStanding()])
+    lunge = appendSlotFrame(lunge, 200, [left])
+    const balance = analyzeMovement(lunge)
+    expect(balance.left).toBeGreaterThan(0)
+    expect(balance.summary).toMatch(/left/)
+
+    let hold = createSlotRecording(0, 'exercise:squat-hold')
+    const sway = skeletonStanding()
+    hold = appendSlotFrame(hold, 0, [skeletonStanding()])
+    sway[23] = { ...sway[23]!, x: sway[23]!.x + 0.05 }
+    sway[24] = { ...sway[24]!, x: sway[24]!.x + 0.05 }
+    hold = appendSlotFrame(hold, 200, [sway])
+    expect(analyzeMovement(hold).sway).toBeGreaterThan(0)
   })
 })

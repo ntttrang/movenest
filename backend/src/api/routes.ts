@@ -16,6 +16,7 @@ export const FAMILY_ROUTES = [
   'GET /coach/reports/{jobId}',
   'POST /coach/plan-lab',
   'GET /coach/plan-lab/{jobId}',
+  'POST /telemetry',
 ] as const
 
 /** Routes served without the Cognito JWT authorizer. */

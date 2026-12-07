@@ -333,3 +333,12 @@ describe('matches', () => {
     expect((await call('GET /matches', { family: null })).status).toBe(401)
   })
 })
+
+describe('telemetry beacon', () => {
+  it('accepts one beacon per session and refuses the second', async () => {
+    const { call } = setup()
+    const body = { sessionId: 'sess-1', fps: 30, tier: 'gpu' }
+    expect((await call('POST /telemetry', { body })).status).toBe(200)
+    expect((await call('POST /telemetry', { body })).status).toBe(429)
+  })
+})

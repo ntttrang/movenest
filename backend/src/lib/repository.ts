@@ -1,4 +1,6 @@
 import {
+  activityKey,
+  activityRankRules,
   familyPk,
   jobSk,
   matchSk,
@@ -9,12 +11,14 @@ import {
   MATCH_PREFIX,
   PLAYER_PREFIX,
   SESSION_PREFIX,
+  type ActivityKey,
   type FamilyId,
   type JobId,
   type MatchId,
   type MatchRecord,
   type Player,
   type PlayerId,
+  type Score,
   type SessionId,
   type SessionResult,
 } from '@movenest/shared'
@@ -132,7 +136,10 @@ export class FamilyRepository {
       { PK: familyPk(familyId), SK: sessionSk(session.id), entity: 'session', ...session },
       'absent',
     )
-    if (result === 'ok') return { created: true, session }
+    if (result === 'ok') {
+      await this.bumpActivityStat(familyId, session)
+      return { created: true, session }
+    }
     const existing = await this.getSession(familyId, session.id)
     return { created: false, session: existing ?? session }
   }
@@ -226,6 +233,49 @@ export class FamilyRepository {
     return opts.limit === undefined ? matches : matches.slice(0, opts.limit)
   }
 
+  /** One perf beacon per session. A second call in the TTL window is refused. */
+  async tryConsumeBeacon(familyId: FamilyId, sessionId: string): Promise<boolean> {
+    const ttl = Math.floor(Date.now() / 1000) + QUOTA_TTL_SECONDS
+    return this.store.addQuota(familyPk(familyId), `TEL#${sessionId}`, 1, ttl)
+  }
+
+  async listActivityStats(
+    familyId: FamilyId,
+    key: ActivityKey,
+  ): Promise<Array<{ playerId: PlayerId; value: number; sessions: number }>> {
+    const items = await this.store.query(familyPk(familyId), { prefix: 'STAT#' })
+    return items
+      .filter((item) => item.activityKey === key)
+      .map((item) => ({
+        playerId: item.playerId as PlayerId,
+        value: item.combine === 'sum' ? Number(item.total) : Number(item.best),
+        sessions: Number(item.count),
+      }))
+  }
+
+  private async bumpActivityStat(familyId: FamilyId, session: SessionResult): Promise<void> {
+    const key = activityKey(session.activity)
+    const rules = activityRankRules(key)
+    const value = statValue(session.score)
+    const sk = `STAT#${session.playerId}#${key}`
+    const existing = await this.store.get(familyPk(familyId), sk)
+    const count = Number(existing?.count ?? 0) + 1
+    const total = Number(existing?.total ?? 0) + value
+    const previous = existing ? Number(existing.best) : value
+    const best = rules.better === 'lower' ? Math.min(previous, value) : Math.max(previous, value)
+    await this.store.put({
+      PK: familyPk(familyId),
+      SK: sk,
+      entity: 'stat',
+      playerId: session.playerId,
+      activityKey: key,
+      count,
+      total,
+      best,
+      combine: rules.combine,
+    })
+  }
+
   /** Counts one coach request against the family's daily limit; false once spent. */
   async tryConsumeQuota(familyId: FamilyId, day: string, max: number): Promise<boolean> {
     const ttl = Math.floor(Date.now() / 1000) + QUOTA_TTL_SECONDS
@@ -238,6 +288,25 @@ function jobItem(familyId: FamilyId, job: CoachJob): RepoItem {
 }
 
 /** Items are written only by this repository, so their shape is trusted. */
+function statValue(score: Score): number {
+  switch (score.kind) {
+    case 'reps':
+      return score.reps
+    case 'points':
+      return score.points
+    case 'hold':
+      return score.bestHoldMs
+    case 'time':
+      return score.ms
+    case 'workout':
+      return score.formScore
+    case 'flow':
+      return score.avgMatch
+    case 'match':
+      return score.stars
+  }
+}
+
 function stripKeys<T>(item: RepoItem): T {
   const { PK: _pk, SK: _sk, entity: _entity, ...rest } = item
   return rest as T

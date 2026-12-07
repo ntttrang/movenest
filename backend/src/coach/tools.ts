@@ -19,6 +19,9 @@ export interface MovementStats {
   recording: 'present' | 'missing'
   /** Per-rep depth (min knee angle) and tempo (ms between stand-ups). */
   reps: Array<{ depthDeg: number; tempoMs: number }>
+  activityKey?: string
+  analyzer?: string
+  summary?: string
 }
 
 export type MovementStatsSource = (
@@ -144,7 +147,7 @@ const COACH_TOOLS: CoachTool[] = [
   ),
   defineTool(
     'get_movement_stats',
-    'Squat depth and tempo per rep from a session skeleton recording, when one was uploaded.',
+    'Movement summary for a session recording: squat depth in L, hold sway, jack cadence, or lunge balance.',
     z.object({ sessionId: z.string().min(1) }),
     async ({ sessionId }, ctx) => {
       const session = await ctx.repo.getSession(ctx.familyId, asSessionId(sessionId))

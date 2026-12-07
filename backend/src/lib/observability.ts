@@ -36,6 +36,16 @@ export function recordSessionsSaved(metrics: Metrics, count = 1): void {
   metrics.addMetric('SessionsSaved', MetricUnit.Count, count)
 }
 
+export function recordPlayMix(metrics: Metrics, family: string): void {
+  metrics.addDimension('family', family)
+  metrics.addMetric('PlayMix', MetricUnit.Count, 1)
+}
+
+export function recordClientFps(metrics: Metrics, tier: 'gpu' | 'cpu', fps: number): void {
+  metrics.addDimension('tier', tier)
+  metrics.addMetric('ClientFps', MetricUnit.Count, fps)
+}
+
 export function recordQuotaRejection(metrics: Metrics): void {
   metrics.addMetric('CoachQuotaRejected', MetricUnit.Count, 1)
 }

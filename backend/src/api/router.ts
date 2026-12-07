@@ -7,6 +7,7 @@ import {
   MAX_RECORDING_BYTES,
   activityFromKey,
   activityKey,
+  activityRankRules,
   asFamilyId,
   asJobId,
   asMatchId,
@@ -45,6 +46,8 @@ import { isFamilyRoute, type FamilyRouteKey } from './routes.js'
 
 export interface ApiMetricsSink {
   sessionsSaved?(count: number): void
+  playMix?(family: string): void
+  clientFps?(tier: 'gpu' | 'cpu', fps: number): void
   quotaRejected?(): void
 }
 
@@ -86,6 +89,15 @@ const LeaderboardQuerySchema = z.object({
 })
 
 /** Resolve legacy kind+pose or a catalog ActivityKey into an Activity for ranking. */
+function playFamily(key: string): string {
+  if (key.startsWith('game:')) return 'arcade'
+  if (key.startsWith('party:')) return 'party'
+  if (key.startsWith('workout:')) return 'workout'
+  if (key.startsWith('pose:')) return 'pose'
+  if (key.startsWith('flow:')) return 'flow'
+  return 'exercise'
+}
+
 function resolveLeaderboardActivity(q: {
   activity: string
   pose?: string
@@ -150,7 +162,10 @@ const handlers: Record<FamilyRouteKey, FamilyHandler> = {
         : undefined,
     }
     const saved = await deps.repo.saveSession(familyId, session)
-    if (saved.created) deps.metrics?.sessionsSaved?.(1)
+    if (saved.created) {
+      deps.metrics?.sessionsSaved?.(1)
+      deps.metrics?.playMix?.(playFamily(activityKey(session.activity)))
+    }
     return json(saved.created ? 201 : 200, { session: saved.session })
   },
 
@@ -187,6 +202,34 @@ const handlers: Record<FamilyRouteKey, FamilyHandler> = {
     const q = parseWith(LeaderboardQuerySchema, query)
     const activity = resolveLeaderboardActivity(q)
     const key = activityKey(activity)
+    if (q.period === 'all') {
+      const [stats, players] = await Promise.all([
+        deps.repo.listActivityStats(familyId, key),
+        deps.repo.listPlayers(familyId),
+      ])
+      const byId = new Map(players.map((p) => [p.id, p]))
+      const rules = activityRankRules(key)
+      const sorted = [...stats].sort((a, b) => {
+        const byValue = rules.better === 'lower' ? a.value - b.value : b.value - a.value
+        return byValue || a.playerId.localeCompare(b.playerId)
+      })
+      let lastValue: number | null = null
+      let lastRank = 0
+      const entries = sorted.map((entry, index) => {
+        const rank = lastValue !== null && entry.value === lastValue ? lastRank : index + 1
+        lastValue = entry.value
+        lastRank = rank
+        return {
+          rank,
+          playerId: entry.playerId,
+          value: entry.value,
+          sessions: entry.sessions,
+          name: byId.get(entry.playerId)?.name ?? 'Player',
+          color: byId.get(entry.playerId)?.color ?? PLAYER_COLORS[0],
+        }
+      })
+      return json(200, { activity, activityKey: key, period: q.period, entries })
+    }
     const [sessions, players] = await Promise.all([
       deps.repo.listSessions(familyId, {
         sinceMs: q.period === 'week' ? saigonWeekStartMs(nowMs) : undefined,
@@ -200,6 +243,21 @@ const handlers: Record<FamilyRouteKey, FamilyHandler> = {
       color: byId.get(e.playerId)?.color ?? PLAYER_COLORS[0],
     }))
     return json(200, { activity, activityKey: key, period: q.period, entries })
+  },
+
+  'POST /telemetry': async ({ familyId, body }, deps) => {
+    const input = parseWith(
+      z.object({
+        sessionId: z.string().min(1).max(64),
+        fps: z.number().positive().max(240),
+        tier: z.enum(['gpu', 'cpu']),
+      }),
+      body,
+    )
+    const ok = await deps.repo.tryConsumeBeacon(familyId, input.sessionId)
+    if (!ok) return json(429, { error: 'beacon_sent' })
+    deps.metrics?.clientFps?.(input.tier, input.fps)
+    return json(200, { ok: true })
   },
 
   'POST /matches': async ({ familyId, body }, deps) => {

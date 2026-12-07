@@ -1,7 +1,9 @@
 import {
   POSE_CONNECTIONS,
+  expandSlotPose,
   unpackPose,
   type SkeletonRecording,
+  type SlotRecording,
 } from '@movenest/shared'
 import { drawSkeletons, PLAYER_COLORS } from '../pose/drawSkeleton'
 
@@ -14,7 +16,7 @@ export interface ReplayController {
  */
 export function playSkeletonReplay(
   canvas: HTMLCanvasElement,
-  recording: SkeletonRecording,
+  recording: SkeletonRecording | SlotRecording,
   opts: { width?: number; height?: number; onDone?: () => void } = {},
 ): ReplayController {
   const width = opts.width ?? canvas.width ?? 640
@@ -45,14 +47,15 @@ export function playSkeletonReplay(
       if (candidate.t <= targetT) frame = candidate
       else break
     }
-    const poses = frame.poses.map((flat) =>
-      unpackPose(flat, recording.landmarkCount).map((p) => ({
+    const poses = frame.poses.map((flat) => {
+      const points = recording.v === 2 ? expandSlotPose(recording, flat) : unpackPose(flat, recording.landmarkCount)
+      return points.map((p) => ({
         x: p.x,
         y: p.y,
         z: 0,
         visibility: p.visibility ?? 1,
-      })),
-    )
+      }))
+    })
     drawSkeletons(ctx, width, height, poses, [...POSE_CONNECTIONS], PLAYER_COLORS)
 
     const lastT = recording.frames[recording.frames.length - 1]!.t
@@ -73,7 +76,7 @@ export function playSkeletonReplay(
 }
 
 export function mountReplayModal(root: HTMLElement): {
-  open: (title: string, recording: SkeletonRecording) => void
+  open: (title: string, recording: SkeletonRecording | SlotRecording) => void
   close: () => void
 } {
   let controller: ReplayController | null = null

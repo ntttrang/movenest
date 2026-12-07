@@ -5,10 +5,13 @@ import {
   asPlayerId,
   asSessionId,
   POSE_CONNECTIONS,
+  perSlotRecordings,
+  shouldUploadRecording,
   ulid,
   type Player,
   type SessionResult,
   type SkeletonRecording,
+  type SlotRecording,
 } from '@movenest/shared'
 import {
   CameraError,
@@ -117,7 +120,7 @@ let recordings: RecordingStore = new LocalRecordingStore()
 let config: RuntimeConfig
 let auth: AuthClient
 let authSession: AuthSession | null = null
-let replayModal: { open(title: string, recording: SkeletonRecording): void } | null = null
+let replayModal: { open(title: string, recording: SkeletonRecording | SlotRecording): void } | null = null
 const recordingBuffer = new RecordingBuffer()
 
 let cameraStatus: CameraStatus = 'idle'
@@ -639,11 +642,15 @@ async function persistSessionSnapshot(opts?: { keepalive?: boolean }): Promise<v
   const run = async () => {
     try {
       await Promise.all(
-        records.map(async (record) => {
+        records.map(async (record, i) => {
           await store.save(record, { keepalive: opts?.keepalive })
-          if (snapshot && !opts?.keepalive) {
+          const key = activityKey(record.activity)
+          const gamesOptIn =
+            typeof localStorage !== 'undefined' && localStorage.getItem('movenest.recordGames') === '1'
+          if (snapshot && !opts?.keepalive && shouldUploadRecording(key, gamesOptIn)) {
             try {
-              await recordings.save(record.id, snapshot)
+              const slotRecording = perSlotRecordings(snapshot, key)[i]
+              await recordings.save(record.id, slotRecording ?? snapshot)
             } catch (err) {
               console.warn('recording save failed', err)
             }

@@ -14,6 +14,28 @@ function repo() {
   return new FamilyRepository(new InMemoryDocumentStore())
 }
 
+describe('activity stats', () => {
+  it('keeps an all-time total past the 1000-session scan cap', async () => {
+    const r = repo()
+    for (let i = 0; i < 1001; i++) {
+      await r.saveSession(A, session('p1', T0 + i, { kind: 'reps', reps: 1 }))
+    }
+    await r.saveSession(A, session('p2', T0 + 2000, { kind: 'reps', reps: 5 }))
+    const stats = await r.listActivityStats(A, 'exercise:squat')
+    const p1 = stats.find((row) => row.playerId === asPlayerId('p1'))
+    expect(p1?.sessions).toBe(1001)
+    expect(p1?.value).toBe(1001)
+    expect(stats.find((row) => row.playerId === asPlayerId('p2'))?.value).toBe(5)
+  })
+
+  it('allows one beacon per session', async () => {
+    const r = repo()
+    expect(await r.tryConsumeBeacon(A, 'sess-1')).toBe(true)
+    expect(await r.tryConsumeBeacon(A, 'sess-1')).toBe(false)
+    expect(await r.tryConsumeBeacon(A, 'sess-2')).toBe(true)
+  })
+})
+
 describe('FamilyRepository sessions', () => {
   it('keeps the first write when a session id is saved twice', async () => {
     const r = repo()

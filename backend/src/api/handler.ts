@@ -8,6 +8,8 @@ import {
   bindRequestContext,
   createApiLogger,
   createApiMetrics,
+  recordClientFps,
+  recordPlayMix,
   recordQuotaRejection,
   recordSessionsSaved,
 } from '../lib/observability.js'
@@ -70,6 +72,8 @@ const route = createApiHandler({
   now: Date.now,
   metrics: {
     sessionsSaved: (count) => recordSessionsSaved(metrics, count),
+    playMix: (family) => recordPlayMix(metrics, family),
+    clientFps: (tier, fps) => recordClientFps(metrics, tier, fps),
     quotaRejected: () => recordQuotaRejection(metrics),
   },
 })
