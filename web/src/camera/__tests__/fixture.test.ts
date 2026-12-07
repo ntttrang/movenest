@@ -30,7 +30,7 @@ describe('fixture recordings', () => {
   it('samples squat-loop poses without MediaPipe', () => {
     const player = createFixturePlayer('squat')
     const a = player.posesAt(0)
-    const b = player.posesAt(500)
+    const b = player.posesAt(4000)
     expect(a).toHaveLength(1)
     expect(a[0]).toHaveLength(33)
     expect(b[0]).toHaveLength(33)

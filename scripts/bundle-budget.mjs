@@ -9,6 +9,8 @@
  * - entry (index-*.js): 55 kB gzip (roadmap §3.7). Pre-change ~94 kB with
  *   catalog; lazy activities + dynamic vision + zod/amplify chunks bring the
  *   entry file under the 55 kB gate (~25 kB gzip observed).
+ * - first load (entry + every statically imported chunk, e.g. zod): 55 kB gzip,
+ *   and it must not pull in the vision or amplify chunks.
  * - auth/amplify chunk: must exist separately (not counted in entry).
  */
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
@@ -26,7 +28,25 @@ const BUDGET = {
   // Roadmap §3.7 / PR 2.4 acceptance: entry ≤ 55 kB gzip.
   // Lazy activities + dynamic vision + zod/amplify manualChunks land ~25 kB.
   entryGzipKb: 55,
+  firstLoadGzipKb: 55,
   requireAuthChunk: true,
+}
+
+/** Chunks that must stay out of the first-load graph (loaded on demand). */
+const LAZY_ONLY = [/^vision-/, /^amplify-/, /^activity-/, /Activity-/]
+
+/** Files the browser fetches before first paint: entry plus its static import closure. */
+function firstLoadFiles(manifest) {
+  const entry = Object.values(manifest).find((e) => e && e.isEntry)
+  if (!entry) return null
+  const seen = new Set()
+  const visit = (chunk) => {
+    if (!chunk || seen.has(chunk.file)) return
+    seen.add(chunk.file)
+    for (const key of chunk.imports ?? []) visit(manifest[key])
+  }
+  visit(entry)
+  return [...seen].map((f) => f.replace(/^assets\//, ''))
 }
 
 function gzipKb(buf) {
@@ -89,6 +109,27 @@ function main() {
     fail(
       `entry gzip ${entry.gzipKb.toFixed(2)} kB exceeds budget ${BUDGET.entryGzipKb} kB`,
     )
+  }
+
+  if (existsSync(manifestPath)) {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    const files = firstLoadFiles(manifest)
+    if (files) {
+      const byName = new Map(rows.map((r) => [r.name, r]))
+      const total = files.reduce((sum, f) => sum + (byName.get(f)?.gzipKb ?? 0), 0)
+      console.log(
+        `[bundle-budget] first load (${files.join(', ')}): ${total.toFixed(2)} kB gzip (budget ≤ ${BUDGET.firstLoadGzipKb} kB)`,
+      )
+      const eager = files.filter((f) => LAZY_ONLY.some((re) => re.test(f)))
+      if (eager.length) {
+        fail(`lazy chunk(s) in the first-load graph: ${eager.join(', ')}`)
+      }
+      if (total > BUDGET.firstLoadGzipKb) {
+        fail(
+          `first-load gzip ${total.toFixed(2)} kB exceeds budget ${BUDGET.firstLoadGzipKb} kB`,
+        )
+      }
+    }
   }
 
   if (BUDGET.requireAuthChunk) {

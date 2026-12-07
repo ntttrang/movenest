@@ -26,10 +26,14 @@ function interpolatePose(
   })
 }
 
-/** One standing → bottom → standing cycle (~2 s at 30 fps). */
+/**
+ * A still standing lead-in (so the squat counter can calibrate its baseline),
+ * then standing → bottom → standing cycles (~2 s each at 30 fps).
+ */
 export function buildSquatLoopRecording(
   cycles = 4,
   fps = 30,
+  leadInMs = 3000,
 ): SkeletonRecording {
   const stand = standingPose()
   const bottom = squatBottomPose()
@@ -37,8 +41,12 @@ export function buildSquatLoopRecording(
   const frames: SkeletonRecording['frames'] = []
   const frameMs = 1000 / fps
 
+  for (let t = 0; t < leadInMs; t += frameMs) {
+    frames.push({ t: Math.round(t), poses: [packPose(stand)] })
+  }
+
   for (let c = 0; c < cycles; c++) {
-    const base = c * cycleMs
+    const base = leadInMs + c * cycleMs
     for (let t = 0; t <= cycleMs; t += frameMs) {
       const phase = t / cycleMs
       // Down for first half, up for second.

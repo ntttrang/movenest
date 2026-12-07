@@ -31,3 +31,7 @@ web/public/vendor/mediapipe/
 *.njsproj
 *.sln
 *.sw?
+
+# Playwright
+web/test-results/
+web/playwright-report/
