@@ -136,11 +136,17 @@ function baseStanding(opts: SkeletonOpts = {}): LandmarkPoint[] {
   const sh = opts.shoulderHalf ?? DEFAULTS.shoulderHalf
   const hh = opts.hipHalf ?? DEFAULTS.hipHalf
   const shoulderY = hipY - L
-  const pose = blankPose(1)
+  // Unset landmarks stay at (0,0) with visibility 0 so drawers skip them
+  // (blankPose(1) drew spokes from the canvas origin to wrists/shoulders).
+  const pose = blankPose(0)
 
   pose[SkeletonLM.NOSE] = lm(cx, shoulderY - 0.1, 1)
+  pose[SkeletonLM.LEFT_EYE] = lm(cx - 0.02, shoulderY - 0.11, 1)
+  pose[SkeletonLM.RIGHT_EYE] = lm(cx + 0.02, shoulderY - 0.11, 1)
   pose[SkeletonLM.LEFT_EAR] = lm(cx - 0.04, shoulderY - 0.1, 1)
   pose[SkeletonLM.RIGHT_EAR] = lm(cx + 0.04, shoulderY - 0.1, 1)
+  pose[SkeletonLM.MOUTH_LEFT] = lm(cx - 0.015, shoulderY - 0.06, 1)
+  pose[SkeletonLM.MOUTH_RIGHT] = lm(cx + 0.015, shoulderY - 0.06, 1)
   setPair(pose, SkeletonLM.LEFT_SHOULDER, SkeletonLM.RIGHT_SHOULDER, cx, shoulderY, sh)
   setPair(pose, SkeletonLM.LEFT_ELBOW, SkeletonLM.RIGHT_ELBOW, cx, shoulderY + L * 0.45, sh + 0.02)
   setPair(pose, SkeletonLM.LEFT_WRIST, SkeletonLM.RIGHT_WRIST, cx, shoulderY + L * 0.9, sh + 0.03)
