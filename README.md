@@ -1,0 +1,98 @@
+# MoveNest
+
+**Your body is the controller.**
+
+MoveNest is a browser app where a family plays games and works out by moving in front of a laptop webcam. There's nothing to install and no controller. Pose tracking runs entirely in the browser with MediaPipe, so camera frames never leave the device.
+
+It is a slim take on the idea behind Fire Motion, built as a portfolio project to show hands-on **AWS serverless** and **Amazon Bedrock GenAI** engineering on top of a real-time computer-vision front end.
+
+## Status
+
+| Day | Scope | State |
+| --- | --- | --- |
+| 1 | Webcam + MediaPipe pose (2 people), skeleton overlay, FPS, squat counter with smoothing + hysteresis, local session storage, unit tests | Done |
+| 2–5 | AWS backend (CDK, Cognito, API Gateway, Lambda, DynamoDB, S3, CloudFront), Bedrock AI coach, minigame, yoga, leaderboard, CI/CD via OIDC | Planned in [PLAN.md](./PLAN.md) |
+
+## Run it locally
+
+Requires Node.js 20.19+ or 22.12+ (Vite 8) and a desktop browser with a webcam (Chrome or Edge recommended).
+
+```bash
+npm install
+npm run dev      # http://localhost:5173
+npm test         # Vitest unit tests
+npm run build    # type-check + production build into dist/
+```
+
+Click **Start camera** and allow access. Stand back far enough that hips, knees and ankles are visible; up to two people are tracked, each with their own color and rep counter. **Try demo pose** runs the pipeline on a bundled photo when no webcam is available. **Reset reps** saves the current session and starts a new one.
+
+Camera access needs a secure context: `localhost` works for development, and any deployed copy must be served over HTTPS.
+
+## How it works (day 1)
+
+```
+src/
+  camera/webcam.ts           getUserMedia with mapped permission/busy/missing errors; demo stream from an image
+  pose/landmarker.ts         MediaPipe Pose Landmarker (lite model, VIDEO mode, numPoses = 2)
+  pose/drawSkeleton.ts       per-player skeleton on a canvas aligned with the mirrored video
+  logic/angles.ts            pure: joint angle, EMA smoothing, knee angle from hip-knee-ankle
+  logic/squatCounter.ts      pure: rep state machine (standing ↔ down) with hysteresis
+  storage/                   SessionStore interface + localStorage and in-memory implementations
+  ui/render.ts               large-type HUD: rep count, "Go lower" / "Good rep!" cues, status
+  main.ts                    wiring: camera → pose → counters → HUD → SessionStore
+```
+
+- **Squat detection.** The knee angle is the hip–knee–ankle angle, averaged over the sides whose landmarks are visible, then smoothed with an exponential moving average. A rep starts when the smoothed angle drops below 100° and counts when it rises back above 155°. The gap between the two thresholds stops jitter from double counting.
+- **Pure logic first.** Angle math and the rep state machine have no DOM or MediaPipe dependency and are covered by Vitest.
+- **Storage seam.** Sessions go through `SessionStore` (`save`, `list`, `get`, `clear`). Today it is backed by localStorage; the plan swaps in an API-backed store without touching the game code.
+
+## Target architecture (days 2–5)
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    Cam[Webcam] --> MP["MediaPipe Pose<br/>on-device"]
+    MP --> Acts["Activities<br/>squat · targets · yoga"]
+    Acts --> Store[SessionStore]
+  end
+  Browser -->|HTTPS| CF[CloudFront] --> Web[(S3 web bucket)]
+  Browser -->|sign in| Cog[Cognito]
+  Store -->|JWT| API[API Gateway HTTP API]
+  API --> Fn[Lambda api]
+  Fn --> DDB[(DynamoDB)]
+  Fn -->|presigned PUT| Rec[("S3 recordings<br/>landmarks only")]
+  Fn -->|async| W[Lambda coachWorker]
+  W -->|Converse + tools| BR[Amazon Bedrock]
+  W --> DDB
+  GH[GitHub Actions] -->|OIDC| CDK[AWS CDK deploy]
+```
+
+Key decisions, each with its reasoning and rejected alternatives in [PLAN.md](./PLAN.md):
+
+- **AWS CDK (TypeScript)** for all infrastructure, so every IAM policy and resource is reviewable code.
+- **Pose inference stays in the browser.** Only sessions, scores, landmark recordings and coach requests reach AWS.
+- **Bedrock AI coach** as an async job: a hand-written Converse tool-use loop over the family's session history returns a structured report and weekly plan, checked by schema, groundedness and safety evals.
+- **Plan Lab** (stretch): generate three alternative weekly plans, verify them with deterministic checks, and let an evaluator model rank them against the player's history.
+- **Guardrails**: Cognito JWT auth, API throttling, a per-family coach quota, Lambda reserved concurrency, an AWS Budgets alert, and least-privilege IAM.
+- **CI/CD**: GitHub Actions deploys through OIDC, so no long-lived AWS keys are stored.
+
+## Roadmap
+
+Full phase plan, with dependency graph, pass/fail checks, cut-lines and cost estimate: **[PLAN.md](./PLAN.md)**.
+
+- **Day 2** – CDK foundation: S3 + CloudFront hosting, Budgets alert, GitHub OIDC deploy role; CI/CD; Cognito + HTTP API + Lambda + DynamoDB with an API-backed `SessionStore`.
+- **Day 3** – Bedrock AI coach (tool use, structured output, async jobs, quota) with an eval harness; family leaderboard and history.
+- **Day 4** – Activity registry, Touch Targets minigame, three yoga poses scored by joint angles; CloudWatch dashboard and alarms; skeleton recordings to S3.
+- **Day 5** – Plan Lab if on schedule, the portfolio package (README showcase, ADRs, diagrams, 2–3 min demo video, LinkedIn post) and buffer.
+
+## Known limitations (day 1)
+
+- Verified in a cloud VM with a still photo, both through demo mode and through Chrome's fake camera. It has not yet been tested with a real webcam and a person squatting; rep counting is covered by unit tests only.
+- Frame rate in the VM was 2–4 FPS on software WebGL; real laptops with GPU acceleration should be much faster, but this is unmeasured.
+- Multi-person identity is by detection order, so players can swap counters if they cross paths.
+- The MediaPipe WASM runtime and model load from public CDNs (jsDelivr, Google Cloud Storage) at startup.
+- `public/sample-pose.jpg` comes from MediaPipe's public test assets; confirm its license before a public launch or replace it.
+
+## License
+
+[MIT](./LICENSE)
