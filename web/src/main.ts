@@ -1,5 +1,11 @@
 import './style.css'
 import {
+  asPlayerId,
+  asSessionId,
+  ulid,
+  type SessionResult,
+} from '@movenest/shared'
+import {
   CameraError,
   createImageDemoStream,
   requestWebcam,
@@ -15,9 +21,9 @@ import {
 import { drawSkeletons } from './pose/drawSkeleton'
 import { createPoseTracker, type PoseTracker } from './pose/landmarker'
 import {
-  LocalStorageSessionStore,
-  type LandmarkSample,
-  type SessionRecord,
+  LocalSessionStore,
+  loadRuntimeConfig,
+  type SessionStore,
 } from './storage'
 import {
   mountShell,
@@ -27,10 +33,9 @@ import {
 } from './ui/render'
 
 const MAX_PLAYERS = 2
-const SAMPLE_INTERVAL_MS = 500
 const DEMO_IMAGE = '/sample-pose.jpg'
 
-const store = new LocalStorageSessionStore()
+let store: SessionStore = new LocalSessionStore()
 
 let cameraStatus: CameraStatus = 'idle'
 let mediaStream: MediaStream | null = null
@@ -48,9 +53,8 @@ let playerStates: SquatCounterState[] = [
   createSquatCounterState(),
 ]
 let sessionStartedAt: string | null = null
-let sessionSamples: LandmarkSample[] = []
-let lastSampleAt = 0
 let activePlayerCount = 0
+let cloudReady = false
 
 function $(id: string): HTMLElement {
   const el = document.getElementById(id)
@@ -67,6 +71,10 @@ function syncHud(): void {
   const visible = playerStates.slice(0, Math.max(1, activePlayerCount))
   renderPlayers($('player-cards'), playersFromStates(visible))
   ;($('btn-reset') as HTMLButtonElement).disabled = cameraStatus !== 'ready'
+  const mode = $('mode-badge')
+  if (mode) {
+    mode.textContent = cloudReady ? 'Cloud ready (guest until sign-in)' : 'Guest · local only'
+  }
 }
 
 function updateStatus(status: CameraStatus, detail?: string): void {
@@ -100,14 +108,13 @@ async function persistSessionSnapshot(): Promise<void> {
     const reps = playerStates[i]?.reps ?? 0
     if (reps === 0 && activePlayerCount === 0) continue
     if (i >= Math.max(activePlayerCount, 1) && reps === 0) continue
-    const record: SessionRecord = {
-      id: crypto.randomUUID(),
-      player: `player-${i + 1}`,
-      exercise: 'squat',
-      reps,
+    const record: SessionResult = {
+      id: asSessionId(ulid()),
+      playerId: asPlayerId(`player-${i + 1}`),
+      activity: { kind: 'squat' },
+      score: { kind: 'reps', reps },
       startedAt: sessionStartedAt,
       endedAt,
-      landmarksSample: sessionSamples.length ? sessionSamples : undefined,
     }
     saves.push(store.save(record))
   }
@@ -120,8 +127,6 @@ function resetPlayers(save = false): void {
   }
   playerStates = [resetSquatCounter(), resetSquatCounter()]
   sessionStartedAt = new Date().toISOString()
-  sessionSamples = []
-  lastSampleAt = 0
   syncHud()
 }
 
@@ -136,7 +141,6 @@ function onFrame(now: number): void {
   lastVideoTime = video.currentTime
   resizeOverlay()
 
-  // Monotonic timestamps required by MediaPipe VIDEO mode.
   const timestampMs = Math.max(now, lastTs + 1)
   lastTs = timestampMs
 
@@ -153,27 +157,6 @@ function onFrame(now: number): void {
       landmarks,
       timestampMs,
     )
-  }
-
-  if (
-    poses.length > 0 &&
-    timestampMs - lastSampleAt >= SAMPLE_INTERVAL_MS &&
-    sessionSamples.length < 120
-  ) {
-    sessionSamples.push({
-      t: sessionStartedAt
-        ? timestampMs - Date.parse(sessionStartedAt)
-        : timestampMs,
-      poses: poses.map((pose) =>
-        pose.map((lm) => ({
-          x: lm.x,
-          y: lm.y,
-          z: lm.z,
-          visibility: lm.visibility,
-        })),
-      ),
-    })
-    lastSampleAt = timestampMs
   }
 
   fpsFrames += 1
@@ -204,7 +187,6 @@ async function bindStream(
 
   await ensureTracker()
   sessionStartedAt = new Date().toISOString()
-  sessionSamples = []
   lastVideoTime = -1
   lastTs = 0
   updateStatus('ready')
@@ -224,8 +206,7 @@ async function startCamera(): Promise<void> {
     playerStates = [resetSquatCounter(), resetSquatCounter()]
     await bindStream(stream)
   } catch (err) {
-    const status =
-      err instanceof CameraError ? err.status : ('error' as const)
+    const status = err instanceof CameraError ? err.status : ('error' as const)
     const message = err instanceof Error ? err.message : 'Camera failed'
     updateStatus(status, message)
   } finally {
@@ -248,10 +229,44 @@ async function startDemo(): Promise<void> {
   }
 }
 
-function boot(): void {
+async function boot(): Promise<void> {
   const root = document.querySelector<HTMLElement>('#app')
   if (!root) throw new Error('#app missing')
   mountShell(root)
+
+  const config = await loadRuntimeConfig()
+  cloudReady = Boolean(config.apiBaseUrl)
+  // Guest mode always starts with LocalSessionStore.
+  // ApiSessionStore is swapped in after Cognito sign-in (auth module).
+  store = new LocalSessionStore()
+
+  const authPanel = $('auth-panel')
+  authPanel.hidden = false
+  const authHint = $('auth-hint')
+  authHint.textContent = cloudReady
+    ? (config.demoFamilyHint ?? 'Sign in to sync sessions to AWS.')
+    : 'Local guest mode. After AWS deploy, /config.json enables cloud sign-in (docs/SETUP-AWS.md).'
+  const authStatus = $('auth-status')
+  const setAuthStatus = (msg: string) => {
+    authStatus.textContent = msg
+  }
+  $('auth-form').addEventListener('submit', (e) => {
+    e.preventDefault()
+    setAuthStatus(
+      cloudReady
+        ? 'Cognito adapter not linked in this build yet — use the AWS console smoke steps in docs/SETUP-AWS.md, or wait for the Amplify Auth wiring PR.'
+        : 'Cloud auth is not configured. Deploy the backend first.',
+    )
+  })
+  $('btn-signup').addEventListener('click', () => {
+    setAuthStatus('Sign-up uses Cognito after deploy. See docs/SETUP-AWS.md.')
+  })
+  $('btn-demo-login').addEventListener('click', () => {
+    setAuthStatus(
+      'Demo family credentials live in SSM /movenest/demo-family after deploy — never in git.',
+    )
+  })
+
   updateStatus('idle')
   syncHud()
 
@@ -268,4 +283,4 @@ function boot(): void {
   })
 }
 
-boot()
+void boot()

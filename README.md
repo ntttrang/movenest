@@ -15,14 +15,19 @@ It is a slim take on the idea behind Fire Motion, built as a portfolio project t
 
 ## Run it locally
 
-Requires Node.js 20.19+ or 22.12+ (Vite 8) and a desktop browser with a webcam (Chrome or Edge recommended).
+Requires Node.js 20.19+ or 22.12+ and a desktop browser with a webcam (Chrome or Edge recommended).
 
 ```bash
 npm install
-npm run dev      # http://localhost:5173
-npm test         # Vitest unit tests
-npm run build    # type-check + production build into dist/
+npm run build -w @movenest/shared
+npm run dev          # http://localhost:5173 (guest / local storage)
+npm test             # shared + web + backend unit tests
+npm run build        # shared, web, backend
+npm run synth        # CDK synth (no AWS credentials required)
+npm run eval:coach   # coach eval harness against a mocked Bedrock client
 ```
+
+AWS account setup (Identity Center, Bedrock Haiku 4.5, CDK bootstrap, OIDC deploy, demo family): **[docs/SETUP-AWS.md](./docs/SETUP-AWS.md)**.
 
 Click **Start camera** and allow access. Stand back far enough that hips, knees and ankles are visible; up to two people are tracked, each with their own color and rep counter. **Try demo pose** runs the pipeline on a bundled photo when no webcam is available. **Reset reps** saves the current session and starts a new one.
 

@@ -51,9 +51,25 @@ export function mountShell(root: HTMLElement): void {
           <p class="tagline">Your body is the controller</p>
         </div>
         <div class="top-meta">
+          <span id="mode-badge" class="mode-badge">Guest · local only</span>
           <span id="fps" class="fps" aria-live="polite">FPS —</span>
         </div>
       </header>
+      <section id="auth-panel" class="auth-panel" hidden>
+        <p class="auth-title">Family sign-in</p>
+        <p id="auth-hint" class="auth-hint"></p>
+        <form id="auth-form" class="auth-form">
+          <label>Email <input id="auth-email" type="email" autocomplete="username" required /></label>
+          <label>Password <input id="auth-password" type="password" autocomplete="current-password" required minlength="8" /></label>
+          <div class="auth-actions">
+            <button type="submit" class="btn primary" id="btn-signin">Sign in</button>
+            <button type="button" class="btn ghost" id="btn-signup">Sign up</button>
+            <button type="button" class="btn ghost" id="btn-demo-login">Demo family</button>
+            <button type="button" class="btn ghost" id="btn-signout" hidden>Sign out</button>
+          </div>
+        </form>
+        <p id="auth-status" class="auth-status" role="status"></p>
+      </section>
 
       <main class="layout">
         <section class="stage-wrap">

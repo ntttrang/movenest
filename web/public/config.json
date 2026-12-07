@@ -1,0 +1,7 @@
+{
+  "apiBaseUrl": "",
+  "region": "ap-southeast-1",
+  "userPoolId": "",
+  "userPoolClientId": "",
+  "demoFamilyHint": "Demo login is available after AWS deploy. See docs/SETUP-AWS.md."
+}

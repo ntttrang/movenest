@@ -1,0 +1,9 @@
+{
+  "app": "npx tsx bin/app.ts",
+  "context": {
+    "budgetEmail": "owner@example.com",
+    "githubOwner": "ntttrang",
+    "githubRepo": "movenest",
+    "@aws-cdk/aws-s3:serverAccessLogsUseBucketPolicy": true
+  }
+}
