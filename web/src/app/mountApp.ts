@@ -1,0 +1,96 @@
+import { listenHash, navigate, parseHash, type AppRoute } from '../router/hash'
+import { choiceFromPlayKey, playKeyFromChoice } from '../home/catalogCards'
+import type { ActivityChoice } from '../activities/manifest'
+import { parseFixtureCameraParam } from '../camera/fixture'
+
+export type ViewKind = 'home' | 'family' | 'coach' | 'play'
+
+export interface AppFrame {
+  root: HTMLElement
+  homeRoot: HTMLElement
+  playRoot: HTMLElement
+  setView: (kind: ViewKind) => void
+  destroy: () => void
+}
+
+/** Top-level frame: home/family/coach vs play roots. Keeps shell out of main.ts. */
+export function mountAppFrame(host: HTMLElement): AppFrame {
+  host.innerHTML = `
+    <div class="app route-home" id="app-frame">
+      <div id="home-root"></div>
+      <div id="play-root" hidden></div>
+    </div>
+  `
+  const root = host.querySelector('#app-frame') as HTMLElement
+  const homeRoot = host.querySelector('#home-root') as HTMLElement
+  const playRoot = host.querySelector('#play-root') as HTMLElement
+
+  const setView = (kind: ViewKind) => {
+    root.classList.remove('route-home', 'route-family', 'route-coach', 'route-play')
+    root.classList.add(`route-${kind}`)
+    const showHome = kind !== 'play'
+    homeRoot.hidden = !showHome
+    playRoot.hidden = kind !== 'play'
+    document.body.classList.toggle('play-compact', kind === 'play')
+  }
+
+  return {
+    root,
+    homeRoot,
+    playRoot,
+    setView,
+    destroy: () => {
+      host.innerHTML = ''
+      document.body.classList.remove('play-compact')
+    },
+  }
+}
+
+/**
+ * Resolve the initial route. Fixture / camera query forces play so deep links
+ * and e2e keep working without a hash.
+ */
+export function initialRoute(
+  hash = location.hash,
+  search = location.search,
+): AppRoute {
+  const fixture = parseFixtureCameraParam(search)
+  const parsed = parseHash(hash)
+  if (fixture || new URLSearchParams(search).has('forcePlay')) {
+    if (parsed.name === 'play') return parsed
+    return { name: 'play', key: 'exercise:squat' }
+  }
+  return parsed
+}
+
+export function viewKindForRoute(route: AppRoute): ViewKind {
+  if (route.name === 'family') return 'family'
+  if (route.name === 'coach') return 'coach'
+  if (route.name === 'play' || route.name === 'party' || route.name === 'gym' || route.name === 'yoga') {
+    return 'play'
+  }
+  return 'home'
+}
+
+export function activityFromRoute(route: AppRoute): ActivityChoice {
+  if (route.name === 'play') {
+    return choiceFromPlayKey(route.key) ?? { id: 'squat' }
+  }
+  if (route.name === 'yoga') {
+    const pose = route.sessionId
+    if (pose === 'tree' || pose === 'warrior2' || pose === 'chair') {
+      return { id: 'yoga', pose }
+    }
+  }
+  return { id: 'squat' }
+}
+
+export function ensurePlayHash(choice: ActivityChoice): void {
+  const key = playKeyFromChoice(choice)
+  const route = parseHash(location.hash)
+  if (route.name !== 'play' || route.key !== key) {
+    navigate({ name: 'play', key })
+  }
+}
+
+export { listenHash, navigate, parseHash }

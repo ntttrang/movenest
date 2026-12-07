@@ -1,23 +1,98 @@
 import { test, expect, type Page } from '@playwright/test'
 
 /**
- * Smoke: fixture-camera flows are deterministic (no MediaPipe); the single
- * demo-pose test proves the self-hosted WASM + model load and a skeleton draws.
+ * Smoke: home carousel + fixture-camera play flows. Fixture mode is
+ * deterministic (no MediaPipe); demo-pose proves self-hosted WASM loads.
  */
 
 const repsText = (page: Page) => page.locator('#player-cards .player-reps').first().textContent()
 
+async function waitForHome(page: Page) {
+  await expect(page.getByRole('listbox', { name: 'Games' })).toBeVisible({ timeout: 15_000 })
+  await expect(page.locator('.home-card').first()).toBeVisible()
+}
+
 test.describe('MoveNest smoke', () => {
-  test('home shell renders', async ({ page }) => {
-    await page.goto('/')
-    await expect(page.locator('.brand')).toHaveText('MoveNest')
-    await expect(page.getByRole('button', { name: 'Try demo pose' })).toBeVisible()
-    await expect(page.locator('#overlay')).toBeVisible()
+  test('carousel home renders Games and Workouts', async ({ page }) => {
+    await page.goto('/#/')
+    await waitForHome(page)
+    await expect(page.locator('.brand').first()).toHaveText('MoveNest')
+    await expect(page.getByRole('listbox', { name: 'Workouts' })).toBeVisible()
+    await expect(page.getByRole('option', { name: /Touch Targets/i }).first()).toBeVisible()
+    // Nest Party is locked; Touch Targets is playable.
+    await expect(page.getByRole('option', { name: /Nest Party/i }).first()).toHaveClass(/is-locked/)
+    await page.keyboard.press('ArrowRight')
+    await expect(page.getByRole('option', { name: /Touch Targets/i }).first()).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+  })
+
+  test('keyboard select opens a playable card', async ({ page }) => {
+    await page.goto('/#/')
+    await waitForHome(page)
+    // Games[0] is Nest Party (locked); move to Touch Targets (index 1).
+    await page.keyboard.press('ArrowRight')
+    await expect(page.getByRole('option', { name: /Touch Targets/i }).first()).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(/#\/play\/game%3Atouch-targets|#\/play\/game:touch-targets/)
+    await expect(page.getByRole('button', { name: 'Try demo pose' })).toBeVisible({
+      timeout: 15_000,
+    })
+  })
+
+  test('hand-hover dwell selects a playable card', async ({ page }) => {
+    await page.goto('/#/')
+    await waitForHome(page)
+    // Drive InputRouter dwell via the home test hook (fixture-mode stand-in).
+    await page.evaluate(async () => {
+      const home = (
+        window as unknown as {
+          __movenestHome?: {
+            tickHands: (now: number, hands: Array<{ x: number; y: number }>) => void
+          }
+        }
+      ).__movenestHome
+      if (!home) throw new Error('__movenestHome missing')
+      const shell = document.querySelector('#home-shell')
+      const card = document.querySelector<HTMLElement>('[data-card-key="game:touch-targets"]')
+      if (!shell || !card) throw new Error('home card missing')
+      const shellBox = shell.getBoundingClientRect()
+      const r = card.getBoundingClientRect()
+      const hand = {
+        x: (r.left + r.width / 2 - shellBox.left) / shellBox.width,
+        y: (r.top + r.height / 2 - shellBox.top) / shellBox.height,
+      }
+      const t0 = performance.now()
+      for (let t = 0; t <= 1400; t += 100) {
+        home.tickHands(t0 + t, [hand])
+        await new Promise((r) => setTimeout(r, 16))
+      }
+    })
+    await expect(page).toHaveURL(/#\/play\/game%3Atouch-targets|#\/play\/game:touch-targets/, {
+      timeout: 10_000,
+    })
+  })
+
+  test('home carousel has listbox semantics (a11y smoke)', async ({ page }) => {
+    await page.goto('/#/')
+    await waitForHome(page)
+    const games = page.getByRole('listbox', { name: 'Games' })
+    await expect(games).toHaveAttribute('aria-activedescendant', /games-card-/)
+    const options = games.getByRole('option')
+    await expect(options.first()).toHaveAttribute('aria-selected', 'true')
+    await expect(options.nth(1)).toHaveAttribute('aria-selected', 'false')
+    // Focused card is the only tab stop in the track.
+    await expect(options.first()).toHaveAttribute('tabindex', '0')
+    await expect(options.nth(1)).toHaveAttribute('tabindex', '-1')
   })
 
   test('fixture camera counts squat reps', async ({ page }) => {
     await page.goto('/?camera=fixture:squat&timeScale=2')
-    await expect(page.locator('#mode-badge')).toContainText(/Fixture/i)
+    await expect(page.locator('#mode-badge')).toContainText(/Fixture/i, { timeout: 15_000 })
     await expect
       .poll(async () => Number(await repsText(page)), { timeout: 30_000 })
       .toBeGreaterThanOrEqual(2)
@@ -25,6 +100,7 @@ test.describe('MoveNest smoke', () => {
 
   test('round summary, activity switch and a single saved session', async ({ page }) => {
     await page.goto('/?camera=fixture:standing&timeScale=16')
+    await expect(page.locator('#mode-badge')).toContainText(/Fixture/i, { timeout: 15_000 })
     await page.keyboard.press('2')
     await expect(page.locator('#round-summary')).toBeVisible({ timeout: 30_000 })
     await expect(page.locator('#history li')).toHaveCount(1)
@@ -38,7 +114,10 @@ test.describe('MoveNest smoke', () => {
   test('Try demo pose loads self-hosted MediaPipe and draws a skeleton', async ({ page }) => {
     const requested: string[] = []
     page.on('request', (r) => requested.push(r.url()))
-    await page.goto('/')
+    await page.goto('/#/play/exercise:squat')
+    await expect(page.getByRole('button', { name: 'Try demo pose' })).toBeVisible({
+      timeout: 15_000,
+    })
     await page.getByRole('button', { name: 'Try demo pose' }).click()
     await expect(page.locator('#player-cards .player-angle').first()).toContainText('Depth', {
       timeout: 90_000,
@@ -46,5 +125,22 @@ test.describe('MoveNest smoke', () => {
     expect(requested.some((u) => u.includes('/vendor/mediapipe/pose_landmarker_lite.task'))).toBe(true)
     expect(requested.some((u) => u.includes('/vendor/mediapipe/wasm/'))).toBe(true)
     expect(requested.filter((u) => /jsdelivr|storage\.googleapis\.com\/mediapipe/.test(u))).toEqual([])
+  })
+
+  test('family route shows leaderboard panel', async ({ page }) => {
+    await page.goto('/#/family')
+    await expect(page.getByRole('heading', { name: 'Leaderboard' })).toBeVisible({
+      timeout: 15_000,
+    })
+    await expect(page.getByRole('heading', { name: 'Session history' })).toBeVisible()
+  })
+
+  test('coach route shows AI coach panel', async ({ page }) => {
+    await page.goto('/#/coach')
+    await expect(page.getByRole('heading', { name: 'AI Coach' })).toBeVisible({
+      timeout: 15_000,
+    })
+    await expect(page.getByRole('button', { name: 'Get report' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Demo family' })).toBeVisible()
   })
 })

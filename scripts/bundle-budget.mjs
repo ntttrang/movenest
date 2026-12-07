@@ -33,7 +33,15 @@ const BUDGET = {
 }
 
 /** Chunks that must stay out of the first-load graph (loaded on demand). */
-const LAZY_ONLY = [/^vision-/, /^amplify-/, /^activity-/, /Activity-/]
+const LAZY_ONLY = [
+  /^vision-/,
+  /^amplify-/,
+  /^activity-/,
+  /Activity-/,
+  /mountHome/,
+  /home-/,
+  /art-/,
+]
 
 /** Files the browser fetches before first paint: entry plus its static import closure. */
 function firstLoadFiles(manifest) {

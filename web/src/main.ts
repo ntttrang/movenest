@@ -1,6 +1,7 @@
 import './style.css'
 import {
   ACTIVITY_CATALOG,
+  ACTIVITY_KEYS,
   activityKey,
   asPlayerId,
   asSessionId,
@@ -44,6 +45,17 @@ import {
   type ActivityChoice,
 } from './activities/registry'
 import type { ActivityModule } from './activities/types'
+import {
+  activityFromRoute,
+  ensurePlayHash,
+  initialRoute,
+  listenHash,
+  mountAppFrame,
+  navigate,
+  viewKindForRoute,
+  type AppFrame,
+} from './app/mountApp'
+import { choiceFromPlayKey } from './home/catalogCards'
 import {
   activityHint,
   hideRoundSummary,
@@ -145,6 +157,9 @@ let pendingStartAfterCountdown = false
 let lastSpokenCue = ''
 let bigScreen = false
 let appRoot: HTMLElement | null = null
+let appFrame: AppFrame | null = null
+let playBooted = false
+let homeMount: { destroy: () => void } | null = null
 const identity = createIdentityTracker(MAX_PLAYERS)
 const perf = new PerfMonitor()
 
@@ -154,9 +169,15 @@ function $(id: string): HTMLElement {
   return el
 }
 
+function $maybe(id: string): HTMLElement | null {
+  return document.getElementById(id)
+}
+
 function setBusy(busy: boolean): void {
-  ;($('btn-start') as HTMLButtonElement).disabled = busy
-  ;($('btn-demo') as HTMLButtonElement).disabled = busy
+  const start = $maybe('btn-start') as HTMLButtonElement | null
+  const demo = $maybe('btn-demo') as HTMLButtonElement | null
+  if (start) start.disabled = busy
+  if (demo) demo.disabled = busy
 }
 
 function modeLabel(): string {
@@ -167,22 +188,26 @@ function modeLabel(): string {
 }
 
 function syncMuteButton(): void {
-  const btn = $('btn-mute') as HTMLButtonElement
+  const btn = $maybe('btn-mute') as HTMLButtonElement | null
+  if (!btn) return
   const muted = audioBus.isMuted()
   btn.textContent = muted ? 'Sound off' : 'Sound on'
   btn.setAttribute('aria-pressed', muted ? 'true' : 'false')
 }
 
 function syncHud(): void {
-  renderActivityHud($('player-cards'), activity.hud(activityState))
-  ;($('btn-reset') as HTMLButtonElement).disabled = cameraStatus !== 'ready'
-  const mode = $('mode-badge')
+  const cards = $maybe('player-cards')
+  if (cards) renderActivityHud(cards, activity.hud(activityState))
+  const reset = $maybe('btn-reset') as HTMLButtonElement | null
+  if (reset) reset.disabled = cameraStatus !== 'ready'
+  const mode = $maybe('mode-badge')
   if (mode) mode.textContent = modeLabel()
   syncDownloadButton()
 }
 
 function syncDownloadButton(): void {
-  const btn = $('btn-download-landmarks') as HTMLButtonElement
+  const btn = $maybe('btn-download-landmarks') as HTMLButtonElement | null
+  if (!btn) return
   btn.hidden = !debugRecord
   btn.disabled = recordingBuffer.isEmpty()
 }
@@ -211,10 +236,15 @@ async function freshIdToken(): Promise<string | null> {
 }
 
 async function refreshLists(): Promise<void> {
-  const period = ($('lb-period') as HTMLSelectElement).value as 'week' | 'all'
-  const act = ($('lb-activity') as HTMLSelectElement).value as LeaderboardActivityValue
+  const periodEl = $maybe('lb-period') as HTMLSelectElement | null
+  const actEl = $maybe('lb-activity') as HTMLSelectElement | null
+  const historyEl = $maybe('history')
+  const leaderboardEl = $maybe('leaderboard')
+  if (!periodEl || !actEl || !historyEl || !leaderboardEl) return
+  const period = periodEl.value as 'week' | 'all'
+  const act = actEl.value as LeaderboardActivityValue
   await Promise.all([
-    renderHistory($('history'), store, {
+    renderHistory(historyEl, store, {
       recordings,
       onReplay: (session) => {
         void (async () => {
@@ -224,7 +254,7 @@ async function refreshLists(): Promise<void> {
         })()
       },
     }),
-    renderLeaderboard($('leaderboard'), store, period, act),
+    renderLeaderboard(leaderboardEl, store, period, act),
   ])
 }
 
@@ -235,7 +265,8 @@ function formatActivityShort(s: { activity: SessionResult['activity'] }): string
 
 function updateStatus(status: CameraStatus, detail?: string): void {
   cameraStatus = status
-  renderStatus($('status'), status, detail)
+  const statusEl = $maybe('status')
+  if (statusEl) renderStatus(statusEl, status, detail)
   syncHud()
 }
 
@@ -610,28 +641,28 @@ async function startFixture(name: string): Promise<void> {
 
 function applyAuthSession(session: AuthSession | null): void {
   authSession = session
-  const signOutBtn = $('btn-signout') as HTMLButtonElement
-  const signInBtn = $('btn-signin') as HTMLButtonElement
-  const signUpBtn = $('btn-signup') as HTMLButtonElement
-  const demoBtn = $('btn-demo-login') as HTMLButtonElement
-  const playersPanel = $('players-panel')
+  const signOutBtn = $maybe('btn-signout') as HTMLButtonElement | null
+  const signInBtn = $maybe('btn-signin') as HTMLButtonElement | null
+  const signUpBtn = $maybe('btn-signup') as HTMLButtonElement | null
+  const demoBtn = $maybe('btn-demo-login') as HTMLButtonElement | null
+  const playersPanel = $maybe('players-panel')
   if (session && isCloudConfigured(config)) {
     store = new ApiSessionStore(config.apiBaseUrl, freshIdToken)
     recordings = new ApiRecordingStore(config.apiBaseUrl, freshIdToken)
-    signOutBtn.hidden = false
-    signInBtn.hidden = true
-    signUpBtn.hidden = true
-    demoBtn.hidden = true
-    playersPanel.hidden = false
+    if (signOutBtn) signOutBtn.hidden = false
+    if (signInBtn) signInBtn.hidden = true
+    if (signUpBtn) signUpBtn.hidden = true
+    if (demoBtn) demoBtn.hidden = true
+    if (playersPanel) playersPanel.hidden = false
     void loadFamilyPlayers()
   } else {
     store = new LocalSessionStore()
     recordings = new LocalRecordingStore()
-    signOutBtn.hidden = true
-    signInBtn.hidden = false
-    signUpBtn.hidden = false
-    demoBtn.hidden = false
-    playersPanel.hidden = true
+    if (signOutBtn) signOutBtn.hidden = true
+    if (signInBtn) signInBtn.hidden = false
+    if (signUpBtn) signUpBtn.hidden = false
+    if (demoBtn) demoBtn.hidden = false
+    if (playersPanel) playersPanel.hidden = true
     familyPlayers = []
     activePlayerId = null
   }
@@ -646,20 +677,21 @@ async function loadFamilyPlayers(): Promise<void> {
     if (!activePlayerId || !familyPlayers.some((p) => p.id === activePlayerId)) {
       activePlayerId = familyPlayers[0]?.id ?? null
     }
-    renderPlayerSelect(
-      $('player-select') as HTMLSelectElement,
-      familyPlayers,
-      activePlayerId,
-    )
-    $('players-status').textContent = `${familyPlayers.length} players ready`
+    const select = $maybe('player-select') as HTMLSelectElement | null
+    if (select) renderPlayerSelect(select, familyPlayers, activePlayerId)
+    const st = $maybe('players-status')
+    if (st) st.textContent = `${familyPlayers.length} players ready`
   } catch (err) {
-    $('players-status').textContent =
-      err instanceof Error ? err.message : 'Could not load players'
+    const st = $maybe('players-status')
+    if (st) {
+      st.textContent = err instanceof Error ? err.message : 'Could not load players'
+    }
   }
 }
 
 function setAuthStatus(msg: string): void {
-  $('auth-status').textContent = msg
+  const el = $maybe('auth-status')
+  if (el) el.textContent = msg
 }
 
 function setCoachStatus(msg: string): void {
@@ -749,8 +781,10 @@ async function runPlanLab(): Promise<void> {
 }
 
 function setConfirmUi(visible: boolean): void {
-  ;($('confirm-code-label') as HTMLElement).hidden = !visible
-  ;($('btn-confirm') as HTMLButtonElement).hidden = !visible
+  const label = $maybe('confirm-code-label')
+  const btn = $maybe('btn-confirm') as HTMLButtonElement | null
+  if (label) label.hidden = !visible
+  if (btn) btn.hidden = !visible
 }
 
 function toggleFullscreen(): void {
@@ -768,44 +802,77 @@ function toggleFullscreen(): void {
 
 function selectActivity(choice: ActivityChoice): void {
   activityChoice = choice
-  const select = $('activity-select') as HTMLSelectElement
-  const value =
-    choice.id === 'yoga' ? `yoga:${choice.pose}` : choice.id
-  if (select.value !== value) select.value = value
+  ensurePlayHash(choice)
+  const select = document.getElementById('activity-select') as HTMLSelectElement | null
+  if (select) {
+    const value =
+      choice.id === 'yoga' ? `yoga:${choice.pose}` : choice.id
+    if (select.value !== value) select.value = value
+  }
   void (async () => {
     await loadActivity(choice)
-    await resetActivity(cameraStatus === 'ready')
+    if (playBooted) await resetActivity(cameraStatus === 'ready')
   })()
 }
 
-async function boot(): Promise<void> {
-  const root = document.querySelector<HTMLElement>('#app')
-  if (!root) throw new Error('#app missing')
-  appRoot = root
-  mountShell(root)
+async function showHomeView(kind: 'home' | 'family' | 'coach'): Promise<void> {
+  if (!appFrame) return
+  appFrame.setView(kind)
+  homeMount?.destroy()
+  homeMount = null
+  const mod = await import('./home/mountHome')
+  if (kind === 'home') {
+    homeMount = mod.mountHome(appFrame.homeRoot, {
+      onPlay: (key) => {
+        const choice = choiceFromPlayKey(key)
+        if (choice) selectActivity(choice)
+      },
+    })
+    return
+  }
+  if (kind === 'family') {
+    homeMount = mod.mountFamily(appFrame.homeRoot)
+    // Leaderboard options + history reuse play helpers when DOM ids exist.
+    const lb = document.getElementById('lb-activity') as HTMLSelectElement | null
+    if (lb && lb.options.length === 0) {
+      const keys = [
+        'exercise:squat',
+        'game:touch-targets',
+        'game:duck-jump',
+        ...ACTIVITY_KEYS.filter((k) => k.startsWith('pose:')),
+      ] as const
+      lb.innerHTML = keys
+        .map((key) => `<option value="${key}">${ACTIVITY_CATALOG[key]?.title ?? key}</option>`)
+        .join('')
+    }
+    document.getElementById('lb-period')?.addEventListener('change', () => void refreshLists())
+    document.getElementById('lb-activity')?.addEventListener('change', () => void refreshLists())
+    document.getElementById('btn-refresh-history')?.addEventListener('click', () => void refreshLists())
+    void refreshLists()
+    return
+  }
+  homeMount = mod.mountCoachScreen(appFrame.homeRoot)
+  document.getElementById('btn-coach')?.addEventListener('click', () => void runCoach())
+  document.getElementById('btn-plan-lab')?.addEventListener('click', () => void runPlanLab())
+  wireAuthPanel()
+}
 
-  config = await loadRuntimeConfig()
-  auth = createAuthClient(config)
-  store = new LocalSessionStore()
-  recordings = new LocalRecordingStore()
-  replayModal = mountReplayModal(root)
-
-  const authPanel = $('auth-panel')
-  authPanel.hidden = false
-  const authHint = $('auth-hint')
-  authHint.textContent = isCloudConfigured(config)
-    ? (config.demoFamilyHint ??
-      'Sign in to sync sessions and unlock the AI coach.')
-    : 'Local guest mode. After AWS deploy, /config.json enables Cognito sign-in (docs/SETUP-AWS.md).'
-
-  syncMuteButton()
-  applyAuthSession(await auth.currentSession())
-
-  $('auth-form').addEventListener('submit', (e) => {
+function wireAuthPanel(): void {
+  const form = document.getElementById('auth-form')
+  if (!form || form.dataset.wired === '1') return
+  form.dataset.wired = '1'
+  const authHint = document.getElementById('auth-hint')
+  if (authHint) {
+    authHint.textContent = isCloudConfigured(config)
+      ? (config.demoFamilyHint ??
+        'Sign in to sync sessions and unlock the AI coach.')
+      : 'Local guest mode. After AWS deploy, /config.json enables Cognito sign-in (docs/SETUP-AWS.md).'
+  }
+  form.addEventListener('submit', (e) => {
     e.preventDefault()
     void (async () => {
-      const email = ($('auth-email') as HTMLInputElement).value.trim()
-      const password = ($('auth-password') as HTMLInputElement).value
+      const email = (document.getElementById('auth-email') as HTMLInputElement).value.trim()
+      const password = (document.getElementById('auth-password') as HTMLInputElement).value
       try {
         setAuthStatus('Signing in…')
         const session = await auth.signIn(email, password)
@@ -817,11 +884,10 @@ async function boot(): Promise<void> {
       }
     })()
   })
-
-  $('btn-signup').addEventListener('click', () => {
+  document.getElementById('btn-signup')?.addEventListener('click', () => {
     void (async () => {
-      const email = ($('auth-email') as HTMLInputElement).value.trim()
-      const password = ($('auth-password') as HTMLInputElement).value
+      const email = (document.getElementById('auth-email') as HTMLInputElement).value.trim()
+      const password = (document.getElementById('auth-password') as HTMLInputElement).value
       try {
         setAuthStatus('Creating family…')
         const { needsConfirmation } = await auth.signUp(email, password)
@@ -836,11 +902,10 @@ async function boot(): Promise<void> {
       }
     })()
   })
-
-  $('btn-confirm').addEventListener('click', () => {
+  document.getElementById('btn-confirm')?.addEventListener('click', () => {
     void (async () => {
-      const email = ($('auth-email') as HTMLInputElement).value.trim()
-      const code = ($('auth-confirm-code') as HTMLInputElement).value.trim()
+      const email = (document.getElementById('auth-email') as HTMLInputElement).value.trim()
+      const code = (document.getElementById('auth-confirm-code') as HTMLInputElement).value.trim()
       try {
         setAuthStatus('Confirming…')
         await auth.confirmSignUp(email, code)
@@ -851,11 +916,10 @@ async function boot(): Promise<void> {
       }
     })()
   })
-
-  $('btn-demo-login').addEventListener('click', () => {
+  document.getElementById('btn-demo-login')?.addEventListener('click', () => {
     void (async () => {
-      const email = ($('auth-email') as HTMLInputElement).value.trim()
-      const password = ($('auth-password') as HTMLInputElement).value
+      const email = (document.getElementById('auth-email') as HTMLInputElement).value.trim()
+      const password = (document.getElementById('auth-password') as HTMLInputElement).value
       try {
         setAuthStatus('Signing in as demo family…')
         const session = await auth.signInDemo(email, password)
@@ -870,23 +934,43 @@ async function boot(): Promise<void> {
       }
     })()
   })
-
-  $('btn-signout').addEventListener('click', () => {
+  document.getElementById('btn-signout')?.addEventListener('click', () => {
     void (async () => {
       await auth.signOut()
       applyAuthSession(null)
       setAuthStatus('Signed out — back to guest mode.')
     })()
   })
+}
 
-  $('player-select').addEventListener('change', (e) => {
+async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
+  if (!appFrame) return
+  appFrame.setView('play')
+  activityChoice = choice
+  if (playBooted) {
+    selectActivity(choice)
+    return
+  }
+  playBooted = true
+  const root = appFrame.playRoot
+  appRoot = root
+  mountShell(root)
+  replayModal = mountReplayModal(root)
+
+  const authPanel = document.getElementById('auth-panel')
+  if (authPanel) authPanel.hidden = false
+  wireAuthPanel()
+  syncMuteButton()
+  applyAuthSession(await auth.currentSession())
+
+  document.getElementById('player-select')?.addEventListener('change', (e) => {
     activePlayerId = (e.target as HTMLSelectElement).value
   })
 
-  $('player-create-form').addEventListener('submit', (e) => {
+  document.getElementById('player-create-form')?.addEventListener('submit', (e) => {
     e.preventDefault()
     void (async () => {
-      const name = ($('player-name') as HTMLInputElement).value.trim()
+      const name = (document.getElementById('player-name') as HTMLInputElement).value.trim()
       if (!name || !authSession) return
       try {
         const player = await createPlayer(config.apiBaseUrl, freshIdToken, name)
@@ -897,11 +981,14 @@ async function boot(): Promise<void> {
           familyPlayers,
           activePlayerId,
         )
-        ;($('player-name') as HTMLInputElement).value = ''
-        $('players-status').textContent = `Added ${player.name}`
+        ;(document.getElementById('player-name') as HTMLInputElement).value = ''
+        const st = document.getElementById('players-status')
+        if (st) st.textContent = `Added ${player.name}`
       } catch (err) {
-        $('players-status').textContent =
-          err instanceof Error ? err.message : 'Could not add player'
+        const st = document.getElementById('players-status')
+        if (st) {
+          st.textContent = err instanceof Error ? err.message : 'Could not add player'
+        }
       }
     })()
   })
@@ -911,7 +998,6 @@ async function boot(): Promise<void> {
     const value = (e.target as HTMLSelectElement).value
     selectActivity(parseActivityChoice(value))
   })
-  // Prefetch lazy activity chunks when the user focuses the picker.
   activitySelect.addEventListener('focus', () => {
     prefetchAllActivities()
   })
@@ -949,6 +1035,8 @@ async function boot(): Promise<void> {
   $('btn-summary-close').addEventListener('click', () => hideRoundSummary(root))
 
   window.addEventListener('keydown', (e) => {
+    if (viewKindForRoute(initialRoute()) !== 'play' && !playBooted) return
+    if (appFrame && appFrame.playRoot.hidden) return
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
     if (e.code === 'Space') {
@@ -967,9 +1055,10 @@ async function boot(): Promise<void> {
     } else if (e.key === 'Escape') {
       if (bigScreen) toggleFullscreen()
       hideRoundSummary(root)
+      navigate({ name: 'home' })
     } else if (/^[1-6]$/.test(e.key)) {
-      const choice = ACTIVITY_HOTKEYS[Number(e.key) - 1]
-      if (choice) selectActivity(choice)
+      const hot = ACTIVITY_HOTKEYS[Number(e.key) - 1]
+      if (hot) selectActivity(hot)
     }
   })
 
@@ -980,12 +1069,20 @@ async function boot(): Promise<void> {
     }
   })
 
+  window.addEventListener('movenest:shell-action', ((e: CustomEvent<string>) => {
+    if (e.detail === 'mute') {
+      audioBus.toggleMute()
+      syncMuteButton()
+    } else if (e.detail === 'fullscreen') {
+      toggleFullscreen()
+    }
+  }) as EventListener)
+
   updateStatus('idle')
   await startActivity()
   await refreshLists()
   syncDownloadButton()
 
-  // Idle-prefetch vision + activity chunks after first paint.
   window.setTimeout(() => {
     prefetchAllActivities()
     if (!fixtureName) void import('./pose/landmarker')
@@ -995,6 +1092,58 @@ async function boot(): Promise<void> {
   $('btn-demo').addEventListener('click', () => void startDemo())
   $('btn-reset').addEventListener('click', () => void resetActivity(true))
 
+  const value =
+    choice.id === 'yoga' ? `yoga:${choice.pose}` : choice.id
+  activitySelect.value = value
+  await loadActivity(choice)
+  activity = await loadActivity(choice)
+  activityState = activity.init(1, performance.now())
+  $('activity-hint').textContent = activityHint(choice)
+
+  if (fixtureName) {
+    await startFixture(fixtureName)
+  }
+}
+
+async function boot(): Promise<void> {
+  const host = document.querySelector<HTMLElement>('#app')
+  if (!host) throw new Error('#app missing')
+  appFrame = mountAppFrame(host)
+  appRoot = appFrame.root
+
+  config = await loadRuntimeConfig()
+  auth = createAuthClient(config)
+  store = new LocalSessionStore()
+  recordings = new LocalRecordingStore()
+
+  const route0 = initialRoute()
+  if (route0.name === 'home' && !location.hash) {
+    navigate({ name: 'home' })
+  } else if (route0.name === 'play' && parseFixtureCameraParam(location.search)) {
+    ensurePlayHash(activityFromRoute(route0))
+  }
+
+  const applyRoute = async () => {
+    const route = initialRoute()
+    const kind = viewKindForRoute(route)
+    if (kind === 'play') {
+      homeMount?.destroy()
+      homeMount = null
+      await ensurePlayBooted(activityFromRoute(route))
+      return
+    }
+    // Leaving play: stop the camera loop so home stays quiet.
+    if (playBooted) {
+      stopLoop()
+      void persistSessionSnapshot({ keepalive: true })
+    }
+    await showHomeView(kind)
+  }
+
+  listenHash(() => {
+    void applyRoute()
+  })
+
   window.addEventListener('beforeunload', () => {
     void persistSessionSnapshot({ keepalive: true })
     stopLoop()
@@ -1003,10 +1152,6 @@ async function boot(): Promise<void> {
     stopDemo?.()
     fixtureCamera?.stop()
   })
-
-  if (fixtureName) {
-    await startFixture(fixtureName)
-  }
 }
 
 void boot()

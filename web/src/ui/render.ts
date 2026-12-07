@@ -69,6 +69,11 @@ export function mountShell(root: HTMLElement): void {
         <div class="brand-block">
           <p class="brand">MoveNest</p>
           <p class="tagline">Your body is the controller</p>
+          <nav class="play-top-nav" aria-label="Primary">
+            <a href="#/" class="home-nav-link">Home</a>
+            <a href="#/family" class="home-nav-link">Family</a>
+            <a href="#/coach" class="home-nav-link">Coach</a>
+          </nav>
         </div>
         <div class="top-meta">
           <span id="mode-badge" class="mode-badge">Guest · local only</span>
