@@ -36,7 +36,7 @@ jobs:
             const { owner, repo } = context.repo;
             const tenMinutes = 10 * 60 * 1000;
 
-            if (action === 'synchronize') {
+            async function latestTriggerAgeMs() {
               const comments = await github.paginate(
                 github.rest.issues.listComments,
                 { owner, repo, issue_number, per_page: 100 },
@@ -44,11 +44,29 @@ jobs:
               const triggers = comments.filter(
                 (c) => typeof c.body === 'string' && c.body.includes(marker),
               );
-              if (triggers.length > 0) {
-                const latest = triggers.reduce((a, b) =>
-                  Date.parse(a.created_at) > Date.parse(b.created_at) ? a : b,
-                );
-                const ageMs = Date.now() - Date.parse(latest.created_at);
+              if (triggers.length === 0) return null;
+              const latest = triggers.reduce((a, b) =>
+                Date.parse(a.created_at) > Date.parse(b.created_at) ? a : b,
+              );
+              return Date.now() - Date.parse(latest.created_at);
+            }
+
+            async function prStillReviewable() {
+              const pr = await github.rest.pulls.get({
+                owner,
+                repo,
+                pull_number: issue_number,
+              });
+              return (
+                pr.data.state === 'open' &&
+                !pr.data.draft &&
+                pr.data.base.ref === 'main'
+              );
+            }
+
+            if (action === 'synchronize') {
+              const ageMs = await latestTriggerAgeMs();
+              if (ageMs !== null) {
                 const waitMs = tenMinutes - ageMs;
                 if (waitMs > 0) {
                   // Defer instead of dropping so the latest push still gets a
@@ -59,16 +77,20 @@ jobs:
                   await new Promise((resolve) => setTimeout(resolve, waitMs));
                 }
               }
+            }
 
-              const pr = await github.rest.pulls.get({
-                owner,
-                repo,
-                pull_number: issue_number,
-              });
-              if (pr.data.state !== 'open' || pr.data.draft) {
-                core.info('PR is no longer open/non-draft after cooldown; skipping.');
-                return;
-              }
+            // Re-validate immediately before posting (after any wait) so races,
+            // reruns, and retargets do not double-trigger or review the wrong base.
+            if (!(await prStillReviewable())) {
+              core.info('PR is no longer open/non-draft targeting main; skipping.');
+              return;
+            }
+            const ageAfter = await latestTriggerAgeMs();
+            if (ageAfter !== null && ageAfter < tenMinutes) {
+              core.info(
+                `Skipping; trigger comment already posted ${Math.round(ageAfter / 1000)}s ago.`,
+              );
+              return;
             }
 
             await github.rest.issues.createComment({
