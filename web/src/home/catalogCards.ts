@@ -31,6 +31,9 @@ export const WORKOUTS_CAROUSEL_KEYS: ActivityKey[] = [
   'exercise:jumping-jack',
   'exercise:high-knees',
   'workout:wake-up-five',
+  'workout:leg-day-lite',
+  'workout:cardio-burst',
+  'exercise:squat-hold',
   'flow:sunrise-stretch',
   'flow:little-tree',
 ]
@@ -56,6 +59,13 @@ export const PLAYABLE_KEYS = new Set<ActivityKey>([
   'pose:easy-seat',
   'flow:sunrise-stretch',
   'flow:little-tree',
+  'exercise:reverse-lunge',
+  'exercise:jumping-jack',
+  'exercise:high-knees',
+  'exercise:squat-hold',
+  'workout:wake-up-five',
+  'workout:leg-day-lite',
+  'workout:cardio-burst',
 ])
 
 export interface HomeCard {

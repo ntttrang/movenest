@@ -71,9 +71,17 @@ export interface SlotHud {
   color: string
 }
 
+export interface BlockResult {
+  key: ActivityKey
+  score: Score
+  metrics?: SessionMetrics
+}
+
 export interface SlotResult {
   score: Score
   metrics?: SessionMetrics
+  /** Per-block exercise results for a workout session. */
+  blocks?: readonly BlockResult[]
 }
 
 export interface ActivityDefinition<S, Cfg = undefined> {

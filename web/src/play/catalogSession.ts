@@ -22,6 +22,8 @@ export async function attachCatalog(opts: {
   seed?: number
   skipIntro?: boolean
   durationMs?: number
+  /** Fixture/test override. Product launches omit this and use catalog minutes. */
+  blockMs?: number
   onEvent?: (event: ActivityEvent) => void
 }): Promise<CatalogApi> {
   const runtime = createActivityRuntime()
@@ -30,10 +32,13 @@ export async function attachCatalog(opts: {
     seed: opts.seed,
     slots: opts.slots,
     difficulty: 'beginner',
-    config: { durationMs: opts.durationMs ?? def.durationMs ?? 30_000 },
+    config: {
+      durationMs: opts.durationMs ?? def.durationMs ?? 30_000,
+      ...(opts.blockMs != null ? { blockMs: opts.blockMs } : {}),
+    },
     timeScale: 1,
     skipIntro: opts.skipIntro,
-    durationMs: opts.durationMs ?? 30_000,
+    durationMs: opts.durationMs ?? def.durationMs ?? 30_000,
     onEvent: opts.onEvent,
   })
   let reported = false

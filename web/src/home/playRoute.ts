@@ -1,6 +1,16 @@
 import type { ActivityKey } from '@movenest/shared'
 import type { ActivityChoice } from '../activities/manifest'
 
+const GYM_ROUTE_KEYS = new Set<string>([
+  'exercise:reverse-lunge',
+  'exercise:jumping-jack',
+  'exercise:high-knees',
+  'exercise:squat-hold',
+  'workout:wake-up-five',
+  'workout:leg-day-lite',
+  'workout:cardio-burst',
+])
+
 /** Map a catalog play key to today's ActivityChoice. Kept off the catalog data module. */
 export function choiceFromPlayKey(key: string): ActivityChoice | null {
   switch (key) {
@@ -28,6 +38,7 @@ export function choiceFromPlayKey(key: string): ActivityChoice | null {
     case 'game:statue-stop':
       return { id: 'catalog', key }
     default:
+      if (GYM_ROUTE_KEYS.has(key)) return { id: 'catalog', key: key as ActivityKey }
       return null
   }
 }

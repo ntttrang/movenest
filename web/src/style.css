@@ -1017,6 +1017,19 @@ body.play-compact .panels {
 #yoga-outline li[data-match='1'] {
   background: #3dd6c6;
 }
+#gym-cue,
+#workout-summary {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  margin: 0;
+  z-index: 3;
+  color: #14202b;
+  background: #ffb020;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.85rem;
+}
 
 .party-actions {
   display: flex;

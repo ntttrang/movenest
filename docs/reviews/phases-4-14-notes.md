@@ -20,3 +20,11 @@ Substitutions and deferrals made while implementing the roadmap. Each phase appe
 - **Holds.** Time accumulates only while every required segment is inside τ (beginner 28°, intermediate 20°, advanced 14°) and stillness says the body is quiet.
 - **Ghost.** The outline is drawn from the hip, scaled by torso length `L`, and mirrored into `#yoga-outline` so each segment can turn green on its own.
 - **Bundle.** First load stays under the 55 kB gate. The yoga chunk is 2.39 kB gzip. `onlyExplicitManualChunks` keeps that chunk from dragging shared landmark helpers into the home graph. Web unit tests 357.
+
+## Phase 6 — Nest Gym core
+
+- **Squat screen.** Hotkey 1 and `#/play/exercise:squat` stay on the Phase 1 counter so the depth HUD and the demo-pose e2e keep working. Workouts and the gym `ExerciseDef` use the shoulder-drop counter (hips, then shoulders after 300 ms). The shoulder path speaks "Counting from shoulders".
+- **Cue arbiter.** One cue at a time. A violation must last 300 ms. A higher-priority cue can replace the current one; a lower-priority cue waits out a 2.5 s cooldown. Counts land in `metrics.cues`.
+- **Five exercises.** Squat, reverse lunge (alternating knee lift), jumping jack, high knees, and squat hold. A depth line is drawn for squat and the hold. "Sit lower" yields to "Knees out" when both are true. Three squat reps also raise "Nice depth!".
+- **Workouts.** Wake-Up Five (5 min), Leg Day Lite (10 min), and Cardio Burst (8 min). Block length comes from those catalog minutes, with 10 s rest between blocks. Fixture rounds pass `blockMs` together with `?camera=fixture:*` (the Wake-Up Five e2e uses `blockMs=2000`). N or gamepad button 0 skips. P, Space, or Start pauses. The summary score lists blocks done and form. The saver writes one `workout` session plus one `exercise` session per block, both with `sequenceId`.
+- **Bundle.** First load stays under the 55 kB gate. The gym chunk is under the 20 kB cap. Web unit tests 361.

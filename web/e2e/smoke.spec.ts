@@ -201,4 +201,13 @@ test.describe('MoveNest smoke', () => {
     await expect(page.locator('#yoga-outline [data-seg="left-thigh"]')).toHaveAttribute('data-match', '1')
     await shot(page, 'phase5-mountain-outline.png')
   })
+
+  test('Wake-Up Five reaches the summary on a squat fixture', async ({ page }) => {
+    await page.goto('/?camera=fixture:squat&timeScale=4&blockMs=2000#/play/workout%3Awake-up-five')
+    await expect(page.locator('#round-summary')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('#round-summary')).toContainText(/Wake-Up Five/)
+    await expect(page.locator('#history')).toContainText(/Wake-Up Five/)
+    await expect(page.locator('#history')).toContainText(/Jumping Jack|Squat/)
+    await shot(page, 'phase6-wakeup-summary.png')
+  })
 })

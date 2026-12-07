@@ -37,6 +37,12 @@ export async function loadDefinitionByKey(
       >
     }
     default: {
+      if (key.startsWith('exercise:') || key.startsWith('workout:')) {
+        const gym = await import('./gym/session')
+        if (gym.isGymKey(key)) {
+          return gym.gymDefinition(key) as ActivityDefinition<unknown, unknown>
+        }
+      }
       const yoga = await import('./yoga/session')
       if (yoga.isYogaKey(key)) {
         return yoga.yogaDefinition(key) as ActivityDefinition<unknown, unknown>

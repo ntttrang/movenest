@@ -17,7 +17,7 @@ import {
   stopStream,
   type CameraStatus,
 } from './camera/webcam'
-import { parseFixtureCameraParam, parseTimeScale } from './camera/fixtureQuery'
+import { parseFixtureBlockMs, parseFixtureCameraParam, parseTimeScale } from './camera/fixtureQuery'
 import type { FixtureCamera } from './camera/fixture'
 import { drawSkeletons } from './pose/drawSkeleton'
 import type { PoseTracker } from './pose/landmarker'
@@ -508,10 +508,12 @@ function launchCatalog(): void {
   const slots = defaultRuntimeSlots()
   void import('./play/catalogSession').then(async (mod) => {
     if (gen !== catalogGen) return
+    const blockMs = parseFixtureBlockMs()
     catalogApi = await mod.attachCatalog({
       key,
       slots,
       skipIntro: timeScale >= 4,
+      ...(blockMs != null ? { blockMs } : {}),
       onEvent: (event) => {
         if (event.type === 'cue' && event.speak) audioBus.speak(event.cue)
         if (event.type === 'sfx' && event.sound === 'pop') audioBus.play('pop')
@@ -533,6 +535,7 @@ async function finishCatalog(): Promise<void> {
   for (let i = 0; i < outcome.perSlot.length; i++) {
     const score = outcome.perSlot[i]?.score
     if (!score) continue
+    const sequenceId = activityChoice.key.startsWith('workout:') ? activityChoice.key : undefined
     await store.save({
       id: asSessionId(ulid()),
       playerId: playerIdForIndex(i),
@@ -542,7 +545,23 @@ async function finishCatalog(): Promise<void> {
       endedAt,
       v: 2,
       catalogVersion: 1,
+      metrics: outcome.perSlot[i]?.metrics,
+      context: sequenceId ? { mode: 'solo', sequenceId } : undefined,
     })
+    for (const block of outcome.perSlot[i]?.blocks ?? []) {
+      await store.save({
+        id: asSessionId(ulid()),
+        playerId: playerIdForIndex(i),
+        activity: activityFromKey(block.key),
+        score: block.score,
+        startedAt,
+        endedAt,
+        v: 2,
+        catalogVersion: 1,
+        metrics: block.metrics,
+        context: { mode: 'solo', sequenceId: activityChoice.key },
+      })
+    }
   }
   stopLoop()
   if (appRoot) {
