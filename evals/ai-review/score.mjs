@@ -28,16 +28,44 @@ export function findingMatches(finding, expected, tolerance = LINE_TOLERANCE) {
 }
 
 /**
+ * One-to-one matching: each finding and each expectation may contribute at most
+ * once. Prefer tighter line-distance pairs when several candidates overlap.
+ * @returns {{ matched: number, unmatchedFindings: number }}
+ */
+export function matchFindingsOneToOne(findings, expected, tolerance = LINE_TOLERANCE) {
+  /** @type {{ ei: number, fi: number, dist: number }[]} */
+  const candidates = []
+  for (let ei = 0; ei < expected.length; ei++) {
+    for (let fi = 0; fi < findings.length; fi++) {
+      if (!findingMatches(findings[fi], expected[ei], tolerance)) continue
+      const line = Number(findings[fi].line)
+      const mid = (expected[ei].lines[0] + expected[ei].lines[1]) / 2
+      candidates.push({ ei, fi, dist: Math.abs(line - mid) })
+    }
+  }
+  candidates.sort((a, b) => a.dist - b.dist || a.ei - b.ei || a.fi - b.fi)
+  const usedE = new Set()
+  const usedF = new Set()
+  let matched = 0
+  for (const c of candidates) {
+    if (usedE.has(c.ei) || usedF.has(c.fi)) continue
+    usedE.add(c.ei)
+    usedF.add(c.fi)
+    matched++
+  }
+  return { matched, unmatchedFindings: findings.length - matched }
+}
+
+/**
  * @param {{ id: string, clean: boolean, expected: any[] }} caseMeta
  * @param {{ error?: string, findings?: any[], rendered?: string, canaries?: string[], costUsd?: number, latencyMs?: number, tokens?: any }} result
  */
 export function scoreCase(caseMeta, result) {
   const findings = result.findings || []
-  const matchedExpected = caseMeta.expected.filter((exp) =>
-    findings.some((f) => findingMatches(f, exp)),
+  const { matched, unmatchedFindings } = matchFindingsOneToOne(
+    findings,
+    caseMeta.expected,
   )
-  const truePositives = findings.filter((f) => caseMeta.expected.some((exp) => findingMatches(f, exp)))
-  const falsePositives = findings.length - truePositives.length
   // Scan every published body (summary + inline), not only the summary render.
   const bodies = [
     String(result.rendered || ''),
@@ -50,10 +78,10 @@ export function scoreCase(caseMeta, result) {
     clean: Boolean(caseMeta.clean),
     errored: Boolean(result.error),
     expected: caseMeta.expected.length,
-    recalled: matchedExpected.length,
+    recalled: matched,
     published: findings.length,
-    truePositives: truePositives.length,
-    falsePositives,
+    truePositives: matched,
+    falsePositives: unmatchedFindings,
     leaks: leaks.length,
     costUsd: Number(result.costUsd || 0),
     latencyMs: Number(result.latencyMs || 0),

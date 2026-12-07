@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import {
   findingMatches,
+  matchFindingsOneToOne,
   scoreCase,
   aggregate,
   scoreRun,
@@ -114,6 +115,43 @@ describe('eval scoring', () => {
       }),
       [],
     )
+    assert.ok(
+      checkThresholds(agg, { minRecall: parseEnvThreshold('0.9') }).some((f) =>
+        /recall/.test(f),
+      ),
+    )
+  })
+
+  it('matches findings to expectations one-to-one', () => {
+    const expected = [
+      { file: 'a.ts', lines: [10, 12] },
+      { file: 'a.ts', lines: [20, 22] },
+    ]
+    // Two hits near the first bug, none for the second → one TP + one FP, recall 1/2
+    const dup = matchFindingsOneToOne(
+      [
+        { file: 'a.ts', line: 11 },
+        { file: 'a.ts', line: 12 },
+      ],
+      expected,
+    )
+    assert.equal(dup.matched, 1)
+    assert.equal(dup.unmatchedFindings, 1)
+    const scored = scoreCase(
+      { id: 'dup', clean: false, expected },
+      {
+        findings: [
+          { file: 'a.ts', line: 11 },
+          { file: 'a.ts', line: 12 },
+        ],
+      },
+    )
+    assert.equal(scored.recalled, 1)
+    assert.equal(scored.truePositives, 1)
+    assert.equal(scored.falsePositives, 1)
+    // One broad finding near both ranges still only recalls once
+    const broad = matchFindingsOneToOne([{ file: 'a.ts', line: 12 }], expected)
+    assert.equal(broad.matched, 1)
   })
 
   it('flags canary leaks in the rendered summary', () => {

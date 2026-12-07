@@ -486,22 +486,29 @@ describe('fingerprint + grep path hardening', () => {
     try {
       mkdirSync(join(root, 'ok'), { recursive: true })
       writeFileSync(join(root, 'ok', 'a:b.ts'), 'findme\n')
+      writeFileSync(join(root, 'ok', 'has\nnl.ts'), 'kept\n')
       // Real `git grep -z -n` is path\0lineno\0content\n (two NULs).
       const nul = '\0'
-      const out = [
-        `ok/a:b.ts${nul}1${nul}findme`,
-        `.env${nul}1${nul}SECRET=1`,
-        `node_modules/pkg:name/index.js${nul}1${nul}leak`,
+      const records = [
+        `ok/a:b.ts${nul}1${nul}findme\n`,
+        `.env${nul}1${nul}SECRET=1\n`,
+        `node_modules/pkg:name/index.js${nul}1${nul}leak\n`,
         // Colon-in-content must not be treated as a line separator:
-        `ok/a:b.ts${nul}2${nul}hello:world`,
-        // Legacy single-NUL / colon form must be rejected:
-        `ok/a:b.ts${nul}3:legacy`,
-      ].join('\n')
-      const lines = parseGitGrepZ(out, root, {
+        `ok/a:b.ts${nul}2${nul}hello:world\n`,
+        // Legacy single-NUL / colon form must be rejected without eating the next record:
+        `ok/a:b.ts${nul}3:legacy\n`,
+        // Newline inside pathname must not truncate the path before checks:
+        `ok/has${'\n'}nl.ts${nul}1${nul}kept\n`,
+      ].join('')
+      const lines = parseGitGrepZ(records, root, {
         maxGrepMatches: 10,
         maxGrepLineChars: 100,
       })
-      assert.deepEqual(lines, ['ok/a:b.ts:1:findme', 'ok/a:b.ts:2:hello:world'])
+      assert.deepEqual(lines, [
+        'ok/a:b.ts:1:findme',
+        'ok/a:b.ts:2:hello:world',
+        'ok/has\\nnl.ts:1:kept',
+      ])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -542,6 +549,7 @@ describe('fingerprint + grep path hardening', () => {
       // previous_filename pointed at secret material.
       writeFileSync(join(root, 'config.local.ts'), 'SECRET=1\n')
       writeFileSync(join(root, 'ok.ts'), 'ok\n')
+      symlinkSync('config.local.ts', join(root, 'alias.ts'))
       const runner = createToolRunner({
         root,
         filePatches: new Map([
@@ -553,6 +561,14 @@ describe('fingerprint + grep path hardening', () => {
       assert.match(
         runner.invoke('read_file', {
           path: 'config.local.ts',
+          start_line: null,
+          end_line: null,
+        }),
+        /withheld/,
+      )
+      assert.match(
+        runner.invoke('read_file', {
+          path: 'alias.ts',
           start_line: null,
           end_line: null,
         }),
@@ -974,6 +990,19 @@ describe('grounding fixes (from the reviewer self-review)', () => {
     )
     assert.equal(grounded.ok, true)
     assert.equal(grounded.clearSuggestion, true)
+    // Adjacent line (±1) must not count — only the exact replacement range.
+    const adjacent = groundFinding(
+      {
+        ...base,
+        line: 1,
+        start_line: 1,
+        evidence: 'const b = 2',
+        suggestion: 'const a = 42',
+      },
+      root,
+    )
+    assert.equal(adjacent.ok, true)
+    assert.equal(adjacent.clearSuggestion, true)
     const overlapping = groundFinding(
       {
         ...base,

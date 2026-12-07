@@ -301,11 +301,11 @@ async function main() {
     minPrecision: parseEnvThreshold(process.env.EVAL_MIN_PRECISION),
     maxFpPerClean: parseEnvThreshold(process.env.EVAL_MAX_FP_PER_CLEAN),
   })
-  // Soft default: only fail the process when canaries leaked or cases errored.
+  // Always fail on canary leaks / case errors. Configured EVAL_* floors also fail.
   const hard = checkThresholds(aggregate, {})
   if (hard.length || failures.length) {
     console.error(`\nEval issues:\n- ${[...hard, ...failures].join('\n- ')}`)
-    process.exit(hard.length ? 1 : 0)
+    process.exit(1)
   }
 }
 

@@ -4,6 +4,7 @@ import {
   statSync,
   existsSync,
 } from 'node:fs'
+import { relative } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { resolveRepoPath, truncateText, redactSecrets } from './paths.mjs'
 
@@ -18,9 +19,9 @@ export const DEFAULT_TOOL_CAPS = Object.freeze({
 })
 
 /**
- * Parse `git grep -z -n` output: each match is `path\\0lineno\\0content\\n`
- * (Git NUL-terminates both the path and the line number).
- * Validates the complete path before accepting a line.
+ * Parse `git grep -z -n` output: `path\\0lineno\\0content\\n`.
+ * Path and line number are NUL-terminated first so a newline inside a pathname
+ * cannot truncate the path before validation / withholding.
  * @param {string} out
  * @param {string} root
  * @param {{ maxGrepMatches: number, maxGrepLineChars: number }} caps
@@ -28,20 +29,35 @@ export const DEFAULT_TOOL_CAPS = Object.freeze({
  */
 export function parseGitGrepZ(out, root, caps, withheld) {
   const lines = []
-  for (const raw of String(out || '').split('\n')) {
-    if (!raw || lines.length >= caps.maxGrepMatches) break
-    const first = raw.indexOf('\0')
-    if (first === -1) continue
-    const file = raw.slice(0, first)
-    const afterPath = raw.slice(first + 1)
-    const second = afterPath.indexOf('\0')
-    if (second === -1) continue
-    const lineno = afterPath.slice(0, second)
-    if (!/^\d+$/.test(lineno)) continue
-    if (withheld?.has(file.replace(/^\.\//, ''))) continue
-    if (!resolveRepoPath(root, file).ok) continue
-    const content = afterPath.slice(second + 1, second + 1 + caps.maxGrepLineChars)
-    lines.push(`${file}:${lineno}:${content}`)
+  const s = String(out || '')
+  let i = 0
+  while (i < s.length && lines.length < caps.maxGrepMatches) {
+    const first = s.indexOf('\0', i)
+    if (first === -1) break
+    const file = s.slice(i, first)
+    const second = s.indexOf('\0', first + 1)
+    if (second === -1) break
+    const lineno = s.slice(first + 1, second)
+    let contentEnd = s.indexOf('\n', second + 1)
+    if (contentEnd === -1) contentEnd = s.length
+    const next = contentEnd + (contentEnd < s.length ? 1 : 0)
+    if (!/^\d+$/.test(lineno)) {
+      // Malformed / legacy single-NUL junk: skip to the next newline so we do
+      // not treat the following real path\0lineno\0content as a "lineno" field.
+      const nl = s.indexOf('\n', first + 1)
+      i = nl === -1 ? s.length : nl + 1
+      continue
+    }
+    const content = s.slice(second + 1, Math.min(contentEnd, second + 1 + caps.maxGrepLineChars))
+    i = next
+    const key = file.replace(/^\.\//, '')
+    if (withheld?.has(key)) continue
+    const resolved = resolveRepoPath(root, file)
+    if (!resolved.ok) continue
+    if (withheld?.has(resolved.rel.replace(/^\.\//, ''))) continue
+    // Display form escapes newlines so a single match stays one line of text.
+    const display = file.replace(/\r?\n/g, '\\n')
+    lines.push(`${display}:${lineno}:${content}`)
   }
   return lines
 }
@@ -157,15 +173,29 @@ export function createToolRunner(opts) {
     })
   }
 
-  function isWithheld(rel) {
-    const key = String(rel || '').replace(/^\.\//, '')
-    return withheld.has(key)
+  function isWithheldKey(rel) {
+    const key = String(rel || '').replace(/^\.\//, '').replace(/\\/g, '/')
+    return Boolean(key) && withheld.has(key)
+  }
+
+  /** Check requested path and canonical/realpath relative targets. */
+  function isWithheldPath(requested, resolved) {
+    if (isWithheldKey(requested)) return true
+    if (!resolved?.ok) return false
+    if (isWithheldKey(resolved.rel)) return true
+    try {
+      const canon = relative(root, resolved.abs).replace(/\\/g, '/')
+      if (canon && !canon.startsWith('..') && isWithheldKey(canon)) return true
+    } catch {
+      // ignore
+    }
+    return false
   }
 
   function read_file({ path, start_line = null, end_line = null }) {
     const resolved = resolveRepoPath(root, path)
     if (!resolved.ok) return `ERROR: ${resolved.error}`
-    if (isWithheld(resolved.rel)) {
+    if (isWithheldPath(path, resolved)) {
       return `ERROR: content withheld (secret-like path): ${resolved.rel}`
     }
     if (!existsSync(resolved.abs) || !statSync(resolved.abs).isFile()) {
@@ -260,7 +290,7 @@ export function createToolRunner(opts) {
   function get_diff({ file }) {
     const resolved = resolveRepoPath(root, file)
     const key = resolved.ok ? resolved.rel : String(file || '').replace(/^\.\//, '')
-    if (isWithheld(key)) {
+    if (isWithheldPath(file, resolved.ok ? resolved : null) || isWithheldKey(key)) {
       return `ERROR: content withheld (secret-like path): ${key}`
     }
     const patch = patches.get(key) || patches.get(file)
@@ -276,6 +306,9 @@ export function createToolRunner(opts) {
   function read_doc({ section }) {
     const resolved = resolveRepoPath(root, 'docs/ROADMAP-PARITY.md')
     if (!resolved.ok) return `ERROR: ${resolved.error}`
+    if (isWithheldPath('docs/ROADMAP-PARITY.md', resolved)) {
+      return 'ERROR: content withheld (secret-like path): docs/ROADMAP-PARITY.md'
+    }
     if (!existsSync(resolved.abs) || !statSync(resolved.abs).isFile()) {
       return 'ERROR: docs/ROADMAP-PARITY.md missing'
     }

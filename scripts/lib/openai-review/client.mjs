@@ -63,6 +63,25 @@ export function createOpenAIClient(opts) {
       options.deadlineMs != null ? now() + options.deadlineMs : Infinity
     let maxOut = Number(body.max_output_tokens || 8_000)
     let incompleteRetried = false
+    /** Accumulate usage across incomplete / transport retries for cost accounting. */
+    const usageAcc = {
+      input_tokens: 0,
+      output_tokens: 0,
+      total_tokens: 0,
+      input_tokens_details: { cached_tokens: 0 },
+    }
+    const addUsage = (u) => {
+      if (!u) return
+      usageAcc.input_tokens += Number(u.input_tokens || 0)
+      usageAcc.output_tokens += Number(u.output_tokens || 0)
+      usageAcc.total_tokens += Number(
+        u.total_tokens ||
+          Number(u.input_tokens || 0) + Number(u.output_tokens || 0),
+      )
+      usageAcc.input_tokens_details.cached_tokens += Number(
+        u.input_tokens_details?.cached_tokens || 0,
+      )
+    }
 
     for (let attempt = 1; ; attempt++) {
       const remaining = deadline - now()
@@ -137,6 +156,7 @@ export function createOpenAIClient(opts) {
           !incompleteRetried &&
           reason === 'max_output_tokens'
         ) {
+          addUsage(data.usage)
           incompleteRetried = true
           maxOut = Math.min(maxOut * 2, 64_000)
           continue
@@ -145,7 +165,18 @@ export function createOpenAIClient(opts) {
           `OpenAI incomplete status=${data.status} reason=${reason}`,
         )
       }
-      return data
+      addUsage(data.usage)
+      return {
+        ...data,
+        usage: {
+          input_tokens: usageAcc.input_tokens,
+          output_tokens: usageAcc.output_tokens,
+          total_tokens: usageAcc.total_tokens,
+          input_tokens_details: {
+            cached_tokens: usageAcc.input_tokens_details.cached_tokens,
+          },
+        },
+      }
     }
   }
 

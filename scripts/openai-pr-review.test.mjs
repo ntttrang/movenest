@@ -341,6 +341,12 @@ describe('OpenAI client retries', () => {
                 id: 'resp_tok',
                 status: 'incomplete',
                 incomplete_details: { reason: 'max_output_tokens' },
+                usage: {
+                  input_tokens: 100,
+                  output_tokens: 50,
+                  total_tokens: 150,
+                  input_tokens_details: { cached_tokens: 20 },
+                },
                 output: [],
               }),
           }
@@ -355,6 +361,12 @@ describe('OpenAI client retries', () => {
               id: 'resp_tok2',
               status: 'completed',
               output_text: 'done',
+              usage: {
+                input_tokens: 200,
+                output_tokens: 80,
+                total_tokens: 280,
+                input_tokens_details: { cached_tokens: 40 },
+              },
               output: [],
             }),
         }
@@ -367,6 +379,9 @@ describe('OpenAI client retries', () => {
     })
     assert.equal(ok.id, 'resp_tok2')
     assert.equal(tokenCalls, 2)
+    assert.equal(ok.usage.input_tokens, 300)
+    assert.equal(ok.usage.output_tokens, 130)
+    assert.equal(ok.usage.input_tokens_details.cached_tokens, 60)
   })
 
   it('renderFailureComment includes marker and sanitized error', () => {

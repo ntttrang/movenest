@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
+import { relative } from 'node:path'
 import {
   extractOutputText,
   extractFunctionCalls,
@@ -126,11 +127,28 @@ export function extractDraftCitations(draftText, limit = 20) {
 }
 
 /** Read ±window lines around a citation from the PR-head checkout. */
+function isWithheldCited(root, file, resolved, withheld) {
+  if (!withheld?.size) return false
+  const keys = [file, resolved?.rel]
+  try {
+    if (resolved?.ok && resolved.abs) {
+      keys.push(relative(root, resolved.abs))
+    }
+  } catch {
+    // ignore
+  }
+  return keys.some((k) => {
+    const key = String(k || '')
+      .replace(/^\.\//, '')
+      .replace(/\\/g, '/')
+    return key && withheld.has(key)
+  })
+}
+
 export function loadCitedContext(root, file, line, window = 20, withheld) {
   const resolved = resolveRepoPath(root, file)
   if (!resolved.ok) return `ERROR: ${resolved.error}`
-  const key = resolved.rel.replace(/^\.\//, '')
-  if (withheld?.has?.(key) || withheld?.has?.(file.replace(/^\.\//, ''))) {
+  if (isWithheldCited(root, file, resolved, withheld)) {
     return `ERROR: content withheld (secret-like path): ${resolved.rel}`
   }
   if (!existsSync(resolved.abs) || !statSync(resolved.abs).isFile()) {
@@ -258,14 +276,21 @@ export function groundFinding(finding, root, patches) {
     return { ok: false, reason: `cited line ${line} is past the end of the file (${lineCount} lines)` }
   }
 
-  // Replacement suggestions must quote evidence that overlaps the cited range,
-  // not an unrelated line elsewhere in the file.
+  // Replacement suggestions must quote evidence inside the exact cited range
+  // (the lines the publisher will replace) — not merely adjacent context.
   const hasSuggestion = Boolean(String(finding.suggestion || '').trim())
   if (hasSuggestion && fileLines && Number.isFinite(line) && line > 0) {
     const startRaw = Number(finding.start_line)
     const rangeStart = Number.isFinite(startRaw) && startRaw > 0 ? startRaw : line
-    const from = Math.max(1, Math.min(rangeStart, line) - 2)
-    const to = Math.min(fileLines.length, Math.max(rangeStart, line) + 2)
+    const from = Math.min(rangeStart, line)
+    const to = Math.max(rangeStart, line)
+    if (from < 1 || to > fileLines.length || from > to) {
+      return {
+        ok: true,
+        clearSuggestion: true,
+        reason: 'cited replacement range is invalid',
+      }
+    }
     const region = normalizeForMatch(
       redactSecrets(fileLines.slice(from - 1, to).join('\n')),
     )
