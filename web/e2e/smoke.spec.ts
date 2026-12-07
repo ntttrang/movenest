@@ -222,6 +222,14 @@ test.describe('MoveNest smoke', () => {
     await expect(page.locator('#round-summary')).toBeVisible({ timeout: 30_000 })
   })
 
+  test('Comet Patrol shows the recharge cue and reaches the summary', async ({ page }) => {
+    await page.goto('/?camera=fixture:squat&timeScale=16#/play/game%3Acomet-patrol')
+    await expect(page.locator('#comet-battery')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('#round-summary')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('#history')).toContainText(/Comet Patrol/)
+    await shot(page, 'phase9-comet-summary.png')
+  })
+
   test('a lost rooftop graphics context returns home', async ({ page }) => {
     await page.goto('/?camera=fixture:standing&timeScale=1#/play/game%3Arooftop-rush')
     const canvas = page.locator('#rooftop-canvas')

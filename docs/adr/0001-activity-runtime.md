@@ -16,4 +16,4 @@ Phase 1 solo screens stay on the old loop so existing fixture tests keep their H
 
 ## Consequences
 
-A new activity is a lazy module plus a catalog key. The first-load budget stays on the shell (measured 55.53 kB gzip after Phase 6, repo gate 56 kB). `main.ts` still wires routes and saving; the round clock lives in the runtime.
+A new activity is a lazy module plus a catalog key. The first-load budget stays on the shell at 55 kB gzip. Catalog descriptions are a separate lazy chunk. `main.ts` still wires routes and saving; the round clock lives in the runtime.

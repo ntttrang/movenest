@@ -29,6 +29,10 @@ export async function loadDefinitionByKey(
         unknown
       >
     }
+    case 'game:comet-patrol': {
+      const mod = await import('./games/cometPatrol')
+      return mod.cometPatrol() as ActivityDefinition<unknown, unknown>
+    }
     case 'game:rooftop-rush': {
       const mod = await import('./rooftop/activity')
       return mod.rooftopActivity() as ActivityDefinition<unknown, unknown>

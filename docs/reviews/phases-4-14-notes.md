@@ -2,6 +2,11 @@
 
 Substitutions and deferrals made while implementing the roadmap. Each phase appends its own section.
 
+## Corrections (before Phase 10)
+
+- **First-load gate is 55 kB gzip.** The shell had been allowed to 56 kB. That raise is reverted. Catalog titles and descriptions live in a lazy `catalog-*.js` chunk (`shared/src/catalogData.ts`, loaded by the home screen and by `loadCatalog()`), and `activityRankRules` answers leaderboard combine/better without that chunk. Phase 4 measured **51.70 kB** (entry 25.13 + zod 26.58).
+- **Workout blocks use catalog minutes.** Wake-Up Five, Leg Day Lite, and Cardio Burst run for 5, 10, and 8 minutes. Rest between blocks is 10 s, and the remaining time is split across the blocks. A round is shortened only when `?camera=fixture:*` is set **and** `blockMs` is present (for example `?camera=fixture:squat&blockMs=2000`). Unit tests pass `config.blockMs`. A normal visit ignores `blockMs`.
+
 ## Phase 4 — Nest Party core
 
 - **Activity runtime.** New rounds (Dumpling Catch, Jelly Bonk, Statue Stop, Nest Party, and legacy Touch Targets / Duck & Jump when they appear inside a party) run through `ActivityRuntime` (`web/src/engine/runtime.ts`): intro → countdown → play → summary, seeded RNG, slot list fixed at start, events for voice and SFX. Phase 1 activities launched on their own (Squats, Touch Targets, Duck & Jump, the three original poses) stay on the existing countdown loop so the fixture e2e that already passes is unchanged. `definitionFromLegacy` adapts those modules when the party sequencer needs them.
@@ -42,5 +47,11 @@ Substitutions and deferrals made while implementing the roadmap. Each phase appe
 - **No jog boost.** Owner decision 5. Jump and duck only. The sim has no sprint.
 - **Track.** One seeded obstacle list is shared by both lanes (hurdle, crate, fan, gem). A stumble pauses the runner. The race ends at 400 m or 60 s. Score is `time`, and the leaderboard already ranks lower times first.
 - **AI.** Easy 70%, normal 85%, hard 95%, measured within 5 points over 1000 obstacles. The opponent is Tock’s plan, not a second skeleton.
-- **3D.** Real Three.js (0.170), procedural boxes, lazy chunk. Rooftop chunks sum to **115.91 kB gzip** (budget 160). The view sits on the right of the stage so the skeleton stays visible on the left. WebGL context loss returns home. A laptop FPS measurement was not available here.
+- **3D.** Real Three.js (0.170), procedural boxes, lazy chunk. Rooftop chunks sum to **115.90 kB gzip** (budget 160). The view sits on the right of the stage so the skeleton stays visible on the left. WebGL context loss returns home. A laptop FPS measurement was not available here.
 - **Bundle.** First load stays under the 55 kB gate.
+
+## Phase 9 — Comet Patrol
+
+- **Steering and fire.** Hip position aims the ship. Shots leave on their own while the battery has charge. Jog steps, including the shoulder-bounce path when the knees are cropped, add a charge. The cue reads "Jog to recharge!" when the battery is empty.
+- **Round.** 90 seconds, points score. Wave 1 is five comets. A synthetic sweep plus jog bursts clears it in the unit test.
+- **Chunk.** The comet module is **1.97 kB gzip** (budget 12). First load **52.75 kB gzip** (entry 26.18 + zod 26.58), under the 55 kB gate.

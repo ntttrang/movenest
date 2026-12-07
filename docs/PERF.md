@@ -8,7 +8,9 @@ Gzip sizes are level 9, the same numbers `scripts/bundle-budget.mjs` prints. Fir
 | 5 Breathe & Bend | under 55 kB | yoga 2.39 kB |
 | 6 Nest Gym | under 55 kB | gym under 20 kB |
 | 7 Coach catalog | under 55 kB | no web chunk change |
+| 8 Rooftop Rush | under 55 kB | rooftop chunks 115.90 kB |
+| 9 Comet Patrol | 52.75 kB | comet chunk 1.97 kB |
 
-The first-load gate is **55 kB gzip** (entry plus static imports). Catalog descriptions are a lazy chunk and are not part of that number. Vision and Amplify stay off the home graph. Phase 4 measured entry 25.13 kB + zod 26.58 kB.
+The first-load gate is **55 kB gzip** (entry plus static imports). Catalog descriptions are a lazy chunk and are not part of that number. Vision and Amplify stay off the home graph. Phase 4 measured entry 25.13 kB + zod 26.58 kB. Phase 9 measured entry 26.18 kB + zod 26.58 kB.
 
 Playwright fixture cameras (`?camera=fixture:squat`, `standing`, `duo`) cover the home, party podium, Mountain outline, and Wake-Up Five summary.
