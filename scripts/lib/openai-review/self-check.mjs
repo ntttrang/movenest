@@ -233,14 +233,14 @@ export function groundFinding(finding, root, patches) {
     try {
       const text = readFileSync(resolved.abs, 'utf8')
       lineCount = text.split('\n').length
-      haystacks.push(normalizeForMatch(text))
+      haystacks.push(normalizeForMatch(redactSecrets(text)))
     } catch {
       // fall through to patch-only grounding
     }
   }
   const patch =
     patches instanceof Map ? patches.get(file) : patches ? patches[file] : undefined
-  if (patch) haystacks.push(normalizeForMatch(patchPlainText(patch)))
+  if (patch) haystacks.push(normalizeForMatch(redactSecrets(patchPlainText(patch))))
 
   if (!haystacks.length) return { ok: false, reason: 'cited file not found at the PR head or in the diff' }
   if (!haystacks.some((h) => h.includes(needle))) {

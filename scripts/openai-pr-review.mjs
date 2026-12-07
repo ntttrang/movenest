@@ -5,6 +5,7 @@
  * Tool loop → self-check → CodeRabbit-style summary comment + COMMENT review
  * with inline notes on changed lines.
  */
+import { existsSync } from 'node:fs'
 import { dirname, join, extname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createOpenAIClient } from './lib/openai-review/client.mjs'
@@ -247,9 +248,12 @@ export async function runReview(opts) {
   const tools = createToolRunner({ root, filePatches: patches })
   const verifyTools = createToolRunner({ root, filePatches: patches })
   const changedFiles = files.map((f) => f.filename)
+  const guidanceFile =
+    (guidanceConfigPath && existsSync(guidanceConfigPath) && guidanceConfigPath) ||
+    join(root, '.coderabbit.yaml')
   const pathGuidance = pathGuidanceForFiles(
     changedFiles,
-    loadPathInstructions(guidanceConfigPath || join(DEFAULT_ROOT, '.coderabbit.yaml')),
+    loadPathInstructions(guidanceFile),
   )
   const checks = loadChecksSummary(checksSummaryFile)
 

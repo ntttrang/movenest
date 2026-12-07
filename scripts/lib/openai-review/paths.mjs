@@ -138,6 +138,11 @@ export function redactSecrets(text, secrets = {}) {
     .replace(/\bsk-[A-Za-z0-9_-]{10,}\b/g, '[REDACTED_OPENAI_KEY]')
     .replace(/\bgh[pousr]_[A-Za-z0-9_]{10,}\b/g, '[REDACTED_GITHUB_TOKEN]')
     .replace(/\bgithub_pat_[A-Za-z0-9_]{10,}\b/g, '[REDACTED_GITHUB_PAT]')
+    .replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[REDACTED_AWS_KEY_ID]')
+    .replace(
+      /((?:secret|token|passw(?:or)?d|api[_-]?key|access[_-]?key)[A-Za-z0-9_]*["']?\s*[:=]\s*["'])([A-Za-z0-9/+_=-]{16,})(["'])/gi,
+      '$1[REDACTED]$3',
+    )
   return out
 }
 

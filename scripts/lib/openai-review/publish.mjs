@@ -260,7 +260,7 @@ export async function publishReviewArtifacts(opts) {
   }
 
   // Build summary with knowledge of previous head after upsert prep
-  let body = renderSummaryComment({
+  const summaryOpts = {
     ...meta,
     summary: checked.summary,
     walkthrough: checked.walkthrough,
@@ -268,10 +268,13 @@ export async function publishReviewArtifacts(opts) {
     planConformance: checked.planConformance,
     findings: checked.findings,
     outsideFindings: outside,
+    relatedFindings: checked.relatedFindings || meta.relatedFindings || [],
+    droppedFindings: checked.droppedFindings || meta.droppedFindings || [],
     skippedDupes,
     stoppedNote: checked.stoppedNote,
     inlinePosted: posted.length,
-  })
+  }
+  let body = renderSummaryComment(summaryOpts)
 
   const upsert = await upsertSummaryComment({
     gh,
@@ -285,17 +288,8 @@ export async function publishReviewArtifacts(opts) {
 
   if (upsert.previousHeadSha && upsert.previousHeadSha !== meta.headSha) {
     body = renderSummaryComment({
-      ...meta,
+      ...summaryOpts,
       previousHeadSha: upsert.previousHeadSha,
-      summary: checked.summary,
-      walkthrough: checked.walkthrough,
-      sequenceNote: checked.sequenceNote,
-      planConformance: checked.planConformance,
-      findings: checked.findings,
-      outsideFindings: outside,
-      skippedDupes,
-      stoppedNote: checked.stoppedNote,
-      inlinePosted: posted.length,
     })
     await gh(`/repos/${owner}/${repo}/issues/comments/${upsert.id}`, {
       method: 'PATCH',
