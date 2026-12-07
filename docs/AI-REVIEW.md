@@ -72,7 +72,7 @@ Findings whose lines are not in the diff (or that GitHub rejects) go under **Out
 4. **Self-check.** A second Responses call (same model) gets the draft + evidence, returns **JSON** (summary, walkthrough, findings with optional suggestion / start_line), drops low-confidence items, and filters to confidence ≥ `OPENAI_REVIEW_MIN_CONFIDENCE` (default **medium**).
 5. **Publish.** Upsert summary + post COMMENT review with validated inline anchors. Footer: model, steps, tool calls, tokens, cost. API calls use `store: false` with **stateless history replay** (no `previous_response_id`), so OpenAI does not retain PR content.
 
-The workflow loads the **runner script from the default branch** when present (so a PR cannot rewrite the process holding `OPENAI_API_KEY`), while tools read the checked-out PR head via `REPO_ROOT`.
+The workflow prefers the **runner script from the default branch** when present. That helps for `issue_comment` / `workflow_dispatch` (which already run the default-branch YAML). On `pull_request` / `pull_request_review_comment`, GitHub still evaluates the **workflow YAML from the PR**, so anyone with push access can edit this workflow and read `OPENAI_API_KEY`. Accepted residual risk for a write-access-only, budget-capped project secret (forks stay skipped; we avoid `pull_request_target`). Tools read the checked-out PR head via `REPO_ROOT`.
 
 ### Sample output (shape)
 
@@ -149,7 +149,7 @@ Until this secret exists, the workflow **skips cleanly** with an Actions notice 
 | `OPENAI_REVIEW_MODEL` | `gpt-6.1-terra` | Responses model id |
 | `OPENAI_REVIEW_REASONING` | `medium` | `reasoning.effort` |
 | `OPENAI_REVIEW_MAX_STEPS` | `8` | Max investigate tool-loop steps |
-| `OPENAI_REVIEW_MAX_MINUTES` | `8` | Wall-clock budget inside the 10-minute job |
+| `OPENAI_REVIEW_MAX_MINUTES` | `8` | Wall-clock budget inside the 15-minute job |
 | `OPENAI_REVIEW_MAX_TOKENS` | `200000` | Soft total-token budget across investigate calls |
 | `OPENAI_REVIEW_MIN_CONFIDENCE` | `medium` | Publish findings with confidence ≥ this (`low`/`medium`/`high`) |
 
@@ -173,10 +173,10 @@ Lockfiles, vendored MediaPipe/WASM, fixture JSON, `dist` / `cdk.out` / coverage,
 ### Triggers
 
 - Non-draft PRs to `main`: `opened`, `reopened`, `synchronize`, `ready_for_review` (same-repo only; **forks skipped**; never `pull_request_target`).
-- Manual re-run: PR comment **`/ai-review`** from the repo **OWNER**, or the same phrase on an **inline review thread** reply (`pull_request_review_comment`, OWNER only).
+- Manual re-run: PR / inline comment that **starts with** **`/ai-review`** from the repo **OWNER** only (mentions mid-comment do not trigger).
 - Actions UI: **OpenAI PR review** → **Run workflow** with a PR number.
 
-Permissions: `contents: read`, `pull-requests: write`. Concurrency per PR with `cancel-in-progress`. Job timeout **10 minutes**.
+Permissions: `contents: read`, `pull-requests: write`. Concurrency per PR with `cancel-in-progress`. Job timeout **15 minutes**. OpenAI calls retry on transient HTTP/network errors with per-call timeouts; a failed review upserts a short failure summary and exits green.
 
 ### Tests
 

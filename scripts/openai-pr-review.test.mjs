@@ -25,7 +25,13 @@ import {
   confidenceMeetsThreshold,
 } from './lib/openai-review/agent.mjs'
 import { filterFindings } from './lib/openai-review/self-check.mjs'
-import { shouldExcludePath, buildDiffMap } from './openai-pr-review.mjs'
+import { createOpenAIClient } from './lib/openai-review/client.mjs'
+import {
+  shouldExcludePath,
+  buildDiffMap,
+  wrapUntrusted,
+  truncatePrBody,
+} from './openai-pr-review.mjs'
 import {
   mapPatchRightLines,
   buildFileLineMaps,
@@ -34,7 +40,11 @@ import {
   partitionFindingsForPublish,
   extractFingerprintsFromText,
 } from './lib/openai-review/diff-map.mjs'
-import { renderInlineComment, renderSummaryComment } from './lib/openai-review/render.mjs'
+import {
+  renderInlineComment,
+  renderSummaryComment,
+  renderFailureComment,
+} from './lib/openai-review/render.mjs'
 
 describe('path sandbox', () => {
   /** @type {string} */
@@ -213,6 +223,158 @@ describe('diff exclusions', () => {
     )
     assert.equal(patches.has('src/a.ts'), true)
     assert.ok(skipped.some((s) => s.includes('package-lock')))
+  })
+})
+
+describe('untrusted fences', () => {
+  it('wrapUntrusted strips the nonce from content and truncates PR body', () => {
+    const tag = 'nonce-abc'
+    const out = wrapUntrusted('pr', `hello ${tag} world`, tag)
+    assert.match(out, /<untrusted id="nonce-abc"/)
+    assert.doesNotMatch(out, /hello nonce-abc world/)
+    assert.match(out, /\[stripped\]/)
+    const long = 'x'.repeat(5000)
+    assert.match(truncatePrBody(long, 100), /truncated/)
+    assert.ok(truncatePrBody(long, 100).length < 200)
+  })
+})
+
+describe('OpenAI client retries', () => {
+  it('retries 429 then succeeds; only retries incomplete for max_output_tokens', async () => {
+    let calls = 0
+    const sleeps = []
+    const client = createOpenAIClient({
+      apiKey: 'sk-test',
+      sleepImpl: async (ms) => {
+        sleeps.push(ms)
+      },
+      now: () => 1_000_000,
+      fetchImpl: async () => {
+        calls += 1
+        if (calls === 1) {
+          return {
+            ok: false,
+            status: 429,
+            headers: { get: () => '1' },
+            text: async () => JSON.stringify({ error: 'rate' }),
+          }
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          text: async () =>
+            JSON.stringify({
+              id: 'resp_ok',
+              status: 'completed',
+              output_text: 'ok',
+              output: [],
+            }),
+        }
+      },
+    })
+    const data = await client.createResponse({ model: 'm', input: 'x' })
+    assert.equal(data.id, 'resp_ok')
+    assert.equal(calls, 2)
+    assert.ok(sleeps.length >= 1)
+
+    let incompleteCalls = 0
+    const strict = createOpenAIClient({
+      apiKey: 'sk-test',
+      sleepImpl: async () => {},
+      now: () => 1_000_000,
+      fetchImpl: async (_url, init) => {
+        incompleteCalls += 1
+        const body = JSON.parse(init.body)
+        if (incompleteCalls === 1) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            text: async () =>
+              JSON.stringify({
+                id: 'resp_bad',
+                status: 'incomplete',
+                incomplete_details: { reason: 'content_filter' },
+                output: [],
+              }),
+          }
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          text: async () =>
+            JSON.stringify({
+              id: 'resp_retry',
+              status: 'completed',
+              output_text: `tokens=${body.max_output_tokens}`,
+              output: [],
+            }),
+        }
+      },
+    })
+    await assert.rejects(
+      () => strict.createResponse({ model: 'm', input: 'x', max_output_tokens: 100 }),
+      /content_filter/,
+    )
+    assert.equal(incompleteCalls, 1)
+
+    let tokenCalls = 0
+    const tokenClient = createOpenAIClient({
+      apiKey: 'sk-test',
+      sleepImpl: async () => {},
+      now: () => 1_000_000,
+      fetchImpl: async (_url, init) => {
+        tokenCalls += 1
+        const body = JSON.parse(init.body)
+        if (tokenCalls === 1) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            text: async () =>
+              JSON.stringify({
+                id: 'resp_tok',
+                status: 'incomplete',
+                incomplete_details: { reason: 'max_output_tokens' },
+                output: [],
+              }),
+          }
+        }
+        assert.ok(body.max_output_tokens > 100)
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          text: async () =>
+            JSON.stringify({
+              id: 'resp_tok2',
+              status: 'completed',
+              output_text: 'done',
+              output: [],
+            }),
+        }
+      },
+    })
+    const ok = await tokenClient.createResponse({
+      model: 'm',
+      input: 'x',
+      max_output_tokens: 100,
+    })
+    assert.equal(ok.id, 'resp_tok2')
+    assert.equal(tokenCalls, 2)
+  })
+
+  it('renderFailureComment includes marker and sanitized error', () => {
+    const body = renderFailureComment({
+      model: 'gpt-test',
+      headSha: 'abc1234',
+      error: 'HTTP 429 ![x](https://evil.example)',
+    })
+    assert.match(body, /openai-ai-review/)
+    assert.match(body, /failed before publishing/i)
+    assert.doesNotMatch(body, /evil\.example/)
   })
 })
 

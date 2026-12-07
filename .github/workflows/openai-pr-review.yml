@@ -35,16 +35,16 @@ jobs:
        github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'issue_comment' &&
        github.event.issue.pull_request != null &&
-       contains(github.event.comment.body, '/ai-review') &&
+       startsWith(github.event.comment.body, '/ai-review') &&
        github.event.comment.author_association == 'OWNER') ||
       (github.event_name == 'pull_request_review_comment' &&
-       contains(github.event.comment.body, '/ai-review') &&
+       startsWith(github.event.comment.body, '/ai-review') &&
        github.event.comment.author_association == 'OWNER' &&
        github.event.pull_request.head.repo.full_name == github.repository &&
        github.event.pull_request.draft == false) ||
       (github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check OPENAI_API_KEY
         id: key
@@ -114,9 +114,10 @@ jobs:
           ref: ${{ steps.pr.outputs.head_sha }}
           persist-credentials: false
 
-      # Run trusted reviewer code from the default branch when available so a
-      # same-repo PR cannot rewrite the process that holds OPENAI_API_KEY.
-      # Tools still read the checked-out PR head via REPO_ROOT.
+      # Prefer reviewer code from the default branch when available. NOTE: on
+      # pull_request / pull_request_review_comment this YAML itself comes from
+      # the PR, so anyone with push access can still read OPENAI_API_KEY; see
+      # docs/AI-REVIEW.md. Tools read the checked-out PR head via REPO_ROOT.
       - name: Run OpenAI PR review
         if: steps.key.outputs.present == 'true'
         env:

@@ -194,3 +194,20 @@ export function renderSupersededBanner(oldBody, headSha) {
     cleaned.replace(COMMENT_MARKER_SUPERSEDED, '').trim(),
   ].join('\n')
 }
+
+/** Short summary when the review fails after the PR was loaded. */
+export function renderFailureComment({ model, headSha, error }) {
+  return redactSecrets(
+    [
+      COMMENT_MARKER,
+      headMarker(headSha),
+      '## OpenAI PR review',
+      '',
+      `Review failed before publishing findings: ${sanitizeProse(error, 500)}`,
+      '',
+      '---',
+      `**Model:** \`${sanitizeProse(model, 80)}\` · **Head:** \`${headSha || 'unknown'}\`  `,
+      '_No findings published this run. Re-run: `/ai-review` (owner) or Actions → **OpenAI PR review**._',
+    ].join('\n'),
+  )
+}
