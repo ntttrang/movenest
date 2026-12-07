@@ -57,20 +57,17 @@ export function poseMetrics(
 }
 
 /**
- * Stable 2P identity: person on the viewer's left (smaller mirrored X after
- * CSS mirror ≈ larger raw landmark X) — we sort by raw torso-center X ascending
- * so index 0 is the left side of the *mirrored* stage (player standing on the
- * left from the family's view of the TV).
+ * Stable 2P identity for **screen-space** poses (already mirrored so x grows
+ * left→right as the family sees the TV). Slot 0 = leftmost = Kip.
  *
- * CSS `scaleX(-1)` flips the stage: a person on the left of the screen has a
- * *larger* raw MediaPipe X. Sorting descending by X puts left-of-screen first.
+ * Prefer `createIdentityTracker` for temporal lock across frames; this sort is
+ * the round-start / fallback ordering.
  */
 export function sortPosesLeftToRight<T extends LandmarkLike>(poses: T[][]): T[][] {
   return [...poses].sort((a, b) => {
     const ax = poseMetrics(a).torsoCenterX ?? 0.5
     const bx = poseMetrics(b).torsoCenterX ?? 0.5
-    // Descending X → left side of mirrored stage first.
-    return bx - ax
+    return ax - bx
   })
 }
 
