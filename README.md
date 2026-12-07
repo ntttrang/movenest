@@ -27,7 +27,7 @@ npm run synth        # CDK synth (no AWS credentials required)
 npm run eval:coach   # coach eval harness against a mocked Bedrock client
 ```
 
-AWS account setup (Identity Center, Bedrock Haiku 4.5, CDK bootstrap, OIDC deploy, demo family): **[docs/SETUP-AWS.md](./docs/SETUP-AWS.md)**.
+AWS account setup (Identity Center, Bedrock Haiku 4.5, CDK bootstrap, OIDC deploy, demo family): **[docs/SETUP-AWS.md](./docs/SETUP-AWS.md)** — prefer `npm run setup:aws` after `aws sso login --profile movenest` (see `scripts/`).
 
 Click **Start camera** and allow access. Stand back far enough that hips, knees and ankles are visible; up to two people are tracked, each with their own color and rep counter. **Try demo pose** runs the pipeline on a bundled photo when no webcam is available. **Reset reps** saves the current session and starts a new one.
 

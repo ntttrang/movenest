@@ -1,0 +1,19 @@
+# Example IAM Identity Center (SSO) profile for MoveNest.
+# Copy the block below into ~/.aws/config and replace the placeholders.
+#
+# One-time (cannot be scripted from this repo):
+#   1. Enable IAM Identity Center in your AWS account
+#   2. Create a user + AdministratorAccess permission set
+#   3. Copy the AWS access portal URL from the Identity Center console
+#
+# Then:
+#   aws sso login --profile movenest
+#   npm run setup:aws:preflight
+
+[profile movenest]
+sso_start_url = https://d-xxxxxxxxxx.awsapps.com/start
+sso_region = ap-southeast-1
+sso_account_id = 123456789012
+sso_role_name = AdministratorAccess
+region = ap-southeast-1
+output = json
