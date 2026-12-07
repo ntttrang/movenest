@@ -18,25 +18,29 @@ export const DEFAULT_TOOL_CAPS = Object.freeze({
 })
 
 /**
- * Parse `git grep -z -n` output: each match is `path\\0line:content\\n`.
- * Validates the complete path (not a colon-prefix) before accepting a line.
+ * Parse `git grep -z -n` output: each match is `path\\0lineno\\0content\\n`
+ * (Git NUL-terminates both the path and the line number).
+ * Validates the complete path before accepting a line.
  * @param {string} out
  * @param {string} root
  * @param {{ maxGrepMatches: number, maxGrepLineChars: number }} caps
+ * @param {Set<string>} [withheld]
  */
-export function parseGitGrepZ(out, root, caps) {
+export function parseGitGrepZ(out, root, caps, withheld) {
   const lines = []
   for (const raw of String(out || '').split('\n')) {
     if (!raw || lines.length >= caps.maxGrepMatches) break
-    const nul = raw.indexOf('\0')
-    if (nul === -1) continue
-    const file = raw.slice(0, nul)
-    const rest = raw.slice(nul + 1) // "lineno:content"
+    const first = raw.indexOf('\0')
+    if (first === -1) continue
+    const file = raw.slice(0, first)
+    const afterPath = raw.slice(first + 1)
+    const second = afterPath.indexOf('\0')
+    if (second === -1) continue
+    const lineno = afterPath.slice(0, second)
+    if (!/^\d+$/.test(lineno)) continue
+    if (withheld?.has(file.replace(/^\.\//, ''))) continue
     if (!resolveRepoPath(root, file).ok) continue
-    const colon = rest.indexOf(':')
-    if (colon === -1) continue
-    const lineno = rest.slice(0, colon)
-    const content = rest.slice(colon + 1, colon + 1 + caps.maxGrepLineChars)
+    const content = afterPath.slice(second + 1, second + 1 + caps.maxGrepLineChars)
     lines.push(`${file}:${lineno}:${content}`)
   }
   return lines
@@ -123,7 +127,12 @@ export const TOOL_DEFINITIONS = [
 ]
 
 /**
- * @param {{ root: string, filePatches?: Map<string, string>|Record<string,string>, caps?: Partial<typeof DEFAULT_TOOL_CAPS> }} opts
+ * @param {{
+ *   root: string,
+ *   filePatches?: Map<string, string>|Record<string,string>,
+ *   withheldPaths?: Iterable<string>,
+ *   caps?: Partial<typeof DEFAULT_TOOL_CAPS>,
+ * }} opts
  */
 export function createToolRunner(opts) {
   const root = opts.root
@@ -132,6 +141,9 @@ export function createToolRunner(opts) {
     opts.filePatches instanceof Map
       ? opts.filePatches
       : new Map(Object.entries(opts.filePatches || {}))
+  const withheld = new Set(
+    [...(opts.withheldPaths || [])].map((p) => String(p).replace(/^\.\//, '')),
+  )
 
   const evidence = []
 
@@ -145,9 +157,17 @@ export function createToolRunner(opts) {
     })
   }
 
+  function isWithheld(rel) {
+    const key = String(rel || '').replace(/^\.\//, '')
+    return withheld.has(key)
+  }
+
   function read_file({ path, start_line = null, end_line = null }) {
     const resolved = resolveRepoPath(root, path)
     if (!resolved.ok) return `ERROR: ${resolved.error}`
+    if (isWithheld(resolved.rel)) {
+      return `ERROR: content withheld (secret-like path): ${resolved.rel}`
+    }
     if (!existsSync(resolved.abs) || !statSync(resolved.abs).isFile()) {
       return `ERROR: not a file: ${resolved.rel}`
     }
@@ -216,7 +236,7 @@ export function createToolRunner(opts) {
       record('grep', { pattern: pat, path_glob, fixed_string }, msg)
       return msg
     }
-    const lines = parseGitGrepZ(out, root, caps)
+    const lines = parseGitGrepZ(out, root, caps, withheld)
     const text = lines.length ? lines.join('\n') : '(no matches)'
     record('grep', { pattern: pat, path_glob, fixed_string }, text)
     return text
@@ -240,6 +260,9 @@ export function createToolRunner(opts) {
   function get_diff({ file }) {
     const resolved = resolveRepoPath(root, file)
     const key = resolved.ok ? resolved.rel : String(file || '').replace(/^\.\//, '')
+    if (isWithheld(key)) {
+      return `ERROR: content withheld (secret-like path): ${key}`
+    }
     const patch = patches.get(key) || patches.get(file)
     if (!patch) {
       const known = [...patches.keys()].slice(0, 30).join(', ')

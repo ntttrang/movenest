@@ -73,6 +73,7 @@ export function createOpenAIClient(opts) {
       const payload = { ...body, max_output_tokens: maxOut, store: false }
 
       let res
+      let text
       try {
         res = await fetchImpl('https://api.openai.com/v1/responses', {
           method: 'POST',
@@ -83,15 +84,17 @@ export function createOpenAIClient(opts) {
           body: JSON.stringify(payload),
           signal: AbortSignal.timeout(timeoutMs),
         })
+        // Body read can fail after headers (reset/timeout) — retry as transport.
+        text = await res.text()
       } catch (err) {
-        if (attempt < maxAttempts && remaining > 1_500) {
-          await sleepImpl(Math.min(backoffMs(attempt), Math.max(0, remaining - 500)))
+        const left = deadline - now()
+        if (attempt < maxAttempts && left > 1_500) {
+          await sleepImpl(Math.min(backoffMs(attempt), Math.max(0, left - 500)))
           continue
         }
         throw err
       }
 
-      const text = await res.text()
       let data
       try {
         data = JSON.parse(text)

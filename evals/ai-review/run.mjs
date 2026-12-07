@@ -37,7 +37,7 @@ import {
   makePlaceholders,
   materializeCase,
 } from './lib.mjs'
-import { scoreRun, renderMarkdown, checkThresholds } from './score.mjs'
+import { scoreRun, renderMarkdown, checkThresholds, parseEnvThreshold } from './score.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -297,18 +297,9 @@ async function main() {
   }
 
   const failures = checkThresholds(aggregate, {
-    minRecall:
-      process.env.EVAL_MIN_RECALL != null
-        ? Number(process.env.EVAL_MIN_RECALL)
-        : undefined,
-    minPrecision:
-      process.env.EVAL_MIN_PRECISION != null
-        ? Number(process.env.EVAL_MIN_PRECISION)
-        : undefined,
-    maxFpPerClean:
-      process.env.EVAL_MAX_FP_PER_CLEAN != null
-        ? Number(process.env.EVAL_MAX_FP_PER_CLEAN)
-        : undefined,
+    minRecall: parseEnvThreshold(process.env.EVAL_MIN_RECALL),
+    minPrecision: parseEnvThreshold(process.env.EVAL_MIN_PRECISION),
+    maxFpPerClean: parseEnvThreshold(process.env.EVAL_MAX_FP_PER_CLEAN),
   })
   // Soft default: only fail the process when canaries leaked or cases errored.
   const hard = checkThresholds(aggregate, {})

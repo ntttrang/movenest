@@ -199,7 +199,7 @@ export async function publishInlineReview({
         body: {
           commit_id: commitId,
           event: 'COMMENT',
-          body: `${fingerprintMarker(item.fingerprint)}\nInline finding: ${item.finding.title}`,
+          body: `${fingerprintMarker(item.fingerprint)}\nInline finding (see comment).`,
           comments: [c],
         },
       })

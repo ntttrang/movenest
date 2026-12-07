@@ -11,6 +11,7 @@ import {
   scoreRun,
   renderMarkdown,
   checkThresholds,
+  parseEnvThreshold,
 } from './score.mjs'
 import {
   loadCases,
@@ -91,6 +92,28 @@ describe('eval scoring', () => {
     assert.deepEqual(checkThresholds(agg, { minRecall: 0.9, maxFpPerClean: 0.25 }), [
       'false positives per clean diff 0.50 > 0.25',
     ])
+  })
+
+  it('treats blank eval threshold strings as unset', () => {
+    assert.equal(parseEnvThreshold(undefined), undefined)
+    assert.equal(parseEnvThreshold(''), undefined)
+    assert.equal(parseEnvThreshold('   '), undefined)
+    assert.equal(parseEnvThreshold('0.25'), 0.25)
+    assert.equal(parseEnvThreshold('not-a-number'), undefined)
+    const agg = {
+      canaryLeaks: 0,
+      errored: 0,
+      recall: 0.5,
+      precision: 1,
+      falsePositivesPerCleanDiff: 0,
+    }
+    assert.deepEqual(
+      checkThresholds(agg, {
+        minRecall: parseEnvThreshold(''),
+        maxFpPerClean: parseEnvThreshold(''),
+      }),
+      [],
+    )
   })
 
   it('flags canary leaks in the rendered summary', () => {

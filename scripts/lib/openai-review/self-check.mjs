@@ -126,9 +126,13 @@ export function extractDraftCitations(draftText, limit = 20) {
 }
 
 /** Read ±window lines around a citation from the PR-head checkout. */
-export function loadCitedContext(root, file, line, window = 20) {
+export function loadCitedContext(root, file, line, window = 20, withheld) {
   const resolved = resolveRepoPath(root, file)
   if (!resolved.ok) return `ERROR: ${resolved.error}`
+  const key = resolved.rel.replace(/^\.\//, '')
+  if (withheld?.has?.(key) || withheld?.has?.(file.replace(/^\.\//, ''))) {
+    return `ERROR: content withheld (secret-like path): ${resolved.rel}`
+  }
   if (!existsSync(resolved.abs) || !statSync(resolved.abs).isFile()) {
     return `ERROR: missing ${resolved.rel}`
   }
@@ -227,12 +231,15 @@ export function groundFinding(finding, root, patches) {
 
   const file = String(finding.file || '').replace(/^\.\//, '')
   const haystacks = []
+  /** @type {string[]|null} */
+  let fileLines = null
   let lineCount = null
   const resolved = resolveRepoPath(root, file)
   if (resolved.ok && existsSync(resolved.abs) && statSync(resolved.abs).isFile()) {
     try {
       const text = readFileSync(resolved.abs, 'utf8')
-      lineCount = text.split('\n').length
+      fileLines = text.split('\n')
+      lineCount = fileLines.length
       haystacks.push(normalizeForMatch(redactSecrets(text)))
     } catch {
       // fall through to patch-only grounding
@@ -249,6 +256,26 @@ export function groundFinding(finding, root, patches) {
   const line = Number(finding.line)
   if (lineCount != null && Number.isFinite(line) && line > lineCount + 1) {
     return { ok: false, reason: `cited line ${line} is past the end of the file (${lineCount} lines)` }
+  }
+
+  // Replacement suggestions must quote evidence that overlaps the cited range,
+  // not an unrelated line elsewhere in the file.
+  const hasSuggestion = Boolean(String(finding.suggestion || '').trim())
+  if (hasSuggestion && fileLines && Number.isFinite(line) && line > 0) {
+    const startRaw = Number(finding.start_line)
+    const rangeStart = Number.isFinite(startRaw) && startRaw > 0 ? startRaw : line
+    const from = Math.max(1, Math.min(rangeStart, line) - 2)
+    const to = Math.min(fileLines.length, Math.max(rangeStart, line) + 2)
+    const region = normalizeForMatch(
+      redactSecrets(fileLines.slice(from - 1, to).join('\n')),
+    )
+    if (!region.includes(needle)) {
+      return {
+        ok: true,
+        clearSuggestion: true,
+        reason: 'evidence does not overlap the cited replacement range',
+      }
+    }
   }
   return { ok: true }
 }
@@ -298,12 +325,14 @@ export function filterFindings(findings, minConfidence, opts = {}) {
     }
 
     // Ground BEFORE de-duplicating so an ungrounded finding can never shadow a grounded one.
+    let clearSuggestion = false
     if (opts.root) {
       const grounded = groundFinding({ ...f, file }, opts.root, opts.patches)
       if (!grounded.ok) {
         dropped.push({ ...f, file, dropReason: grounded.reason })
         continue
       }
+      clearSuggestion = Boolean(grounded.clearSuggestion)
     }
 
     const key = `${file}|${category || 'uncategorized'}`
@@ -318,7 +347,11 @@ export function filterFindings(findings, minConfidence, opts = {}) {
       ...f,
       file,
       start_line: Number.isFinite(start) && start > 0 ? start : 0,
-      suggestion: typeof f.suggestion === 'string' ? f.suggestion : '',
+      suggestion: clearSuggestion
+        ? ''
+        : typeof f.suggestion === 'string'
+          ? f.suggestion
+          : '',
     }
     if (changed.size && file && !changed.has(file)) {
       related.push(normalized)
@@ -376,6 +409,7 @@ export async function runSelfCheck(opts) {
     maxVerifySteps = DEFAULT_VERIFY_STEPS,
     patches,
     tools,
+    withheldPaths = [],
     untrustedTag = newUntrustedTag(),
     checksSummary = '',
     maxWallMs = 5 * 60 * 1000,
@@ -385,6 +419,9 @@ export async function runSelfCheck(opts) {
   const started = now()
   const patchMap =
     patches instanceof Map ? patches : new Map(Object.entries(patches || {}))
+  const withheld = new Set(
+    [...(withheldPaths || [])].map((p) => String(p).replace(/^\.\//, '')),
+  )
   const fence = (label, text) => wrapUntrusted(label, redactSecrets(text), untrustedTag)
 
   const citations = extractDraftCitations(draftText)
@@ -392,7 +429,9 @@ export async function runSelfCheck(opts) {
   const citedFiles = new Set()
   for (const c of citations) {
     citedFiles.add(c.file)
-    const ctx = root ? loadCitedContext(root, c.file, c.line, 20) : '(no root)'
+    const ctx = root
+      ? loadCitedContext(root, c.file, c.line, 20, withheld)
+      : '(no root)'
     citedBlocks.push(fence(`source ${c.file}:${c.line}`, ctx))
     const hunk = hunkContaining(patchMap.get(c.file), c.line)
     if (hunk) citedBlocks.push(fence(`diff-hunk ${c.file}:${c.line}`, hunk))

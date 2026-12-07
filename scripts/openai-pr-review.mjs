@@ -250,8 +250,16 @@ export async function runReview(opts) {
     files,
     maxDiffChars,
   )
-  const tools = createToolRunner({ root, filePatches: patches })
-  const verifyTools = createToolRunner({ root, filePatches: patches })
+  const tools = createToolRunner({
+    root,
+    filePatches: patches,
+    withheldPaths: withheldFiles,
+  })
+  const verifyTools = createToolRunner({
+    root,
+    filePatches: patches,
+    withheldPaths: withheldFiles,
+  })
   const changedFiles = files.map((f) => f.filename)
   const guidanceFile =
     (guidanceConfigPath && existsSync(guidanceConfigPath) && guidanceConfigPath) ||
@@ -324,6 +332,7 @@ export async function runReview(opts) {
     maxVerifySteps,
     patches,
     tools: verifyTools,
+    withheldPaths: withheldFiles,
     untrustedTag,
     checksSummary: checks.text,
   })

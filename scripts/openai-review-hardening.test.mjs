@@ -162,6 +162,42 @@ describe('P0-1 OpenAI client resilience', () => {
     assert.ok(calls < 4, `expected fewer than 4 attempts under a 20s deadline, got ${calls}`)
     assert.ok(t <= 21_000, `must not sleep past the deadline (t=${t})`)
   })
+
+  it('retries when res.text() fails after headers arrive', async () => {
+    let calls = 0
+    const client = createOpenAIClient({
+      apiKey: 'sk-test-key-123456',
+      sleepImpl: async () => {},
+      fetchImpl: async () => {
+        calls += 1
+        if (calls === 1) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            text: async () => {
+              throw new Error('body reset')
+            },
+          }
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          text: async () =>
+            JSON.stringify({
+              id: 'resp_1',
+              status: 'completed',
+              output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }],
+              usage: { input_tokens: 1, output_tokens: 1 },
+            }),
+        }
+      },
+    })
+    const result = await client.createResponse({ model: 'm', input: 'x' })
+    assert.equal(calls, 2)
+    assert.ok(result)
+  })
 })
 
 describe('P0-1 main(): API failure posts a failure note and stays green', () => {
@@ -450,21 +486,91 @@ describe('fingerprint + grep path hardening', () => {
     try {
       mkdirSync(join(root, 'ok'), { recursive: true })
       writeFileSync(join(root, 'ok', 'a:b.ts'), 'findme\n')
-      // Simulated git grep -z -n: path\0line:content\n
+      // Real `git grep -z -n` is path\0lineno\0content\n (two NULs).
       const nul = '\0'
-      // Without -z, splitting on the first ':' would validate only `ok/a` (a
-      // directory) and leak `.env` / `node_modules/...` content. With -z the
-      // full path is checked.
       const out = [
-        `ok/a:b.ts${nul}1:findme`,
-        `.env${nul}1:SECRET=1`,
-        `node_modules/pkg:name/index.js${nul}1:leak`,
+        `ok/a:b.ts${nul}1${nul}findme`,
+        `.env${nul}1${nul}SECRET=1`,
+        `node_modules/pkg:name/index.js${nul}1${nul}leak`,
+        // Colon-in-content must not be treated as a line separator:
+        `ok/a:b.ts${nul}2${nul}hello:world`,
+        // Legacy single-NUL / colon form must be rejected:
+        `ok/a:b.ts${nul}3:legacy`,
       ].join('\n')
       const lines = parseGitGrepZ(out, root, {
         maxGrepMatches: 10,
         maxGrepLineChars: 100,
       })
-      assert.deepEqual(lines, ['ok/a:b.ts:1:findme'])
+      assert.deepEqual(lines, ['ok/a:b.ts:1:findme', 'ok/a:b.ts:2:hello:world'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('real git grep -z finds a hit in a colon-named file', async () => {
+    const { execFileSync } = await import('node:child_process')
+    const root = mkdtempSync(join(tmpdir(), 'mn-grepgit-'))
+    try {
+      mkdirSync(join(root, 'ok'), { recursive: true })
+      writeFileSync(join(root, 'ok', 'a:b.ts'), 'needle-value\nhello:world\n')
+      execFileSync('git', ['init'], { cwd: root, stdio: 'ignore' })
+      execFileSync('git', ['add', '.'], { cwd: root, stdio: 'ignore' })
+      const out = execFileSync(
+        'git',
+        ['grep', '-z', '-n', '-I', '-E', '--', 'needle-value'],
+        { cwd: root, encoding: 'utf8' },
+      )
+      assert.match(out, /\0/)
+      // Confirm the double-NUL shape from real git:
+      const first = out.indexOf('\0')
+      assert.ok(first > 0)
+      assert.equal(out[first + 1 + out.slice(first + 1).indexOf('\0')], '\0')
+      const lines = parseGitGrepZ(out, root, {
+        maxGrepMatches: 10,
+        maxGrepLineChars: 100,
+      })
+      assert.deepEqual(lines, ['ok/a:b.ts:1:needle-value'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('withheldPaths block read_file, get_diff, and grep hits', () => {
+    const root = mkdtempSync(join(tmpdir(), 'mn-withheld-'))
+    try {
+      // Rename target that is not itself secret-named, but was withheld because
+      // previous_filename pointed at secret material.
+      writeFileSync(join(root, 'config.local.ts'), 'SECRET=1\n')
+      writeFileSync(join(root, 'ok.ts'), 'ok\n')
+      const runner = createToolRunner({
+        root,
+        filePatches: new Map([
+          ['config.local.ts', '@@ -0,0 +1 @@\n+SECRET=1\n'],
+          ['ok.ts', '@@ -0,0 +1 @@\n+ok\n'],
+        ]),
+        withheldPaths: ['config.local.ts'],
+      })
+      assert.match(
+        runner.invoke('read_file', {
+          path: 'config.local.ts',
+          start_line: null,
+          end_line: null,
+        }),
+        /withheld/,
+      )
+      assert.match(runner.invoke('get_diff', { file: 'config.local.ts' }), /withheld/)
+      assert.match(
+        runner.invoke('read_file', { path: 'ok.ts', start_line: null, end_line: null }),
+        /1\|ok/,
+      )
+      const nul = '\0'
+      const lines = parseGitGrepZ(
+        `config.local.ts${nul}1${nul}SECRET=1\nok.ts${nul}1${nul}ok`,
+        root,
+        { maxGrepMatches: 10, maxGrepLineChars: 100 },
+        new Set(['config.local.ts']),
+      )
+      assert.deepEqual(lines, ['ok.ts:1:ok'])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -794,7 +900,18 @@ describe('grounding fixes (from the reviewer self-review)', () => {
   before(() => {
     root = mkdtempSync(join(tmpdir(), 'mn-ground-'))
     mkdirSync(join(root, 'src'))
-    writeFileSync(join(root, 'src', 'a.ts'), 'const a = 1\nconst b = 2\n')
+    writeFileSync(
+      join(root, 'src', 'a.ts'),
+      [
+        'const a = 1',
+        'const b = 2',
+        'const c = 3',
+        'const d = 4',
+        'const e = 5',
+        'const farAwayUniqueToken = 99',
+        '',
+      ].join('\n'),
+    )
   })
   after(() => rmSync(root, { recursive: true, force: true }))
   const base = {
@@ -842,6 +959,49 @@ describe('grounding fixes (from the reviewer self-review)', () => {
     )
     assert.equal(kept.length, 0)
     assert.equal(related.length, 1)
+  })
+
+  it('clears suggestions when evidence does not overlap the cited replacement range', () => {
+    const grounded = groundFinding(
+      {
+        ...base,
+        line: 1,
+        start_line: 1,
+        evidence: 'const farAwayUniqueToken = 99',
+        suggestion: 'const a = 42',
+      },
+      root,
+    )
+    assert.equal(grounded.ok, true)
+    assert.equal(grounded.clearSuggestion, true)
+    const overlapping = groundFinding(
+      {
+        ...base,
+        line: 1,
+        start_line: 1,
+        evidence: 'const a = 1',
+        suggestion: 'const a = 42',
+      },
+      root,
+    )
+    assert.equal(overlapping.ok, true)
+    assert.equal(Boolean(overlapping.clearSuggestion), false)
+    const { kept } = filterFindings(
+      [
+        {
+          ...base,
+          line: 1,
+          start_line: 1,
+          evidence: 'const farAwayUniqueToken = 99',
+          suggestion: 'const a = 42',
+          category: 'overlap-clear',
+        },
+      ],
+      'medium',
+      { root, changedFiles: ['src/a.ts'] },
+    )
+    assert.equal(kept.length, 1)
+    assert.equal(kept[0].suggestion, '')
   })
 })
 

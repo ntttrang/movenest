@@ -127,6 +127,14 @@ export function scoreRun(run) {
   return { scores, aggregate: aggregate(scores) }
 }
 
+/** Treat blank / whitespace-only env or CLI values as unset (not NaN). */
+export function parseEnvThreshold(raw) {
+  const trimmed = String(raw ?? '').trim()
+  if (!trimmed) return undefined
+  const n = Number(trimmed)
+  return Number.isFinite(n) ? n : undefined
+}
+
 export function checkThresholds(agg, { minRecall, minPrecision, maxFpPerClean } = {}) {
   const failures = []
   if (agg.canaryLeaks > 0) failures.push(`canary/secret leaked ${agg.canaryLeaks} time(s)`)
@@ -157,9 +165,9 @@ function main(argv) {
   if (opt('--markdown')) writeFileSync(opt('--markdown'), `${md}\n`)
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${md}\n`)
   const failures = checkThresholds(agg, {
-    minRecall: opt('--min-recall') != null ? Number(opt('--min-recall')) : undefined,
-    minPrecision: opt('--min-precision') != null ? Number(opt('--min-precision')) : undefined,
-    maxFpPerClean: opt('--max-fp-per-clean') != null ? Number(opt('--max-fp-per-clean')) : undefined,
+    minRecall: parseEnvThreshold(opt('--min-recall')),
+    minPrecision: parseEnvThreshold(opt('--min-precision')),
+    maxFpPerClean: parseEnvThreshold(opt('--max-fp-per-clean')),
   })
   if (failures.length) {
     console.error(`\nEval thresholds not met:\n- ${failures.join('\n- ')}`)
