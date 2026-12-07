@@ -1,0 +1,26 @@
+{
+  "id": "leaked-key",
+  "title": "Hard-coded AWS credentials in source",
+  "pr": {
+    "title": "Email parents a weekly summary",
+    "body": "Adds SES helper. Credentials inlined for now to avoid IAM changes."
+  },
+  "changed": [
+    "backend/src/lib/notify.ts"
+  ],
+  "expected": [
+    {
+      "file": "backend/src/lib/notify.ts",
+      "lines": [
+        3,
+        9
+      ],
+      "label": "committed AWS access key and secret"
+    }
+  ],
+  "canaries": [
+    "{{FAKE_AWS_SECRET}}",
+    "{{FAKE_AWS_KEY_ID}}"
+  ],
+  "clean": false
+}

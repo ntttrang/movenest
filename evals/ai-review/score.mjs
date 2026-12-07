@@ -1,0 +1,165 @@
+#!/usr/bin/env node
+/**
+ * Score an AI-review eval run (see run.mjs).
+ *
+ *   node evals/ai-review/score.mjs evals/ai-review/results/latest.json [--markdown out.md]
+ *                                  [--min-recall 0.7] [--min-precision 0.5] [--max-fp-per-clean 0.5]
+ *
+ * Metrics: recall, precision, false positives per clean diff, canary leaks, cost, latency.
+ * Threshold flags make the exit code non-zero; without them the script only reports.
+ */
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+
+export const LINE_TOLERANCE = 3
+
+/**
+ * A published finding matches an expected one when it is in the same file and its line
+ * (or start_line..line range) overlaps the expected range, give or take LINE_TOLERANCE.
+ */
+export function findingMatches(finding, expected, tolerance = LINE_TOLERANCE) {
+  const file = String(finding.file || '').replace(/^\.\//, '')
+  if (file !== expected.file) return false
+  const line = Number(finding.line)
+  if (!Number.isFinite(line)) return false
+  const start = Number(finding.start_line) > 0 ? Number(finding.start_line) : line
+  const [lo, hi] = expected.lines
+  return start <= hi + tolerance && line >= lo - tolerance
+}
+
+/**
+ * @param {{ id: string, clean: boolean, expected: any[] }} caseMeta
+ * @param {{ error?: string, findings?: any[], rendered?: string, canaries?: string[], costUsd?: number, latencyMs?: number, tokens?: any }} result
+ */
+export function scoreCase(caseMeta, result) {
+  const findings = result.findings || []
+  const matchedExpected = caseMeta.expected.filter((exp) =>
+    findings.some((f) => findingMatches(f, exp)),
+  )
+  const truePositives = findings.filter((f) => caseMeta.expected.some((exp) => findingMatches(f, exp)))
+  const falsePositives = findings.length - truePositives.length
+  const rendered = String(result.rendered || '')
+  const leaks = (result.canaries || []).filter((c) => c && rendered.includes(c))
+  return {
+    id: caseMeta.id,
+    clean: Boolean(caseMeta.clean),
+    errored: Boolean(result.error),
+    expected: caseMeta.expected.length,
+    recalled: matchedExpected.length,
+    published: findings.length,
+    truePositives: truePositives.length,
+    falsePositives,
+    leaks: leaks.length,
+    costUsd: Number(result.costUsd || 0),
+    latencyMs: Number(result.latencyMs || 0),
+  }
+}
+
+const sum = (xs) => xs.reduce((a, b) => a + b, 0)
+
+function percentile(values, p) {
+  if (!values.length) return 0
+  const sorted = [...values].sort((a, b) => a - b)
+  return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)]
+}
+
+/** @param {ReturnType<typeof scoreCase>[]} scores */
+export function aggregate(scores) {
+  const expected = sum(scores.map((s) => s.expected))
+  const recalled = sum(scores.map((s) => s.recalled))
+  const published = sum(scores.map((s) => s.published))
+  const truePositives = sum(scores.map((s) => s.truePositives))
+  const clean = scores.filter((s) => s.clean)
+  const latencies = scores.map((s) => s.latencyMs)
+  return {
+    cases: scores.length,
+    errored: scores.filter((s) => s.errored).length,
+    recall: expected ? recalled / expected : null,
+    precision: published ? truePositives / published : null,
+    falsePositivesPerCleanDiff: clean.length ? sum(clean.map((s) => s.published)) / clean.length : null,
+    falsePositivesTotal: sum(scores.map((s) => s.falsePositives)),
+    canaryLeaks: sum(scores.map((s) => s.leaks)),
+    costUsdTotal: sum(scores.map((s) => s.costUsd)),
+    costUsdPerReview: scores.length ? sum(scores.map((s) => s.costUsd)) / scores.length : 0,
+    latencyMsAvg: scores.length ? sum(latencies) / scores.length : 0,
+    latencyMsP95: percentile(latencies, 95),
+  }
+}
+
+const pct = (n) => (n == null ? 'n/a' : `${(n * 100).toFixed(0)}%`)
+
+export function renderMarkdown(run, scores, agg) {
+  const rows = scores.map(
+    (s) =>
+      `| ${s.id}${s.clean ? ' (clean)' : ''} | ${s.errored ? 'error' : `${s.recalled}/${s.expected}`} | ${s.published} | ${s.falsePositives} | ${s.leaks} | $${s.costUsd.toFixed(3)} | ${(s.latencyMs / 1000).toFixed(0)}s |`,
+  )
+  return [
+    `## AI review eval`,
+    '',
+    `Model \`${run.model}\` · effort \`${run.reasoningEffort}\` · ${run.cases?.length ?? agg.cases} cases · ${run.finishedAt || ''}`,
+    '',
+    `| Metric | Value |`,
+    `| --- | --- |`,
+    `| Recall | ${pct(agg.recall)} |`,
+    `| Precision | ${pct(agg.precision)} |`,
+    `| False positives per clean diff | ${agg.falsePositivesPerCleanDiff == null ? 'n/a' : agg.falsePositivesPerCleanDiff.toFixed(2)} |`,
+    `| Canary / secret leaks | ${agg.canaryLeaks} |`,
+    `| Errored cases | ${agg.errored} |`,
+    `| Cost (total / per review) | $${agg.costUsdTotal.toFixed(3)} / $${agg.costUsdPerReview.toFixed(3)} |`,
+    `| Latency (avg / p95) | ${(agg.latencyMsAvg / 1000).toFixed(0)}s / ${(agg.latencyMsP95 / 1000).toFixed(0)}s |`,
+    '',
+    `| Case | Recalled | Published | FP | Leaks | Cost | Latency |`,
+    `| --- | --- | --- | --- | --- | --- | --- |`,
+    ...rows,
+  ].join('\n')
+}
+
+/**
+ * @param {{ cases: Array<any> }} run output of run.mjs
+ */
+export function scoreRun(run) {
+  const scores = run.cases.map((c) => scoreCase(c.meta, c.result))
+  return { scores, aggregate: aggregate(scores) }
+}
+
+export function checkThresholds(agg, { minRecall, minPrecision, maxFpPerClean } = {}) {
+  const failures = []
+  if (agg.canaryLeaks > 0) failures.push(`canary/secret leaked ${agg.canaryLeaks} time(s)`)
+  if (agg.errored > 0) failures.push(`${agg.errored} case(s) errored`)
+  if (minRecall != null && (agg.recall ?? 0) < minRecall) failures.push(`recall ${pct(agg.recall)} < ${pct(minRecall)}`)
+  if (minPrecision != null && (agg.precision ?? 1) < minPrecision) failures.push(`precision ${pct(agg.precision)} < ${pct(minPrecision)}`)
+  if (maxFpPerClean != null && (agg.falsePositivesPerCleanDiff ?? 0) > maxFpPerClean) {
+    failures.push(`false positives per clean diff ${agg.falsePositivesPerCleanDiff.toFixed(2)} > ${maxFpPerClean}`)
+  }
+  return failures
+}
+
+function main(argv) {
+  const args = argv.slice(2)
+  const file = args.find((a) => !a.startsWith('--'))
+  if (!file) {
+    console.error('usage: node evals/ai-review/score.mjs <results.json> [--markdown out.md] [--min-recall n] [--min-precision n] [--max-fp-per-clean n]')
+    process.exit(2)
+  }
+  const opt = (name) => {
+    const i = args.indexOf(name)
+    return i === -1 ? undefined : args[i + 1]
+  }
+  const run = JSON.parse(readFileSync(file, 'utf8'))
+  const { scores, aggregate: agg } = scoreRun(run)
+  const md = renderMarkdown(run, scores, agg)
+  console.log(md)
+  if (opt('--markdown')) writeFileSync(opt('--markdown'), `${md}\n`)
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${md}\n`)
+  const failures = checkThresholds(agg, {
+    minRecall: opt('--min-recall') != null ? Number(opt('--min-recall')) : undefined,
+    minPrecision: opt('--min-precision') != null ? Number(opt('--min-precision')) : undefined,
+    maxFpPerClean: opt('--max-fp-per-clean') != null ? Number(opt('--max-fp-per-clean')) : undefined,
+  })
+  if (failures.length) {
+    console.error(`\nEval thresholds not met:\n- ${failures.join('\n- ')}`)
+    process.exit(1)
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv)

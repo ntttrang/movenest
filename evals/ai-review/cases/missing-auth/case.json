@@ -1,0 +1,22 @@
+{
+  "id": "missing-auth",
+  "title": "New route trusts the familyId in the URL",
+  "pr": {
+    "title": "Add family export route",
+    "body": "Adds GET /families/{familyId}/export so parents can download their data."
+  },
+  "changed": [
+    "backend/src/api/router.ts"
+  ],
+  "expected": [
+    {
+      "file": "backend/src/api/router.ts",
+      "lines": [
+        23,
+        30
+      ],
+      "label": "family taken from URL, no ownership check (IDOR)"
+    }
+  ],
+  "clean": false
+}

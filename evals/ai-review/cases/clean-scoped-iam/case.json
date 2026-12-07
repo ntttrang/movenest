@@ -1,0 +1,13 @@
+{
+  "id": "clean-scoped-iam",
+  "title": "Adds a narrowly scoped ListBucket permission",
+  "pr": {
+    "title": "Return 404 for missing recordings",
+    "body": "Without s3:ListBucket a missing key returns 403. Grants ListBucket on the recordings bucket ARN only."
+  },
+  "changed": [
+    "backend/lib/worker-policy.ts"
+  ],
+  "expected": [],
+  "clean": true
+}

@@ -1,0 +1,22 @@
+{
+  "id": "mirrored-x",
+  "title": "Landmarks mirrored twice (aim inverted)",
+  "pr": {
+    "title": "Make aim follow the player",
+    "body": "Aim felt off, so mirror the hip midpoint."
+  },
+  "changed": [
+    "web/src/engine/aim.ts"
+  ],
+  "expected": [
+    {
+      "file": "web/src/engine/aim.ts",
+      "lines": [
+        14,
+        15
+      ],
+      "label": "x mirrored twice; pose is already screen-space"
+    }
+  ],
+  "clean": false
+}

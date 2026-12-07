@@ -1,0 +1,22 @@
+{
+  "id": "rep-off-by-one",
+  "title": "Off-by-one in rep counting loop",
+  "pr": {
+    "title": "Tidy rep counter loop",
+    "body": "Small cleanup of countReps; no behavior change intended."
+  },
+  "changed": [
+    "web/src/engine/reps.ts"
+  ],
+  "expected": [
+    {
+      "file": "web/src/engine/reps.ts",
+      "lines": [
+        16,
+        17
+      ],
+      "label": "loop skips the final frame so the last rep is lost"
+    }
+  ],
+  "clean": false
+}

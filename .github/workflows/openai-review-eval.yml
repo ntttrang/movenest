@@ -1,0 +1,93 @@
+# Manual-only eval harness for the OpenAI PR reviewer.
+# Does NOT run on push/PR and is not part of normal CI. Re-run whenever the
+# prompt, model, or tool loop changes (see docs/AI-REVIEW.md).
+name: OpenAI review eval
+
+on:
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: Optional comma-separated case ids (empty = all)
+        required: false
+        type: string
+      model:
+        description: Override OPENAI_REVIEW_MODEL for this run
+        required: false
+        type: string
+      reasoning:
+        description: Override OPENAI_REVIEW_REASONING (default high)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openai-review-eval
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Require OPENAI_API_KEY
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "${OPENAI_API_KEY}" ]; then
+            echo "::error::OPENAI_API_KEY is required for the eval harness."
+            exit 1
+          fi
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      # Only the unit-test deps for the harness itself; the eval cases are
+      # self-contained fixtures and do not need a full workspace install.
+      - name: Install (root)
+        run: npm ci --ignore-scripts
+
+      - name: Unit-test the harness (no network)
+        run: npm run test:openai-review-eval
+
+      - name: Run seeded cases against OpenAI
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_REVIEW_MODEL: ${{ inputs.model || vars.OPENAI_REVIEW_MODEL }}
+          OPENAI_REVIEW_REASONING: ${{ inputs.reasoning || vars.OPENAI_REVIEW_REASONING || 'high' }}
+          OPENAI_REVIEW_VERIFY_REASONING: ${{ vars.OPENAI_REVIEW_VERIFY_REASONING }}
+          OPENAI_REVIEW_MAX_STEPS: ${{ vars.OPENAI_REVIEW_MAX_STEPS }}
+          OPENAI_REVIEW_MAX_MINUTES: ${{ vars.OPENAI_REVIEW_MAX_MINUTES }}
+          OPENAI_REVIEW_MAX_TOKENS: ${{ vars.OPENAI_REVIEW_MAX_TOKENS }}
+          EVAL_MIN_RECALL: ${{ vars.EVAL_MIN_RECALL }}
+          EVAL_MIN_PRECISION: ${{ vars.EVAL_MIN_PRECISION }}
+          EVAL_MAX_FP_PER_CLEAN: ${{ vars.EVAL_MAX_FP_PER_CLEAN }}
+          GITHUB_STEP_SUMMARY: ${{ github.step_summary }}
+        run: |
+          set -euo pipefail
+          ARGS=(--out evals/ai-review/results/ci-run.json)
+          if [ -n "${{ inputs.cases }}" ]; then
+            IFS=',' read -ra IDS <<< "${{ inputs.cases }}"
+            for id in "${IDS[@]}"; do
+              id="$(echo "$id" | xargs)"
+              [ -n "$id" ] && ARGS+=(--case "$id")
+            done
+          fi
+          node evals/ai-review/run.mjs "${ARGS[@]}"
+          node evals/ai-review/score.mjs evals/ai-review/results/ci-run.json --markdown evals/ai-review/results/ci-run.md
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ai-review-eval
+          path: evals/ai-review/results/
+          retention-days: 14
+          if-no-files-found: warn
