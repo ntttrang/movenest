@@ -10,14 +10,17 @@ import {
   renderSummaryComment,
   renderInlineComment,
   renderSupersededBanner,
+  extractHeadFromSummary,
 } from './render.mjs'
 
-function isBotUser(user) {
-  const login = user?.login || ''
-  return Boolean(user?.type === 'Bot' || login.endsWith('[bot]'))
+function isOurBotUser(user) {
+  // Only the identity GITHUB_TOKEN posts as — avoid PATCH 403 on other bots.
+  return user?.login === 'github-actions[bot]'
 }
 
 /**
+ * Collect fingerprints from INLINE review comments only (not the summary),
+ * so outside-diff items in the rewritten summary do not flip-flop.
  * @param {object} opts
  * @param {(pathname: string, init?: object) => Promise<any>} opts.gh
  */
@@ -28,23 +31,7 @@ export async function collectPostedFingerprints({
   pullNumber,
 }) {
   const fps = new Set()
-
-  // Issue (conversation) comments
   let page = 1
-  for (;;) {
-    const data = await gh(
-      `/repos/${owner}/${repo}/issues/${pullNumber}/comments?per_page=100&page=${page}`,
-    )
-    if (!Array.isArray(data) || data.length === 0) break
-    for (const c of data) {
-      for (const fp of extractFingerprintsFromText(c.body)) fps.add(fp)
-    }
-    if (data.length < 100) break
-    page += 1
-  }
-
-  // Pull request review comments (inline)
-  page = 1
   for (;;) {
     const data = await gh(
       `/repos/${owner}/${repo}/pulls/${pullNumber}/comments?per_page=100&page=${page}`,
@@ -56,7 +43,6 @@ export async function collectPostedFingerprints({
     if (data.length < 100) break
     page += 1
   }
-
   return fps
 }
 
@@ -86,7 +72,7 @@ export async function upsertSummaryComment({
       (c) =>
         typeof c.body === 'string' &&
         c.body.includes(COMMENT_MARKER) &&
-        isBotUser(c.user),
+        isOurBotUser(c.user),
     )
     .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
 
@@ -94,19 +80,22 @@ export async function upsertSummaryComment({
 
   // Mark accidental duplicate summaries as superseded (do not delete history).
   for (const dupe of dupes) {
-    await gh(`/repos/${owner}/${repo}/issues/comments/${dupe.id}`, {
-      method: 'PATCH',
-      body: {
-        body: renderSupersededBanner(dupe.body, headSha),
-      },
-    })
-    notice(`::notice::Marked duplicate summary #${dupe.id} as superseded`)
+    try {
+      await gh(`/repos/${owner}/${repo}/issues/comments/${dupe.id}`, {
+        method: 'PATCH',
+        body: {
+          body: renderSupersededBanner(dupe.body, headSha),
+        },
+      })
+      notice(`::notice::Marked duplicate summary #${dupe.id} as superseded`)
+    } catch (err) {
+      notice(`::notice::Could not supersede comment #${dupe.id}: ${err.message}`)
+    }
   }
 
   let previousHeadSha
   if (primary) {
-    const m = /Head:\s*`([0-9a-f]{7,40})`/i.exec(primary.body || '')
-    previousHeadSha = m?.[1]
+    previousHeadSha = extractHeadFromSummary(primary.body)
     await gh(`/repos/${owner}/${repo}/issues/comments/${primary.id}`, {
       method: 'PATCH',
       body: { body },

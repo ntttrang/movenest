@@ -121,9 +121,38 @@ export function redactSecrets(text, secrets = {}) {
   }
   out = out
     .replace(/\bsk-[A-Za-z0-9_-]{10,}\b/g, '[REDACTED_OPENAI_KEY]')
-    .replace(/\bghs_[A-Za-z0-9_]{10,}\b/g, '[REDACTED_GITHUB_TOKEN]')
+    .replace(/\bgh[pousr]_[A-Za-z0-9_]{10,}\b/g, '[REDACTED_GITHUB_TOKEN]')
     .replace(/\bgithub_pat_[A-Za-z0-9_]{10,}\b/g, '[REDACTED_GITHUB_PAT]')
   return out
+}
+
+/**
+ * Sanitize model-controlled prose before posting as Markdown.
+ * Strips HTML/comments, images, non-GitHub links, and @mentions.
+ */
+export function sanitizeProse(s, maxLen = 1500) {
+  let out = redactSecrets(s)
+  out = out
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<\/?[a-z][^>]*>/gi, '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\((?!https:\/\/github\.com\/)[^)]*\)/g, '$1')
+    .replace(/@(?=[A-Za-z0-9-])/g, '@\u200b')
+  if (out.length > maxLen) out = `${out.slice(0, maxLen)}…`
+  return out
+}
+
+/** Pick a fence long enough that suggestion body cannot close it early. */
+export function fenceFor(body) {
+  const longest = Math.max(
+    2,
+    ...(String(body).match(/`+/g) || []).map((m) => m.length),
+  )
+  return '`'.repeat(longest + 1)
+}
+
+export function escapePathForMarkdown(path) {
+  return String(path || '').replace(/`/g, "'")
 }
 
 /**

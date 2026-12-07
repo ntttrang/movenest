@@ -4,7 +4,8 @@ import {
   statSync,
   existsSync,
 } from 'node:fs'
-import { join, relative } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
 import { resolveRepoPath, truncateText, redactSecrets } from './paths.mjs'
 
 export const DEFAULT_TOOL_CAPS = Object.freeze({
@@ -38,15 +39,16 @@ export const TOOL_DEFINITIONS = [
     type: 'function',
     name: 'grep',
     description:
-      'Search file contents under the repo (or a path_glob directory prefix) for a JS RegExp pattern.',
+      'Search tracked files via git grep (5s timeout, skips binaries). Prefer fixed_string=true for literal search; otherwise Extended RegExp (-E).',
     strict: true,
     parameters: {
       type: 'object',
       properties: {
         pattern: { type: 'string' },
         path_glob: { type: ['string', 'null'] },
+        fixed_string: { type: ['boolean', 'null'] },
       },
-      required: ['pattern', 'path_glob'],
+      required: ['pattern', 'path_glob', 'fixed_string'],
       additionalProperties: false,
     },
   },
@@ -143,66 +145,61 @@ export function createToolRunner(opts) {
     return out
   }
 
-  function walkFiles(dirAbs, acc) {
-    let entries
-    try {
-      entries = readdirSync(dirAbs, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const ent of entries) {
-      if (ent.name === '.git' || ent.name === 'node_modules') continue
-      const abs = join(dirAbs, ent.name)
-      const rel = relative(root, abs).split('\\').join('/')
-      const check = resolveRepoPath(root, rel)
-      if (!check.ok) continue
-      if (ent.isDirectory()) walkFiles(abs, acc)
-      else if (ent.isFile()) acc.push(check)
-    }
-  }
-
-  function grep({ pattern, path_glob = null }) {
-    let re
-    try {
-      re = new RegExp(pattern, 'g')
-    } catch (err) {
-      return `ERROR: invalid regexp: ${err.message}`
-    }
-    let base = root
+  function grep({ pattern, path_glob = null, fixed_string = true }) {
+    const pat = String(pattern ?? '')
+    if (!pat) return 'ERROR: pattern is required'
+    if (pat.length > 200) return 'ERROR: pattern too long'
+    let relBase = '.'
     if (path_glob) {
-      const resolved = resolveRepoPath(root, path_glob.replace(/\*\*.*$/, '').replace(/\*$/, '') || '.')
+      const cleaned = String(path_glob).replace(/\*\*.*$/, '').replace(/\*$/, '') || '.'
+      const resolved = resolveRepoPath(root, cleaned)
       if (!resolved.ok) return `ERROR: ${resolved.error}`
-      base = resolved.abs
-      if (existsSync(base) && statSync(base).isFile()) {
-        base = join(base, '..')
-      }
+      relBase = resolved.rel === '.' ? '.' : resolved.rel
     }
-    const files = []
-    if (existsSync(base)) walkFiles(base, files)
-    const matches = []
-    for (const file of files) {
-      let text
-      try {
-        text = readFileSync(file.abs, 'utf8')
-      } catch {
-        continue
+    const args = [
+      '-C',
+      root,
+      'grep',
+      '-n',
+      '-I',
+      '--max-count',
+      String(Math.min(20, caps.maxGrepMatches)),
+      fixed_string === false ? '-E' : '-F',
+      '-e',
+      pat,
+      '--',
+      relBase,
+    ]
+    let out = ''
+    try {
+      out = execFileSync('git', args, {
+        timeout: 5_000,
+        maxBuffer: 1 << 20,
+        encoding: 'utf8',
+      })
+    } catch (err) {
+      if (err?.status === 1) {
+        const empty = '(no matches)'
+        record('grep', { pattern: pat, path_glob, fixed_string }, empty)
+        return empty
       }
-      const lines = text.split('\n')
-      for (let i = 0; i < lines.length; i++) {
-        re.lastIndex = 0
-        if (!re.test(lines[i])) continue
-        const line = lines[i].slice(0, caps.maxGrepLineChars)
-        matches.push(`${file.rel}:${i + 1}:${line}`)
-        if (matches.length >= caps.maxGrepMatches) {
-          const out = `${matches.join('\n')}\n… match cap ${caps.maxGrepMatches} reached`
-          record('grep', { pattern, path_glob }, out)
-          return out
-        }
-      }
+      const msg = `ERROR: grep failed or timed out`
+      record('grep', { pattern: pat, path_glob, fixed_string }, msg)
+      return msg
     }
-    const out = matches.length ? matches.join('\n') : '(no matches)'
-    record('grep', { pattern, path_glob }, out)
-    return out
+    const lines = out
+      .split('\n')
+      .filter(Boolean)
+      .filter((l) => resolveRepoPath(root, l.split(':')[0]).ok)
+      .slice(0, caps.maxGrepMatches)
+      .map((l) => {
+        const idx = l.indexOf(':', l.indexOf(':') + 1)
+        if (idx === -1) return l.slice(0, caps.maxGrepLineChars)
+        return `${l.slice(0, idx + 1)}${l.slice(idx + 1, idx + 1 + caps.maxGrepLineChars)}`
+      })
+    const text = lines.length ? lines.join('\n') : '(no matches)'
+    record('grep', { pattern: pat, path_glob, fixed_string }, text)
+    return text
   }
 
   function list_dir({ path }) {

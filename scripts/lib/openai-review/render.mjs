@@ -1,20 +1,36 @@
 import { formatUsd } from './pricing.mjs'
 import { countBySeverity } from './self-check.mjs'
 import { fingerprintMarker } from './diff-map.mjs'
-import { redactSecrets } from './paths.mjs'
+import {
+  redactSecrets,
+  sanitizeProse,
+  fenceFor,
+  escapePathForMarkdown,
+} from './paths.mjs'
 
 export const COMMENT_MARKER = '<!-- openai-ai-review -->'
 export const COMMENT_MARKER_SUPERSEDED = '<!-- openai-ai-review-superseded -->'
 
 const SEVERITY_BADGE = {
-  critical: '🔴 critical',
-  high: '🟠 high',
-  medium: '🟡 medium',
-  low: '🔵 low',
+  critical: 'critical',
+  high: 'high',
+  medium: 'medium',
+  low: 'low',
 }
 
 export function severityBadge(severity) {
   return SEVERITY_BADGE[String(severity || '').toLowerCase()] || String(severity || 'info')
+}
+
+export function headMarker(headSha) {
+  return `<!-- openai-ai-review head=${headSha || 'unknown'} -->`
+}
+
+export function extractHeadFromSummary(body) {
+  const m = /<!--\s*openai-ai-review\s+head=([0-9a-f]{7,40}|unknown)\s*-->/i.exec(
+    body || '',
+  )
+  return m?.[1]
 }
 
 /**
@@ -22,23 +38,36 @@ export function severityBadge(severity) {
  */
 export function renderInlineComment({ finding, fingerprint }) {
   const badge = severityBadge(finding.severity)
+  const title = sanitizeProse(finding.title, 200)
+  const why = sanitizeProse(finding.why, 1500)
+  const evidence = finding.evidence
+    ? sanitizeProse(finding.evidence, 800)
+    : ''
   const lines = [
     fingerprintMarker(fingerprint),
-    `**${badge}** — ${finding.title}`,
+    `**[${badge}]** — ${title}`,
     '',
-    finding.why || '',
-    finding.evidence ? `\n_Evidence:_ ${finding.evidence}` : '',
+    why,
+    evidence ? `\n_Evidence:_ ${evidence}` : '',
   ]
 
   const suggestion = String(finding.suggestion || '').trim()
   if (suggestion) {
-    lines.push('', '```suggestion', suggestion, '```')
+    const safe = redactSecrets(suggestion).slice(0, 4000)
+    const fence = fenceFor(safe)
+    lines.push('', `${fence}suggestion`, safe, fence)
   } else if (finding.suggested_fix) {
-    lines.push('', `**Suggested fix:** ${finding.suggested_fix}`)
+    lines.push(
+      '',
+      `**Suggested fix:** ${sanitizeProse(finding.suggested_fix, 800)}`,
+    )
   }
 
-  lines.push('', `_Confidence: ${finding.confidence || 'n/a'}_`)
-  return redactSecrets(lines.filter((l) => l !== '').join('\n'))
+  lines.push(
+    '',
+    `_Confidence: ${sanitizeProse(finding.confidence || 'n/a', 40)}_`,
+  )
+  return lines.filter((l) => l !== '').join('\n')
 }
 
 /**
@@ -79,21 +108,27 @@ export function renderSummaryComment(opts) {
     walkthrough.length === 0
       ? '| _(no files)_ | |'
       : walkthrough
-          .map((w) => `| \`${w.path}\` | ${String(w.description || '').replace(/\|/g, '\\|')} |`)
+          .map((w) => {
+            const path = escapePathForMarkdown(w.path)
+            const desc = sanitizeProse(w.description, 200).replace(/\|/g, '\\|')
+            return `| \`${path}\` | ${desc} |`
+          })
           .join('\n')
 
+  // Outside findings: do NOT embed openai-finding markers (avoids flip-flop dedupe).
   const outsideBlocks =
     outsideFindings.length === 0
       ? '_None._'
       : outsideFindings
           .map((o, i) => {
             const f = o.finding || o
-            const loc = f.line ? `${f.file}:${f.line}` : f.file
+            const loc = f.line
+              ? `${escapePathForMarkdown(f.file)}:${f.line}`
+              : escapePathForMarkdown(f.file)
             return [
-              `${i + 1}. **[${f.severity}]** \`${loc}\` — ${f.title}`,
-              `   - ${f.why}`,
-              o.reason ? `   - _Not inlined:_ ${o.reason}` : '',
-              fingerprintMarker(o.fingerprint || ''),
+              `${i + 1}. **[${sanitizeProse(f.severity, 20)}]** \`${loc}\` — ${sanitizeProse(f.title, 200)}`,
+              `   - ${sanitizeProse(f.why, 800)}`,
+              o.reason ? `   - _Not inlined:_ ${sanitizeProse(o.reason, 200)}` : '',
             ]
               .filter(Boolean)
               .join('\n')
@@ -102,12 +137,13 @@ export function renderSummaryComment(opts) {
 
   const lines = [
     COMMENT_MARKER,
+    headMarker(headSha),
     previousHeadSha && previousHeadSha !== headSha
       ? `> Supersedes summary for \`${previousHeadSha.slice(0, 7)}\`.`
       : '',
     '## OpenAI PR review',
     '',
-    summary || '(empty summary)',
+    sanitizeProse(summary || '(empty summary)', 2000),
     '',
     '### Walkthrough',
     '| File | Description |',
@@ -115,10 +151,10 @@ export function renderSummaryComment(opts) {
     walkRows,
     '',
     '### Sequence / flow',
-    sequenceNote || 'n/a',
+    sanitizeProse(sequenceNote || 'n/a', 800),
     '',
     '### Plan conformance',
-    planConformance || 'n/a',
+    sanitizeProse(planConformance || 'n/a', 800),
     '',
     '### Actionable findings',
     `**${actionable}** total — critical ${counts.critical}, high ${counts.high}, medium ${counts.medium}, low ${counts.low}  `,
@@ -131,10 +167,10 @@ export function renderSummaryComment(opts) {
     outsideBlocks,
     '',
     '---',
-    `**Model:** \`${model}\` · **Head:** \`${headSha || 'unknown'}\`  `,
+    `**Model:** \`${sanitizeProse(model, 80)}\` · **Head:** \`${headSha || 'unknown'}\`  `,
     `**Steps:** ${stepsUsed} · **Tool calls:** ${toolCalls}  `,
     `**Tokens:** in ${inputTokens ?? '?'} / out ${outputTokens ?? '?'} / total ${totalTokens ?? '?'} · **Est. cost:** ${formatUsd(estimatedCostUsd)}  `,
-    `**Stop:** ${stoppedReason}${stoppedNote ? ` — ${stoppedNote}` : ''}  `,
+    `**Stop:** ${sanitizeProse(stoppedReason, 40)}${stoppedNote ? ` — ${sanitizeProse(stoppedNote, 200)}` : ''}  `,
     truncatedDiff ? '_Diff map truncated; tools still inspected files._' : '',
     '',
     '_Second opinion alongside CodeRabbit. Findings are model-generated; maintainers should verify._  ',
@@ -150,9 +186,7 @@ export function renderReviewComment(opts) {
 }
 
 export function renderSupersededBanner(oldBody, headSha) {
-  const cleaned = String(oldBody || '')
-    .replace(COMMENT_MARKER, COMMENT_MARKER_SUPERSEDED)
-    .replace(/^/m, '')
+  const cleaned = String(oldBody || '').replace(COMMENT_MARKER, COMMENT_MARKER_SUPERSEDED)
   return [
     COMMENT_MARKER_SUPERSEDED,
     `> **Superseded** by a newer OpenAI review (head \`${(headSha || '').slice(0, 7) || 'unknown'}\`). Left for history; not updated.`,

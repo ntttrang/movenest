@@ -63,11 +63,11 @@ Findings whose lines are not in the diff (or that GitHub rejects) go under **Out
 
 1. **Investigate (tool loop).** The model receives a filtered change summary (untrusted) and can call:
    - `read_file(path, start_line?, end_line?)` — size-capped
-   - `grep(pattern, path_glob?)` — match-capped
+   - `grep(pattern, path_glob?, fixed_string?)` — `git grep` with 5s timeout (literal by default; Extended RegExp optional), match-capped
    - `list_dir(path)`
    - `get_diff(file)` — single-file patch from the PR
    - `read_doc(section)` — sections of `docs/ROADMAP-PARITY.md`
-2. Paths outside the repo, `.git`, `node_modules`, `.env` / secrets-like names are rejected. There are **no** network or write tools; the reviewer **never executes** PR code (no shell, no `node` of repo entrypoints).
+2. Paths outside the repo (including symlink escapes), `.git`, `node_modules`, `.env` / secrets-like names are rejected; model prose is sanitized before posting. There are **no** network or write tools; the reviewer **never executes** PR code (no shell, no `node` of repo entrypoints).
 3. Loop stops at `OPENAI_REVIEW_MAX_STEPS` (default **8**), wall-clock (`OPENAI_REVIEW_MAX_MINUTES`, default **8**), or token budget (`OPENAI_REVIEW_MAX_TOKENS`, default **200000**). On budget exhaustion it asks for a draft from verified evidence so far.
 4. **Self-check.** A second Responses call (same model) gets the draft + evidence, returns **JSON** (summary, walkthrough, findings with optional suggestion / start_line), drops low-confidence items, and filters to confidence ≥ `OPENAI_REVIEW_MIN_CONFIDENCE` (default **medium**).
 5. **Publish.** Upsert summary + post COMMENT review with validated inline anchors. Footer: model, steps, tool calls, tokens, cost. API calls use `store: false` with **stateless history replay** (no `previous_response_id`), so OpenAI does not retain PR content.
@@ -80,6 +80,7 @@ The workflow loads the **runner script from the default branch** when present (s
 
 ```markdown
 <!-- openai-ai-review -->
+<!-- openai-ai-review head=abc1234deadbeef -->
 ## OpenAI PR review
 
 Short PR summary…
@@ -104,7 +105,7 @@ Inline comments posted this run: **1**
    - _Not inlined:_ line not in diff hunk (RIGHT)
 
 ---
-**Model:** `gpt-6.1-terra` · **Head:** `abc1234`
+**Model:** `gpt-6.1-terra` · **Head:** `abc1234deadbeef`
 **Steps:** 5 · **Tool calls:** 7
 **Tokens:** in 42000 / out 3500 / total 45500 · **Est. cost:** ≈$0.06
 ```
@@ -113,7 +114,7 @@ Inline comments posted this run: **1**
 
 ```markdown
 <!-- openai-finding:ofp_deadbeef -->
-**🟠 high** — Null deref on empty landmarks
+**[high]** — Null deref on empty landmarks
 
 Why it matters…
 ```suggestion

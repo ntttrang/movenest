@@ -3,44 +3,43 @@
  * that GitHub will accept for inline review comments.
  *
  * @param {string} patch
- * @returns {{ lines: Set<number>, ranges: Array<{ start: number, end: number }> }}
+ * @returns {{ lines: Set<number>, ranges: Array<{ start: number, end: number }>, rightText: Map<number, string> }}
  */
 export function mapPatchRightLines(patch) {
   const lines = new Set()
+  /** @type {Map<number, string>} */
+  const rightText = new Map()
   const ranges = []
   if (!patch || typeof patch !== 'string') {
-    return { lines, ranges }
+    return { lines, ranges, rightText }
   }
 
   let newLine = 0
-  let hunkStart = null
+  let inHunk = false
 
   for (const raw of patch.split('\n')) {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
     const hunk = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/.exec(line)
     if (hunk) {
-      if (hunkStart != null && lines.size) {
-        // close previous logical range tracking opportunistically
-      }
       newLine = Number(hunk[3])
-      hunkStart = newLine
+      inHunk = true
       continue
     }
-    if (!newLine && !hunkStart) continue
+    if (!inHunk) continue
 
-    if (line.startsWith('+') && !line.startsWith('+++')) {
-      // Added line on the new file (RIGHT)
+    // GitHub files[].patch has no ---/+++ headers; added "++i" is serialized as "+++i".
+    if (line.startsWith('+')) {
       lines.add(newLine)
+      rightText.set(newLine, line.slice(1))
       newLine += 1
-    } else if (line.startsWith('-') && !line.startsWith('---')) {
-      // Deleted line — LEFT only; does not advance new-file cursor
-    } else if (line.startsWith('\\')) {
-      // "\ No newline at end of file"
-    } else if (line.startsWith(' ') || line === '') {
-      // Context line present on RIGHT (and LEFT)
+    } else if (line.startsWith('-') || line.startsWith('\\')) {
+      // LEFT-only or "\ No newline at end of file"
+    } else if (line.startsWith(' ')) {
       lines.add(newLine)
+      rightText.set(newLine, line.slice(1))
       newLine += 1
     }
+    // Ignore other lines (do not treat bare '' as context — avoids phantom trailing lines)
   }
 
   const sorted = [...lines].sort((a, b) => a - b)
@@ -62,7 +61,7 @@ export function mapPatchRightLines(patch) {
   }
   if (rangeStart != null) ranges.push({ start: rangeStart, end: prev })
 
-  return { lines, ranges }
+  return { lines, ranges, rightText }
 }
 
 /**
@@ -70,7 +69,7 @@ export function mapPatchRightLines(patch) {
  * @param {Array<{ filename: string, patch?: string }>} files
  */
 export function buildFileLineMaps(files) {
-  /** @type {Map<string, { lines: Set<number>, ranges: Array<{start:number,end:number}>, patch?: string }>} */
+  /** @type {Map<string, ReturnType<typeof mapPatchRightLines> & { patch?: string }>} */
   const map = new Map()
   for (const file of files || []) {
     const parsed = mapPatchRightLines(file.patch || '')
@@ -79,29 +78,45 @@ export function buildFileLineMaps(files) {
   return map
 }
 
-/**
- * Stable fingerprint for a finding (used in hidden markers to skip duplicates).
- * @param {{ file: string, line?: number, title?: string, severity?: string }} finding
- */
-export function findingFingerprint(finding) {
-  const file = String(finding.file || '')
-    .trim()
-    .replace(/^\.\//, '')
-  const line = Number(finding.line) || 0
-  const title = String(finding.title || '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 120)
-  const severity = String(finding.severity || '').toLowerCase()
-  const raw = `${file}|${line}|${severity}|${title}`
-  // FNV-1a 32-bit for short stable id (no crypto dependency)
+function fnv1a(raw) {
   let hash = 0x811c9dc5
   for (let i = 0; i < raw.length; i++) {
     hash ^= raw.charCodeAt(i)
     hash = Math.imul(hash, 0x01000193)
   }
   return `ofp_${(hash >>> 0).toString(16).padStart(8, '0')}`
+}
+
+/**
+ * Stable-ish fingerprint: file + category + normalized anchored source text
+ * (falls back to title slug when source text unavailable).
+ */
+export function findingFingerprint(finding, fileLineMaps) {
+  const file = String(finding.file || '')
+    .trim()
+    .replace(/^\.\//, '')
+  const category = String(finding.category || finding.title || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 48)
+  const line = Number(finding.line) || 0
+  let source = ''
+  const entry = fileLineMaps?.get(file)
+  if (entry?.rightText?.has(line)) {
+    source = String(entry.rightText.get(line))
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 160)
+  } else {
+    source = String(finding.title || '')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80)
+  }
+  return fnv1a(`${file}|${category}|${source}`)
 }
 
 export function fingerprintMarker(fp) {
@@ -119,7 +134,7 @@ export function extractFingerprintsFromText(text) {
 
 /**
  * Decide whether a finding can be anchored as an inline RIGHT-side comment.
- * @returns {{ ok: true, path: string, line: number, start_line?: number, side: 'RIGHT' } | { ok: false, reason: string }}
+ * @returns {{ ok: true, path: string, line: number, start_line?: number, side: 'RIGHT', rangeDropped?: boolean } | { ok: false, reason: string }}
  */
 export function anchorFinding(finding, fileLineMaps) {
   const path = String(finding.file || '')
@@ -142,6 +157,7 @@ export function anchorFinding(finding, fileLineMaps) {
   }
 
   let start_line
+  let rangeDropped = false
   const start = Number(finding.start_line)
   if (Number.isFinite(start) && start > 0 && start < line) {
     let okRange = true
@@ -152,11 +168,13 @@ export function anchorFinding(finding, fileLineMaps) {
       }
     }
     if (okRange) start_line = start
+    else rangeDropped = true
   }
 
-  /** @type {{ ok: true, path: string, line: number, start_line?: number, side: 'RIGHT' }} */
+  /** @type {{ ok: true, path: string, line: number, start_line?: number, side: 'RIGHT', rangeDropped?: boolean }} */
   const out = { ok: true, path, line, side: 'RIGHT' }
   if (start_line) out.start_line = start_line
+  if (rangeDropped) out.rangeDropped = true
   return out
 }
 
@@ -169,14 +187,24 @@ export function partitionFindingsForPublish(findings, fileLineMaps, alreadyPoste
   const skippedDupes = []
 
   for (const f of findings || []) {
-    const fp = findingFingerprint(f)
+    const fp = findingFingerprint(f, fileLineMaps)
     if (alreadyPosted?.has(fp)) {
       skippedDupes.push({ ...f, fingerprint: fp })
       continue
     }
     const anchor = anchorFinding(f, fileLineMaps)
     if (anchor.ok) {
-      inline.push({ finding: f, anchor, fingerprint: fp })
+      let finding = f
+      if (anchor.rangeDropped) {
+        finding = { ...f, suggestion: '', start_line: 0 }
+      } else if (anchor.start_line && finding.suggestion) {
+        const expectedLines = anchor.line - anchor.start_line + 1
+        const suggestionLines = String(finding.suggestion).split('\n').length
+        if (suggestionLines !== expectedLines) {
+          finding = { ...finding, suggestion: '' }
+        }
+      }
+      inline.push({ finding, anchor, fingerprint: fp })
     } else {
       outside.push({ finding: f, reason: anchor.reason, fingerprint: fp })
     }

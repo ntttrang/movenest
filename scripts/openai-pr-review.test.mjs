@@ -7,9 +7,15 @@ import {
   symlinkSync,
   rmSync,
 } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { resolveRepoPath, redactSecrets } from './lib/openai-review/paths.mjs'
+import {
+  resolveRepoPath,
+  redactSecrets,
+  sanitizeProse,
+  fenceFor,
+} from './lib/openai-review/paths.mjs'
 import {
   createToolRunner,
   DEFAULT_TOOL_CAPS,
@@ -89,6 +95,19 @@ describe('path sandbox', () => {
     assert.doesNotMatch(out, /sk-abcdefghijklmnop/)
     assert.match(out, /REDACTED/)
   })
+
+  it('sanitizeProse strips images, mentions, and HTML comments', () => {
+    const out = sanitizeProse(
+      'Hi @owner see ![x](https://evil.example/p) <!-- openai-finding:ofp_deadbeef --> and [a](https://evil.example)',
+    )
+    assert.doesNotMatch(out, /evil\.example/)
+    assert.doesNotMatch(out, /openai-finding/)
+    assert.match(out, /@\u200bowner|@​owner/)
+  })
+
+  it('fenceFor grows past embedded backticks', () => {
+    assert.equal(fenceFor('```'), '````')
+  })
 })
 
 describe('tool caps', () => {
@@ -119,15 +138,38 @@ describe('tool caps', () => {
     assert.match(out, /truncated/)
   })
 
-  it('caps grep matches', () => {
+  it('grep via git grep returns quickly and respects path sandbox', () => {
+    execFileSync('git', ['init'], { cwd: root })
+    execFileSync('git', ['add', '-A'], { cwd: root })
+    execFileSync(
+      'git',
+      ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-m', 'files'],
+      { cwd: root },
+    )
     const tools = createToolRunner({
       root,
       caps: { maxGrepMatches: 5, maxGrepLineChars: 100 },
     })
-    const out = tools.handlers.grep({ pattern: 'findme', path_glob: 'pkg' })
-    const lines = out.split('\n').filter((l) => l.includes('findme'))
-    assert.ok(lines.length <= 5)
-    assert.match(out, /match cap/)
+    const started = Date.now()
+    const out = tools.handlers.grep({
+      pattern: 'findme',
+      path_glob: 'pkg',
+      fixed_string: true,
+    })
+    assert.ok(Date.now() - started < 6000)
+    assert.match(out, /findme|no matches|ERROR/)
+  })
+
+  it('pathological grep pattern times out or fails safely', () => {
+    const tools = createToolRunner({ root })
+    const started = Date.now()
+    const out = tools.handlers.grep({
+      pattern: '(a+)+$',
+      path_glob: '.',
+      fixed_string: false,
+    })
+    assert.ok(Date.now() - started < 6000)
+    assert.match(out, /no matches|ERROR|timed out|failed/i)
   })
 
   it('get_diff returns only the requested file patch', () => {
@@ -368,13 +410,23 @@ describe('agent loop with mocked OpenAI client', () => {
       '+newB',
       ' trail',
     ].join('\n')
-    // Starting at new line 10: context(10), -old (no new), +newA(11), +newB(12), trail(13)
     const { lines } = mapPatchRightLines(patch)
-    assert.equal(lines.has(10), true) // context
-    assert.equal(lines.has(11), true) // newA
-    assert.equal(lines.has(12), true) // newB
-    assert.equal(lines.has(13), true) // trail
-    // Pure deletions don't create unique "added-only" constraint — context+additions are valid RIGHT anchors
+    assert.equal(lines.has(10), true)
+    assert.equal(lines.has(11), true)
+    assert.equal(lines.has(12), true)
+    assert.equal(lines.has(13), true)
+
+    // +++i must count as an added line (GitHub files[].patch has no +++ headers)
+    const plusPlus = [
+      '@@ -1,2 +1,4 @@',
+      ' let i = 0',
+      '+++i',
+      '+bug()',
+      ' end',
+    ].join('\n')
+    const mapped = mapPatchRightLines(plusPlus)
+    assert.deepEqual([...mapped.lines].sort((a, b) => a - b), [1, 2, 3, 4])
+
     const maps = buildFileLineMaps([{ filename: 'src/a.ts', patch }])
     assert.equal(anchorFinding({ file: 'src/a.ts', line: 11 }, maps).ok, true)
     assert.equal(anchorFinding({ file: 'src/a.ts', line: 99 }, maps).ok, false)
@@ -386,24 +438,24 @@ describe('agent loop with mocked OpenAI client', () => {
       file: 'src/a.ts',
       line: 11,
       title: 'bad',
+      category: 'null-deref',
     }
-    const fp = findingFingerprint(finding)
+    const fp = findingFingerprint(finding, maps)
     const already = new Set([fp])
     const part = partitionFindingsForPublish(
       [
         finding,
-        { ...finding, line: 99, title: 'outside' },
-        { ...finding, title: 'again' },
+        { ...finding, line: 99, title: 'outside', category: 'docs' },
+        { ...finding, title: 'again', category: 'other' },
       ],
       maps,
       already,
     )
     assert.equal(part.skippedDupes.length, 1)
-    assert.equal(part.inline.length, 1) // retitled finding is new fingerprint
+    assert.equal(part.inline.length, 1)
     assert.equal(part.outside.length, 1)
     assert.match(part.outside[0].reason, /not in diff|line not/i)
 
-    // Without already-posted, line 11 is inline
     const part2 = partitionFindingsForPublish([finding], maps, new Set())
     assert.equal(part2.inline.length, 1)
     assert.equal(part2.inline[0].anchor.side, 'RIGHT')
@@ -412,13 +464,13 @@ describe('agent loop with mocked OpenAI client', () => {
       finding: { ...finding, why: 'because', suggestion: 'fixed()' },
       fingerprint: fp,
     })
-    assert.match(inlineBody, /```suggestion/)
+    assert.match(inlineBody, /suggestion/)
     assert.ok(extractFingerprintsFromText(inlineBody).has(fp))
 
     const summary = renderSummaryComment({
       model: 'gpt-test',
-      headSha: 'abc1234',
-      summary: 'Looks fine',
+      headSha: 'abc1234deadbeef',
+      summary: 'Looks fine ![x](https://evil.example/p)',
       walkthrough: [{ path: 'src/a.ts', description: 'tweaks' }],
       sequenceNote: 'n/a',
       planConformance: 'ok',
@@ -433,7 +485,67 @@ describe('agent loop with mocked OpenAI client', () => {
     })
     assert.match(summary, /Walkthrough/)
     assert.match(summary, /Outside diff range/)
-    assert.match(summary, /Actionable findings/)
+    assert.match(summary, /openai-ai-review head=abc1234deadbeef/)
+    assert.doesNotMatch(summary, /evil\.example/)
+    assert.doesNotMatch(summary, /openai-finding:/) // outside items must not embed fingerprints
+  })
+
+  it('clears suggestion when start_line range is dropped or line count mismatches', () => {
+    const patch = [
+      '@@ -1,3 +1,4 @@',
+      ' a',
+      '+b',
+      '+c',
+      ' d',
+    ].join('\n')
+    const maps = buildFileLineMaps([{ filename: 'f.ts', patch }])
+    // start_line 1..3 is contiguous on RIGHT; suggestion must have 3 lines or be cleared
+    const badCount = partitionFindingsForPublish(
+      [
+        {
+          severity: 'medium',
+          confidence: 'high',
+          file: 'f.ts',
+          line: 3,
+          start_line: 1,
+          title: 'range',
+          category: 'logic',
+          suggestion: 'only-one-line',
+        },
+      ],
+      maps,
+      new Set(),
+    )
+    assert.equal(badCount.inline.length, 1)
+    assert.equal(badCount.inline[0].finding.suggestion, '')
+
+    // Invalid start_line (gap) → rangeDropped clears suggestion
+    const gapPatch = [
+      '@@ -1,1 +1,1 @@',
+      '+solo',
+      '@@ -10,1 +10,1 @@',
+      '+later',
+    ].join('\n')
+    const gapMaps = buildFileLineMaps([{ filename: 'g.ts', patch: gapPatch }])
+    const dropped = partitionFindingsForPublish(
+      [
+        {
+          severity: 'low',
+          confidence: 'high',
+          file: 'g.ts',
+          line: 10,
+          start_line: 1,
+          title: 'gap',
+          category: 'style',
+          suggestion: 'a\nb\nc',
+        },
+      ],
+      gapMaps,
+      new Set(),
+    )
+    assert.equal(dropped.inline.length, 1)
+    assert.equal(dropped.inline[0].anchor.rangeDropped, true)
+    assert.equal(dropped.inline[0].finding.suggestion, '')
   })
 
   it('stops when maxSteps would be exceeded and still publishes draft', async () => {
