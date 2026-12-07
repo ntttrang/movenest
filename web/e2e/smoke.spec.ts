@@ -193,4 +193,12 @@ test.describe('MoveNest smoke', () => {
     await expect(page.locator('#history')).toContainText(/Nest Party/, { timeout: 10_000 })
     await shot(page, 'phase4-party-podium.png')
   })
+
+  test('Mountain outline turns green limb by limb on a standing fixture', async ({ page }) => {
+    await page.goto('/?camera=fixture:standing&timeScale=8#/play/pose%3Amountain')
+    const torso = page.locator('#yoga-outline [data-seg="torso"]')
+    await expect(torso).toHaveAttribute('data-match', '1', { timeout: 20_000 })
+    await expect(page.locator('#yoga-outline [data-seg="left-thigh"]')).toHaveAttribute('data-match', '1')
+    await shot(page, 'phase5-mountain-outline.png')
+  })
 })

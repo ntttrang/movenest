@@ -36,10 +36,30 @@ export async function loadDefinitionByKey(
         unknown
       >
     }
-    default:
+    default: {
+      const yoga = await import('./yoga/session')
+      if (yoga.isYogaKey(key)) {
+        return yoga.yogaDefinition(key) as ActivityDefinition<unknown, unknown>
+      }
       throw new Error(`No activity definition for ${key}`)
+    }
   }
 }
+
+const YOGA_PLAYABLE = new Set([
+  'pose:mountain',
+  'pose:tree',
+  'pose:chair',
+  'pose:warrior1',
+  'pose:warrior2',
+  'pose:goddess',
+  'pose:standing-side-bend',
+  'pose:standing-forward-fold',
+  'pose:half-lift',
+  'pose:easy-seat',
+  'flow:sunrise-stretch',
+  'flow:little-tree',
+])
 
 export function isRuntimeKey(key: string): boolean {
   return (
@@ -48,6 +68,7 @@ export function isRuntimeKey(key: string): boolean {
     key === 'game:statue-stop' ||
     key === 'game:touch-targets' ||
     key === 'game:duck-jump' ||
-    key === 'party:nest-party'
+    key === 'party:nest-party' ||
+    YOGA_PLAYABLE.has(key)
   )
 }

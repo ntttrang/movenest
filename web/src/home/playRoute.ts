@@ -11,11 +11,18 @@ export function choiceFromPlayKey(key: string): ActivityChoice | null {
     case 'game:duck-jump':
       return { id: 'dodge' }
     case 'pose:tree':
-      return { id: 'yoga', pose: 'tree' }
     case 'pose:warrior2':
-      return { id: 'yoga', pose: 'warrior2' }
     case 'pose:chair':
-      return { id: 'yoga', pose: 'chair' }
+    case 'pose:mountain':
+    case 'pose:warrior1':
+    case 'pose:goddess':
+    case 'pose:standing-side-bend':
+    case 'pose:standing-forward-fold':
+    case 'pose:half-lift':
+    case 'pose:easy-seat':
+    case 'flow:sunrise-stretch':
+    case 'flow:little-tree':
+      return { id: 'catalog', key }
     case 'game:dumpling-catch':
     case 'game:jelly-bonk':
     case 'game:statue-stop':

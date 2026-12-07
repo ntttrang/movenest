@@ -10,6 +10,8 @@ export default defineConfig({
     manifest: true,
     rollupOptions: {
       output: {
+        // Manual chunk names must not swallow shared modules into the first load.
+        onlyExplicitManualChunks: true,
         manualChunks(id) {
           if (id.includes('node_modules/zod')) return 'zod'
           if (id.includes('/catalogData')) return 'catalog'

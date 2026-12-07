@@ -47,7 +47,11 @@ describe('catalog cards', () => {
 
   it('maps play keys to ActivityChoice', () => {
     expect(choiceFromPlayKey('game:duck-jump')).toEqual({ id: 'dodge' })
-    expect(choiceFromPlayKey('pose:warrior2')).toEqual({ id: 'yoga', pose: 'warrior2' })
+    expect(choiceFromPlayKey('pose:warrior2')).toEqual({ id: 'catalog', key: 'pose:warrior2' })
+    expect(choiceFromPlayKey('flow:sunrise-stretch')).toEqual({
+      id: 'catalog',
+      key: 'flow:sunrise-stretch',
+    })
     expect(choiceFromPlayKey('game:dumpling-catch')).toEqual({
       id: 'catalog',
       key: 'game:dumpling-catch',

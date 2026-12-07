@@ -35,8 +35,8 @@ describe('mountApp routing helpers', () => {
       id: 'dodge',
     })
     expect(activityFromRoute({ name: 'play', key: 'pose:tree' })).toEqual({
-      id: 'yoga',
-      pose: 'tree',
+      id: 'catalog',
+      key: 'pose:tree',
     })
   })
 

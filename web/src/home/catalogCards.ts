@@ -47,6 +47,15 @@ export const PLAYABLE_KEYS = new Set<ActivityKey>([
   'pose:tree',
   'pose:warrior2',
   'pose:chair',
+  'pose:mountain',
+  'pose:warrior1',
+  'pose:goddess',
+  'pose:standing-side-bend',
+  'pose:standing-forward-fold',
+  'pose:half-lift',
+  'pose:easy-seat',
+  'flow:sunrise-stretch',
+  'flow:little-tree',
 ])
 
 export interface HomeCard {
