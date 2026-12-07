@@ -1,33 +1,27 @@
 import type { LandmarkLike } from '../logic/angles'
 import { LM, poseMetrics, visible } from './landmarks'
-import type { DuckJumpMove } from './types'
 
 /**
- * Duck / jump from nose & hip vs calibrated baselines, scaled by torso length.
- * Falls back to fixed offsets when \(L\) is unavailable.
+ * Phase 1 helpers remain here for existing imports.
+ * Duck/jump canonical implementation lives in `motion/duckJump`
+ * (roadmap thresholds + ankle fallback + edge-triggered state).
  */
-export function detectDuckJump(
-  pose: LandmarkLike[],
-  baselineNoseY: number,
-  baselineHipY: number,
-  opts?: { duckTorsos?: number; jumpTorsos?: number },
-): DuckJumpMove {
-  const nose = pose[LM.NOSE]
-  if (!visible(nose, 0.4)) return null
-  const m = poseMetrics(pose)
-  if (!m.midHip) return null
+export {
+  detectDuckJump,
+  updateDuckJump,
+  createDuckJumpState,
+  duckSignal,
+  jumpSignal,
+  DUCK_TORSO_THRESHOLD,
+  JUMP_TORSO_THRESHOLD,
+  DUCK_JUMP_REFRACTORY_MS,
+  type DuckJumpConfig,
+  type DuckJumpState,
+  type DuckJumpOutput,
+  type DuckJumpMove,
+} from '../motion/duckJump'
 
-  const duckT = opts?.duckTorsos ?? 0.35
-  const jumpT = opts?.jumpTorsos ?? 0.25
-  const L = m.torsoLength
-
-  const duckDelta = L !== null ? duckT * L : 0.08
-  const jumpDelta = L !== null ? jumpT * L : 0.06
-
-  if (nose.y > baselineNoseY + duckDelta) return 'duck'
-  if (m.midHip.y < baselineHipY - jumpDelta) return 'jump'
-  return null
-}
+export { mulberry32 } from './rng'
 
 /** Mean landmark travel since previous pose (normalized units). */
 export function motionEnergy(
@@ -89,5 +83,3 @@ export function lateralAimX(pose: LandmarkLike[]): number | null {
   const m = poseMetrics(pose)
   return m.torsoCenterX
 }
-
-export { mulberry32 } from './rng'
