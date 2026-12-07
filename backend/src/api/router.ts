@@ -1,0 +1,211 @@
+import {
+  ActivitySchema,
+  CreateCoachJobBodySchema,
+  CreatePlanLabBodySchema,
+  CreatePlayerBodySchema,
+  CreateSessionBodySchema,
+  asFamilyId,
+  asJobId,
+  asPlayerId,
+  asSessionId,
+  ulid,
+  type FamilyId,
+  type Player,
+  type SessionResult,
+} from '@movenest/shared'
+import type { APIGatewayProxyEventV2 } from 'aws-lambda'
+import { z } from 'zod'
+import {
+  HttpError,
+  getFamilyId,
+  json,
+  parseJsonBody,
+  parseWith,
+  type ApiResult,
+} from '../lib/http.js'
+import { publicJob, type CoachJob, type CoachJobKind, type CoachWorkerEvent } from '../lib/jobs.js'
+import { rankPlayers } from '../lib/leaderboard.js'
+import {
+  RECORDING_UPLOAD_HEADERS,
+  RECORDING_URL_TTL_SECONDS,
+  recordingKey,
+} from '../lib/recordings.js'
+import type { FamilyRepository } from '../lib/repository.js'
+import { saigonDay, saigonWeekStartMs } from '../lib/time.js'
+import { isFamilyRoute, type FamilyRouteKey } from './routes.js'
+
+export interface ApiDeps {
+  repo: FamilyRepository
+  /** Fire-and-forget start of coachWorker (Lambda async invoke in production). */
+  invokeWorker: (event: CoachWorkerEvent) => Promise<void>
+  /** Presigned S3 PUT URL for a recordings key. */
+  presignRecordingPut: (key: string) => Promise<string>
+  dailyCoachQuota: number
+  now: () => number
+}
+
+interface FamilyRequest {
+  familyId: FamilyId
+  body: unknown
+  query: Record<string, string | undefined>
+  params: Record<string, string | undefined>
+  nowMs: number
+}
+
+type FamilyHandler = (req: FamilyRequest, deps: ApiDeps) => Promise<ApiResult>
+
+const PLAYER_COLORS = ['#3dd6c6', '#ff8c5a', '#f5d76e', '#9b8cff', '#ff6fa8', '#6fc3ff']
+
+const ListSessionsQuerySchema = z.object({
+  playerId: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+})
+
+const LeaderboardQuerySchema = z.object({
+  activity: z.enum(['squat', 'targets', 'dodge', 'yoga']).default('squat'),
+  pose: z.string().optional(),
+  period: z.enum(['week', 'all']).default('week'),
+})
+
+const handlers: Record<FamilyRouteKey, FamilyHandler> = {
+  'GET /players': async ({ familyId }, deps) =>
+    json(200, { players: await deps.repo.listPlayers(familyId) }),
+
+  'POST /players': async ({ familyId, body, nowMs }, deps) => {
+    const input = parseWith(CreatePlayerBodySchema, body)
+    const existing = await deps.repo.listPlayers(familyId)
+    const player: Player = {
+      id: asPlayerId(ulid(nowMs)),
+      name: input.name,
+      color: input.color ?? PLAYER_COLORS[existing.length % PLAYER_COLORS.length]!,
+      createdAt: new Date(nowMs).toISOString(),
+    }
+    await deps.repo.savePlayer(familyId, player)
+    return json(201, { player })
+  },
+
+  'GET /sessions': async ({ familyId, query }, deps) => {
+    const { playerId, limit } = parseWith(ListSessionsQuerySchema, query)
+    const sessions = await deps.repo.listSessions(familyId, {
+      playerId: playerId === undefined ? undefined : asPlayerId(playerId),
+      limit,
+    })
+    return json(200, { sessions })
+  },
+
+  'POST /sessions': async ({ familyId, body }, deps) => {
+    // recordingKey is server-owned (see recordingKey()), so a client value is dropped.
+    const { recordingKey: _clientKey, ...input } = parseWith(CreateSessionBodySchema, body)
+    const session: SessionResult = {
+      ...input,
+      id: asSessionId(input.id),
+      playerId: asPlayerId(input.playerId),
+    }
+    const saved = await deps.repo.saveSession(familyId, session)
+    return json(saved.created ? 201 : 200, { session: saved.session })
+  },
+
+  'POST /sessions/{id}/recording-url': async ({ familyId, params }, deps) => {
+    const sessionId = asSessionId(params.id ?? '')
+    const session = await deps.repo.getSession(familyId, sessionId)
+    if (!session) return json(404, { error: 'session_not_found' })
+    const key = recordingKey(familyId, sessionId)
+    return json(200, {
+      uploadUrl: await deps.presignRecordingPut(key),
+      recordingKey: key,
+      uploadHeaders: RECORDING_UPLOAD_HEADERS,
+      expiresInSeconds: RECORDING_URL_TTL_SECONDS,
+    })
+  },
+
+  'GET /leaderboard': async ({ familyId, query, nowMs }, deps) => {
+    const q = parseWith(LeaderboardQuerySchema, query)
+    const activity = parseWith(ActivitySchema, { kind: q.activity, pose: q.pose })
+    const [sessions, players] = await Promise.all([
+      deps.repo.listSessions(familyId, {
+        sinceMs: q.period === 'week' ? saigonWeekStartMs(nowMs) : undefined,
+      }),
+      deps.repo.listPlayers(familyId),
+    ])
+    const byId = new Map(players.map((p) => [p.id, p]))
+    const entries = rankPlayers(sessions, activity, q.period, nowMs).map((e) => ({
+      ...e,
+      name: byId.get(e.playerId)?.name ?? 'Player',
+      color: byId.get(e.playerId)?.color ?? PLAYER_COLORS[0],
+    }))
+    return json(200, { activity, period: q.period, entries })
+  },
+
+  'POST /coach/reports': (req, deps) => startCoachJob('report', req, deps),
+  'GET /coach/reports/{jobId}': (req, deps) => readCoachJob('report', req, deps),
+  'POST /coach/plan-lab': (req, deps) => startCoachJob('planLab', req, deps),
+  'GET /coach/plan-lab/{jobId}': (req, deps) => readCoachJob('planLab', req, deps),
+}
+
+const JOB_BODY_SCHEMAS = {
+  report: CreateCoachJobBodySchema,
+  planLab: CreatePlanLabBodySchema,
+} satisfies Record<CoachJobKind, z.ZodType>
+
+async function startCoachJob(
+  kind: CoachJobKind,
+  { familyId, body, nowMs }: FamilyRequest,
+  deps: ApiDeps,
+): Promise<ApiResult> {
+  const input = parseWith(JOB_BODY_SCHEMAS[kind], body)
+  const playerId = asPlayerId(input.playerId)
+  if (!(await deps.repo.getPlayer(familyId, playerId))) {
+    return json(404, { error: 'player_not_found' })
+  }
+  if (!(await deps.repo.tryConsumeQuota(familyId, saigonDay(nowMs), deps.dailyCoachQuota))) {
+    return json(429, {
+      error: 'quota_exceeded',
+      message: `The coach has helped your family ${deps.dailyCoachQuota} times today. Come back tomorrow!`,
+    })
+  }
+  const job: CoachJob = {
+    kind,
+    input: { playerId, days: input.days },
+    status: 'pending',
+    jobId: asJobId(ulid(nowMs)),
+    createdAt: new Date(nowMs).toISOString(),
+  }
+  await deps.repo.saveJob(familyId, job)
+  await deps.invokeWorker({ familyId, jobId: job.jobId })
+  return json(202, { jobId: job.jobId })
+}
+
+async function readCoachJob(
+  kind: CoachJobKind,
+  { familyId, params, nowMs }: FamilyRequest,
+  deps: ApiDeps,
+): Promise<ApiResult> {
+  const job = await deps.repo.getJob(familyId, asJobId(params.jobId ?? ''))
+  if (!job || job.kind !== kind) return json(404, { error: 'job_not_found' })
+  return json(200, publicJob(job, nowMs))
+}
+
+export function createApiHandler(deps: ApiDeps) {
+  return async (event: APIGatewayProxyEventV2): Promise<ApiResult> => {
+    try {
+      if (event.routeKey === 'GET /health') return json(200, { ok: true })
+      if (!isFamilyRoute(event.routeKey)) return json(404, { error: 'not_found' })
+      const familyId = getFamilyId(event)
+      if (!familyId) return json(401, { error: 'unauthorized' })
+      return await handlers[event.routeKey](
+        {
+          familyId: asFamilyId(familyId),
+          body: parseJsonBody(event.body, event.isBase64Encoded),
+          query: event.queryStringParameters ?? {},
+          params: event.pathParameters ?? {},
+          nowMs: deps.now(),
+        },
+        deps,
+      )
+    } catch (err) {
+      if (err instanceof HttpError) return json(err.status, err.body)
+      console.error(err)
+      return json(500, { error: 'internal_error' })
+    }
+  }
+}

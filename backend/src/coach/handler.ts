@@ -1,94 +1,52 @@
-import {
-  asFamilyId,
-  asJobId,
-  asPlayerId,
-  type CoachReport,
-  type Job,
-  type PlanLabResult,
-} from '@movenest/shared'
+import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { z } from 'zod'
 import { createDynamoDocumentStore } from '../lib/dynamoStore.js'
-import {
-  FamilyRepository,
-  InMemoryDocumentStore,
-} from '../lib/repository.js'
-import { createBedrockRuntimeClient } from './bedrock.js'
-import { runCoachJob } from './runCoach.js'
-import { runPlanLab } from './planLab.js'
+import { CoachWorkerEventSchema } from '../lib/jobs.js'
+import { recordingKey } from '../lib/recordings.js'
+import { FamilyRepository } from '../lib/repository.js'
+import { createBedrockRuntimeClient, DEFAULT_MAX_TOKENS, DEFAULT_MODEL_ID } from './bedrock.js'
+import { MAX_TURNS } from './runCoach.js'
+import type { MovementStatsSource } from './tools.js'
+import { processCoachJob } from './worker.js'
 
-export interface CoachEvent {
-  familyId: string
-  jobId: string
-  kind: 'coach' | 'plan-lab'
-  playerId: string
-  days: number
-}
-
-function defaultRepo(): FamilyRepository {
-  const tableName = process.env.TABLE_NAME
-  if (tableName) {
-    return new FamilyRepository(createDynamoDocumentStore(tableName))
-  }
-  return new FamilyRepository(new InMemoryDocumentStore())
-}
-
-/** Lambda entry for async coach / plan-lab jobs. */
-export async function handler(event: CoachEvent): Promise<void> {
-  await processCoachEvent(event, {
-    repo: defaultRepo(),
-    bedrock: createBedrockRuntimeClient(),
+const env = z
+  .object({
+    TABLE_NAME: z.string().min(1),
+    RECORDINGS_BUCKET: z.string().min(1),
+    MODEL_ID: z.string().min(1).default(DEFAULT_MODEL_ID),
+    MAX_TOKENS: z.coerce.number().int().min(256).max(8192).default(DEFAULT_MAX_TOKENS),
   })
+  .parse(process.env)
+
+const s3 = new S3Client({})
+
+/** Reports whether a recording exists; per-rep analysis arrives with PLAN P9. */
+const s3MovementStats: MovementStatsSource = async (familyId, sessionId) => {
+  try {
+    await s3.send(
+      new HeadObjectCommand({ Bucket: env.RECORDINGS_BUCKET, Key: recordingKey(familyId, sessionId) }),
+    )
+    return { sessionId, recording: 'present', reps: [] }
+  } catch (err) {
+    if (err instanceof Error && err.name === 'NotFound') {
+      return { sessionId, recording: 'missing', reps: [] }
+    }
+    throw err
+  }
 }
 
-export async function processCoachEvent(
-  event: CoachEvent,
-  deps: {
-    repo: FamilyRepository
-    bedrock: import('./bedrock.js').BedrockClient
-    modelId?: string
+const deps = {
+  repo: new FamilyRepository(createDynamoDocumentStore(env.TABLE_NAME)),
+  model: {
+    bedrock: createBedrockRuntimeClient(),
+    modelId: env.MODEL_ID,
+    maxTokens: env.MAX_TOKENS,
+    maxTurns: MAX_TURNS,
   },
-): Promise<Job<CoachReport | PlanLabResult>> {
-  const familyId = asFamilyId(event.familyId)
-  const jobId = asJobId(event.jobId)
-  const playerId = asPlayerId(event.playerId)
+  movementStats: s3MovementStats,
+  now: Date.now,
+}
 
-  try {
-    if (event.kind === 'plan-lab') {
-      const result = await runPlanLab(
-        { familyId, playerId, days: event.days },
-        deps,
-      )
-      const job: Job<PlanLabResult> = {
-        status: 'done',
-        jobId,
-        createdAt: new Date().toISOString(),
-        result: result.result,
-        usage: result.usage,
-      }
-      await deps.repo.updateJob(familyId, job)
-      return job
-    }
-
-    const result = await runCoachJob(
-      { familyId, jobId, playerId, days: event.days },
-      deps,
-    )
-    const job: Job<CoachReport> = {
-      status: 'done',
-      jobId,
-      createdAt: new Date().toISOString(),
-      result: result.report,
-      usage: result.usage,
-    }
-    await deps.repo.updateJob(familyId, job)
-    return job
-  } catch (err) {
-    const job: Job<CoachReport> = {
-      status: 'failed',
-      jobId,
-      createdAt: new Date().toISOString(),
-      error: err instanceof Error ? err.message : 'unknown',
-    }
-    await deps.repo.updateJob(familyId, job)
-    return job
-  }
+export async function handler(event: unknown): Promise<void> {
+  await processCoachJob(CoachWorkerEventSchema.parse(event), deps)
 }

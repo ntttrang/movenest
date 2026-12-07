@@ -1,3 +1,4 @@
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import {
   DynamoDBDocumentClient,
   GetCommand,
@@ -5,14 +6,19 @@ import {
   QueryCommand,
   UpdateCommand,
 } from '@aws-sdk/lib-dynamodb'
-import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import type { DocumentStore, RepoItem } from './repository.js'
 
-export function createDynamoDocumentStore(tableName: string): DocumentStore {
-  const client = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
-    marshallOptions: { removeUndefinedValues: true },
-  })
+function isConditionFailure(err: unknown): boolean {
+  return err instanceof Error && err.name === 'ConditionalCheckFailedException'
+}
 
+export function createDynamoDocumentStore(
+  tableName: string,
+  client: Pick<DynamoDBDocumentClient, 'send'> = DynamoDBDocumentClient.from(
+    new DynamoDBClient({}),
+    { marshallOptions: { removeUndefinedValues: true } },
+  ),
+): DocumentStore {
   return {
     async get(pk, sk) {
       const res = await client.send(
@@ -27,42 +33,39 @@ export function createDynamoDocumentStore(tableName: string): DocumentStore {
           new PutCommand({
             TableName: tableName,
             Item: item,
-            ConditionExpression: condition,
+            ConditionExpression:
+              condition === 'absent' ? 'attribute_not_exists(SK)' : undefined,
           }),
         )
         return 'ok'
       } catch (err) {
-        if (
-          err &&
-          typeof err === 'object' &&
-          'name' in err &&
-          err.name === 'ConditionalCheckFailedException'
-        ) {
-          return 'exists'
-        }
+        if (isConditionFailure(err)) return 'exists'
         throw err
       }
     },
 
-    async queryPrefix(pk, skPrefix) {
-      const res = await client.send(
-        new QueryCommand({
-          TableName: tableName,
-          KeyConditionExpression: 'PK = :pk AND begins_with(SK, :sk)',
-          ExpressionAttributeValues: { ':pk': pk, ':sk': skPrefix },
-          ScanIndexForward: false,
-        }),
-      )
-      return (res.Items as RepoItem[] | undefined) ?? []
-    },
-
-    async update(item) {
-      await client.send(
-        new PutCommand({
-          TableName: tableName,
-          Item: item,
-        }),
-      )
+    async query(pk, range, limit) {
+      const keyCondition =
+        'prefix' in range
+          ? { expr: 'begins_with(SK, :a)', values: { ':a': range.prefix } }
+          : { expr: 'SK BETWEEN :a AND :b', values: { ':a': range.from, ':b': range.to } }
+      const items: RepoItem[] = []
+      let startKey: Record<string, unknown> | undefined
+      do {
+        const res = await client.send(
+          new QueryCommand({
+            TableName: tableName,
+            KeyConditionExpression: `PK = :pk AND ${keyCondition.expr}`,
+            ExpressionAttributeValues: { ':pk': pk, ...keyCondition.values },
+            ScanIndexForward: false,
+            Limit: limit === undefined ? undefined : limit - items.length,
+            ExclusiveStartKey: startKey,
+          }),
+        )
+        items.push(...((res.Items as RepoItem[] | undefined) ?? []))
+        startKey = res.LastEvaluatedKey
+      } while (startKey && (limit === undefined || items.length < limit))
+      return items
     },
 
     async addQuota(pk, sk, max, ttlEpochSec) {
@@ -71,15 +74,9 @@ export function createDynamoDocumentStore(tableName: string): DocumentStore {
           new UpdateCommand({
             TableName: tableName,
             Key: { PK: pk, SK: sk },
-            UpdateExpression:
-              'SET #entity = if_not_exists(#entity, :entity), #ttl = :ttl ADD #count :one',
-            ConditionExpression:
-              'attribute_not_exists(#count) OR #count < :max',
-            ExpressionAttributeNames: {
-              '#count': 'count',
-              '#entity': 'entity',
-              '#ttl': 'ttl',
-            },
+            UpdateExpression: 'SET #entity = :entity, #ttl = :ttl ADD #count :one',
+            ConditionExpression: 'attribute_not_exists(#count) OR #count < :max',
+            ExpressionAttributeNames: { '#count': 'count', '#entity': 'entity', '#ttl': 'ttl' },
             ExpressionAttributeValues: {
               ':one': 1,
               ':max': max,
@@ -90,14 +87,7 @@ export function createDynamoDocumentStore(tableName: string): DocumentStore {
         )
         return true
       } catch (err) {
-        if (
-          err &&
-          typeof err === 'object' &&
-          'name' in err &&
-          err.name === 'ConditionalCheckFailedException'
-        ) {
-          return false
-        }
+        if (isConditionFailure(err)) return false
         throw err
       }
     },

@@ -1,4 +1,11 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import * as cdk from 'aws-cdk-lib'
+import { Validations } from 'aws-cdk-lib'
+import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2'
+import { HttpUserPoolAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers'
+import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations'
 import * as budgets from 'aws-cdk-lib/aws-budgets'
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront'
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins'
@@ -7,99 +14,98 @@ import * as dynamodb from 'aws-cdk-lib/aws-dynamodb'
 import * as iam from 'aws-cdk-lib/aws-iam'
 import * as lambda from 'aws-cdk-lib/aws-lambda'
 import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs'
-import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2'
-import * as apigwIntegrations from 'aws-cdk-lib/aws-apigatewayv2-integrations'
-import * as apigwAuthorizers from 'aws-cdk-lib/aws-apigatewayv2-authorizers'
+import * as logs from 'aws-cdk-lib/aws-logs'
 import * as s3 from 'aws-cdk-lib/aws-s3'
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment'
-import * as ssm from 'aws-cdk-lib/aws-ssm'
+import type { IConstruct } from 'constructs'
 import { Construct } from 'constructs'
-import * as path from 'node:path'
-import { fileURLToPath } from 'node:url'
-import * as fs from 'node:fs'
+import { FAMILY_ROUTES, PUBLIC_ROUTES, splitRouteKey } from '../src/api/routes.js'
+import { DEFAULT_MAX_TOKENS } from '../src/coach/bedrock.js'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const backendDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 export interface MoveNestStackProps extends cdk.StackProps {
   budgetEmail: string
   githubOwner: string
   githubRepo: string
   modelId: string
+  /** Reuse an account's existing GitHub OIDC provider (only one per URL is allowed). */
+  githubOidcProviderArn?: string
+  /** Built web app; skipped (config.json only) when the directory is missing. */
+  webDistDir?: string
 }
+
+/** Strips a cross-Region inference profile prefix (global., apac., us., ...) to get the model id. */
+export function foundationModelId(modelId: string): string {
+  return modelId.replace(/^(global|apac|us|eu|jp|au|ca|us-gov)\./, '')
+}
+
+/** Records a cdk-nag acknowledgement on one construct and everything under it. */
+function acknowledge(scope: IConstruct, rules: Record<string, string>): void {
+  for (const [id, reason] of Object.entries(rules)) {
+    Validations.of(scope).acknowledge({ id: `AwsSolutions-${id}`, reason })
+  }
+}
+
+const BASIC_EXECUTION_ROLE =
+  'AWSLambdaBasicExecutionRole grants only CloudWatch Logs writes for this function.'
 
 export class MoveNestStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: MoveNestStackProps) {
     super(scope, id, props)
 
-    // --- Cost guardrail ---
+    // --- Cost guardrail: $10/month, email at 50% and 80% actual, 100% forecast ---
+    const alert = (notificationType: 'ACTUAL' | 'FORECASTED', threshold: number) => ({
+      notification: {
+        notificationType,
+        comparisonOperator: 'GREATER_THAN',
+        threshold,
+        thresholdType: 'PERCENTAGE',
+      },
+      subscribers: [{ subscriptionType: 'EMAIL', address: props.budgetEmail }],
+    })
     new budgets.CfnBudget(this, 'MonthlyBudget', {
       budget: {
+        budgetName: 'MoveNest-Monthly',
         budgetType: 'COST',
         timeUnit: 'MONTHLY',
         budgetLimit: { amount: 10, unit: 'USD' },
-        budgetName: 'MoveNest-Monthly',
       },
-      notificationsWithSubscribers: [
-        {
-          notification: {
-            notificationType: 'ACTUAL',
-            comparisonOperator: 'GREATER_THAN',
-            threshold: 50,
-            thresholdType: 'PERCENTAGE',
-          },
-          subscribers: [{ subscriptionType: 'EMAIL', address: props.budgetEmail }],
-        },
-        {
-          notification: {
-            notificationType: 'ACTUAL',
-            comparisonOperator: 'GREATER_THAN',
-            threshold: 80,
-            thresholdType: 'PERCENTAGE',
-          },
-          subscribers: [{ subscriptionType: 'EMAIL', address: props.budgetEmail }],
-        },
-        {
-          notification: {
-            notificationType: 'FORECASTED',
-            comparisonOperator: 'GREATER_THAN',
-            threshold: 100,
-            thresholdType: 'PERCENTAGE',
-          },
-          subscribers: [{ subscriptionType: 'EMAIL', address: props.budgetEmail }],
-        },
-      ],
+      notificationsWithSubscribers: [alert('ACTUAL', 50), alert('ACTUAL', 80), alert('FORECASTED', 100)],
     })
 
-    // --- GitHub OIDC deploy role (assumes CDK bootstrap roles only) ---
-    const githubProvider = new iam.OpenIdConnectProvider(this, 'GitHubOidc', {
-      url: 'https://token.actions.githubusercontent.com',
-      clientIds: ['sts.amazonaws.com'],
-    })
-
+    // --- GitHub Actions deploy role: OIDC from main only, may only assume CDK bootstrap roles ---
+    const githubOidc = props.githubOidcProviderArn
+      ? iam.OidcProviderNative.fromOidcProviderArn(this, 'GitHubOidc', props.githubOidcProviderArn)
+      : new iam.OidcProviderNative(this, 'GitHubOidc', {
+          url: 'https://token.actions.githubusercontent.com',
+          clientIds: ['sts.amazonaws.com'],
+        })
     const deployRole = new iam.Role(this, 'GitHubDeployRole', {
       roleName: 'movenest-gha-deploy',
-      assumedBy: new iam.WebIdentityPrincipal(
-        githubProvider.openIdConnectProviderArn,
-        {
-          StringEquals: {
-            'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
-          },
-          StringLike: {
-            'token.actions.githubusercontent.com:sub': `repo:${props.githubOwner}/${props.githubRepo}:ref:refs/heads/main`,
-          },
+      description: 'GitHub Actions deploy role for MoveNest (OIDC, main branch only)',
+      assumedBy: new iam.WebIdentityPrincipal(githubOidc.oidcProviderArn, {
+        StringEquals: {
+          'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
+          'token.actions.githubusercontent.com:sub': `repo:${props.githubOwner}/${props.githubRepo}:ref:refs/heads/main`,
         },
-      ),
-      description: 'GitHub Actions deploy role for MoveNest (OIDC)',
-    })
-    deployRole.addToPolicy(
-      new iam.PolicyStatement({
-        sid: 'AssumeCdkBootstrapRoles',
-        actions: ['sts:AssumeRole', 'sts:TagSession'],
-        resources: [`arn:aws:iam::${this.account}:role/cdk-hnb659fds-*`],
       }),
-    )
+      inlinePolicies: {
+        AssumeCdkBootstrapRoles: new iam.PolicyDocument({
+          statements: [
+            new iam.PolicyStatement({
+              actions: ['sts:AssumeRole', 'sts:TagSession'],
+              resources: [`arn:${this.partition}:iam::${this.account}:role/cdk-hnb659fds-*`],
+            }),
+          ],
+        }),
+      },
+    })
+    acknowledge(deployRole, {
+      IAM5: 'cdk-hnb659fds-* matches exactly the CDK bootstrap roles (deploy, file/image publishing, lookup); the role can do nothing else.',
+    })
 
-    // --- Web hosting ---
+    // --- Web hosting: private bucket behind CloudFront Origin Access Control ---
     const webBucket = new s3.Bucket(this, 'WebBucket', {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
@@ -107,18 +113,24 @@ export class MoveNestStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
       autoDeleteObjects: true,
     })
-
     const distribution = new cloudfront.Distribution(this, 'WebDistribution', {
       defaultBehavior: {
         origin: origins.S3BucketOrigin.withOriginAccessControl(webBucket),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
-        cachedMethods: cloudfront.CachedMethods.CACHE_GET_HEAD_OPTIONS,
       },
       defaultRootObject: 'index.html',
-      // Default CloudFront cert cannot raise MinimumProtocolVersion; custom domain later.
+    })
+    acknowledge(distribution, {
+      CFR1: 'Public portfolio demo; no geo restriction wanted.',
+      CFR2: 'WAF costs more than the demo budget; API throttling, the coach quota and the budget alarm bound abuse.',
+      CFR3: 'CloudFront standard logs need an ACL-enabled log bucket; not worth it for a static demo site.',
+      CFR4: 'Uses the default *.cloudfront.net certificate, whose TLS policy cannot be raised. A custom domain with TLSv1.2_2021 is the follow-up.',
+    })
+    acknowledge(webBucket, {
+      S1: 'Static assets only, served through CloudFront; server access logs add a bucket and cost for no demo value.',
     })
 
-    // --- Auth ---
+    // --- Identity: one Cognito login per family; `sub` is the familyId ---
     const userPool = new cognito.UserPool(this, 'FamilyPool', {
       selfSignUpEnabled: true,
       signInAliases: { email: true },
@@ -128,174 +140,229 @@ export class MoveNestStack extends cdk.Stack {
         requireLowercase: true,
         requireUppercase: true,
         requireDigits: true,
-        requireSymbols: false,
+        requireSymbols: true,
       },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     })
     const userPoolClient = userPool.addClient('WebClient', {
-      authFlows: { userPassword: true, userSrp: true },
+      authFlows: { userSrp: true, userPassword: true },
       generateSecret: false,
+      preventUserExistenceErrors: true,
+    })
+    acknowledge(userPool, {
+      COG2: 'MFA would block kids and recruiters on a shared family TV; email + strong password is the demo tradeoff (PLAN.md open decision 4).',
+      COG8: 'Plus feature plan is outside the $10 budget; Essentials keeps 10k MAU free.',
     })
 
-    // --- Data ---
+    // --- Data: one on-demand table, PK = FAMILY#<sub> ---
     const table = new dynamodb.Table(this, 'MoveNestTable', {
       partitionKey: { name: 'PK', type: dynamodb.AttributeType.STRING },
       sortKey: { name: 'SK', type: dynamodb.AttributeType.STRING },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      timeToLiveAttribute: 'ttl',
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
       removalPolicy: cdk.RemovalPolicy.DESTROY,
-      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: false },
     })
 
+    // Skeleton landmarks only (never video), uploaded by presigned PUT and expired after 30 days.
     const recordings = new s3.Bucket(this, 'RecordingsBucket', {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
       enforceSSL: true,
       lifecycleRules: [{ expiration: cdk.Duration.days(30) }],
+      cors: [
+        {
+          allowedMethods: [s3.HttpMethods.PUT],
+          allowedOrigins: ['*'],
+          allowedHeaders: ['content-type', 'content-encoding'],
+        },
+      ],
       removalPolicy: cdk.RemovalPolicy.DESTROY,
       autoDeleteObjects: true,
     })
-
-    // --- Demo family secret placeholder (password set by operator) ---
-    new ssm.StringParameter(this, 'DemoFamilyParam', {
-      parameterName: '/movenest/demo-family',
-      stringValue: JSON.stringify({
-        email: 'demo@movenest.app',
-        password: 'REPLACE_AFTER_DEPLOY',
-      }),
-      description:
-        'Demo family login for recruiters. Replace password via CLI; never commit real secrets.',
-      tier: ssm.ParameterTier.STANDARD,
+    acknowledge(recordings, {
+      S1: 'Short-lived (30-day) family recordings; access is only via presigned URLs scoped in code to the caller family.',
     })
+    const familyRecordings = recordings.arnForObjects('families/*')
 
     // --- Lambdas ---
+    const runtime = lambda.Runtime.NODEJS_24_X
+    const lambdaAcks = {
+      IAM4: BASIC_EXECUTION_ROLE,
+      L1: 'Pinned to nodejs24.x, the newest LTS runtime verified in Lambda; bump deliberately.',
+    }
+    // Bundle the AWS SDK too, so Lambda runs the client versions the tests ran against.
+    const bundling = { minify: true, sourceMap: true, externalModules: [] }
+    const sourceMaps = { NODE_OPTIONS: '--enable-source-maps' }
+
     const coachWorker = new NodejsFunction(this, 'CoachWorker', {
-      entry: path.join(__dirname, '../src/coach/handler.ts'),
-      handler: 'handler',
-      runtime: lambda.Runtime.NODEJS_22_X,
-      timeout: cdk.Duration.seconds(60),
+      entry: path.join(backendDir, 'src/coach/handler.ts'),
+      runtime,
+      architecture: lambda.Architecture.ARM_64,
       memorySize: 512,
+      // Timeout + maxEventAge stays under STALE_PENDING_MS (src/lib/jobs.ts) so lost jobs read as failed.
+      timeout: cdk.Duration.minutes(3),
+      maxEventAge: cdk.Duration.minutes(6),
+      retryAttempts: 0,
       reservedConcurrentExecutions: 2,
       environment: {
         TABLE_NAME: table.tableName,
-        MODEL_ID: props.modelId,
         RECORDINGS_BUCKET: recordings.bucketName,
-        DAILY_COACH_QUOTA: '5',
+        MODEL_ID: props.modelId,
+        MAX_TOKENS: String(DEFAULT_MAX_TOKENS),
+        ...sourceMaps,
       },
-      bundling: {
-        minify: true,
-        sourceMap: true,
-        target: 'node22',
-      },
+      logGroup: new logs.LogGroup(this, 'CoachWorkerLogs', {
+        retention: logs.RetentionDays.TWO_WEEKS,
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+      }),
+      bundling,
     })
-    table.grantReadWriteData(coachWorker)
-    recordings.grantRead(coachWorker)
     coachWorker.addToRolePolicy(
       new iam.PolicyStatement({
+        sid: 'ReadFamilyDataWriteJobs',
+        // PutItem is for JOB# items only; IAM cannot scope sort keys, so worker.ts enforces it.
+        actions: ['dynamodb:GetItem', 'dynamodb:Query', 'dynamodb:PutItem'],
+        resources: [table.tableArn],
+      }),
+    )
+    coachWorker.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'ReadRecordings',
+        actions: ['s3:GetObject'],
+        resources: [familyRecordings],
+      }),
+    )
+    coachWorker.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'ListRecordingsSoMissingKeysReturn404',
+        actions: ['s3:ListBucket'],
+        resources: [recordings.bucketArn],
+      }),
+    )
+    const modelId = foundationModelId(props.modelId)
+    coachWorker.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'InvokeCoachModel',
         actions: ['bedrock:InvokeModel'],
         resources: [
-          `arn:aws:bedrock:*::foundation-model/*`,
-          `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/*`,
-          `arn:aws:bedrock:*:${this.account}:inference-profile/*`,
+          `arn:${this.partition}:bedrock:${this.region}:${this.account}:inference-profile/${props.modelId}`,
+          `arn:${this.partition}:bedrock:*::foundation-model/${modelId}`,
+          `arn:${this.partition}:bedrock:::foundation-model/${modelId}`,
         ],
       }),
     )
+    acknowledge(coachWorker, {
+      ...lambdaAcks,
+      IAM5: 'families/* is the per-family recordings prefix (the family id comes from the JWT at runtime). foundation-model in any Region is required because the global inference profile routes to whichever Region has capacity; the model id itself is pinned.',
+    })
 
     const apiFn = new NodejsFunction(this, 'ApiFunction', {
-      entry: path.join(__dirname, '../src/api/handler.ts'),
-      handler: 'handler',
-      runtime: lambda.Runtime.NODEJS_22_X,
-      timeout: cdk.Duration.seconds(15),
+      entry: path.join(backendDir, 'src/api/handler.ts'),
+      runtime,
+      architecture: lambda.Architecture.ARM_64,
       memorySize: 256,
+      timeout: cdk.Duration.seconds(10),
       environment: {
         TABLE_NAME: table.tableName,
-        COACH_FUNCTION_NAME: coachWorker.functionName,
         RECORDINGS_BUCKET: recordings.bucketName,
+        COACH_WORKER_NAME: coachWorker.functionName,
         DAILY_COACH_QUOTA: '5',
-        MODEL_ID: props.modelId,
+        ...sourceMaps,
       },
-      bundling: {
-        minify: true,
-        sourceMap: true,
-        target: 'node22',
-      },
+      logGroup: new logs.LogGroup(this, 'ApiLogs', {
+        retention: logs.RetentionDays.TWO_WEEKS,
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+      }),
+      bundling,
     })
-    table.grantReadWriteData(apiFn)
-    recordings.grantPut(apiFn)
-    coachWorker.grantInvoke(apiFn)
+    apiFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'FamilyTableReadWrite',
+        actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:Query'],
+        resources: [table.tableArn],
+      }),
+    )
+    apiFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'PresignRecordingUploads',
+        actions: ['s3:PutObject'],
+        resources: [familyRecordings],
+      }),
+    )
+    apiFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'StartCoachJobs',
+        actions: ['lambda:InvokeFunction'],
+        resources: [coachWorker.functionArn],
+      }),
+    )
+    acknowledge(apiFn, {
+      ...lambdaAcks,
+      IAM5: 'families/* is the per-family recordings prefix; router.ts presigns only families/<jwt sub>/sessions/<id>.json.gz.',
+    })
 
+    // --- HTTP API: Cognito JWT on every family route, stage-wide throttling, access logs ---
     const httpApi = new apigwv2.HttpApi(this, 'HttpApi', {
       apiName: 'movenest-api',
+      createDefaultStage: false,
       corsPreflight: {
         allowHeaders: ['authorization', 'content-type'],
-        allowMethods: [
-          apigwv2.CorsHttpMethod.GET,
-          apigwv2.CorsHttpMethod.POST,
-          apigwv2.CorsHttpMethod.OPTIONS,
-        ],
+        allowMethods: [apigwv2.CorsHttpMethod.GET, apigwv2.CorsHttpMethod.POST],
         allowOrigins: ['*'],
         maxAge: cdk.Duration.days(1),
       },
     })
-
-    const authorizer = new apigwAuthorizers.HttpJwtAuthorizer(
-      'CognitoAuthorizer',
-      `https://cognito-idp.${this.region}.amazonaws.com/${userPool.userPoolId}`,
-      { jwtAudience: [userPoolClient.userPoolClientId] },
-    )
-
-    const integration = new apigwIntegrations.HttpLambdaIntegration(
-      'ApiIntegration',
-      apiFn,
-    )
-
-    const authRoutes: Array<{ path: string; methods: apigwv2.HttpMethod[] }> = [
-      { path: '/players', methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST] },
-      { path: '/sessions', methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST] },
-      { path: '/sessions/{id}/recording-url', methods: [apigwv2.HttpMethod.POST] },
-      { path: '/leaderboard', methods: [apigwv2.HttpMethod.GET] },
-      { path: '/coach/reports', methods: [apigwv2.HttpMethod.POST] },
-      { path: '/coach/reports/{jobId}', methods: [apigwv2.HttpMethod.GET] },
-      { path: '/coach/plan-lab', methods: [apigwv2.HttpMethod.POST] },
-      { path: '/coach/plan-lab/{jobId}', methods: [apigwv2.HttpMethod.GET] },
-    ]
-
-    for (const route of authRoutes) {
-      httpApi.addRoutes({
-        path: route.path,
-        methods: route.methods,
+    new apigwv2.HttpStage(this, 'DefaultStage', {
+      httpApi,
+      stageName: '$default',
+      autoDeploy: true,
+      throttle: { rateLimit: 20, burstLimit: 40 },
+      accessLogSettings: {
+        destination: new apigwv2.LogGroupLogDestination(
+          new logs.LogGroup(this, 'ApiAccessLogs', {
+            retention: logs.RetentionDays.TWO_WEEKS,
+            removalPolicy: cdk.RemovalPolicy.DESTROY,
+          }),
+        ),
+      },
+    })
+    const integration = new HttpLambdaIntegration('ApiIntegration', apiFn)
+    const authorizer = new HttpUserPoolAuthorizer('CognitoAuthorizer', userPool, {
+      userPoolClients: [userPoolClient],
+    })
+    const addRoute = (routeKey: string, withAuth: boolean) => {
+      const { method, path: routePath } = splitRouteKey(routeKey)
+      return httpApi.addRoutes({
+        path: routePath,
+        methods: [method as apigwv2.HttpMethod],
         integration,
-        authorizer,
+        authorizer: withAuth ? authorizer : undefined,
       })
     }
-
-    // Default stage throttling (per-route throttle is not on AddRoutesOptions in this CDK version).
-    const stage = httpApi.defaultStage?.node.defaultChild as apigwv2.CfnStage | undefined
-    stage?.addPropertyOverride('DefaultRouteSettings.ThrottlingBurstLimit', 40)
-    stage?.addPropertyOverride('DefaultRouteSettings.ThrottlingRateLimit', 20)
-
-    httpApi.addRoutes({
-      path: '/health',
-      methods: [apigwv2.HttpMethod.GET],
-      integration,
-    })
-
-    // --- Deploy web assets if dist exists; always write config.json ---
-    const webDist = path.join(__dirname, '../../web/dist')
-    const configSource = s3deploy.Source.jsonData('config.json', {
-      apiBaseUrl: httpApi.apiEndpoint,
-      region: this.region,
-      userPoolId: userPool.userPoolId,
-      userPoolClientId: userPoolClient.userPoolClientId,
-      demoFamilyHint:
-        'Demo login email is demo@movenest.app. Password is in SSM /movenest/demo-family (see docs/SETUP-AWS.md).',
-    })
-
-    const sources = [configSource]
-    if (fs.existsSync(webDist)) {
-      sources.unshift(s3deploy.Source.asset(webDist))
+    for (const routeKey of FAMILY_ROUTES) addRoute(routeKey, true)
+    for (const routeKey of PUBLIC_ROUTES) {
+      for (const route of addRoute(routeKey, false)) {
+        acknowledge(route, { APIG4: 'Unauthenticated health check; returns { ok: true } and reads no data.' })
+      }
     }
 
+    // --- Deploy the web app (when built) and the runtime config.json it reads ---
+    const webDistDir = props.webDistDir ?? path.join(backendDir, '../web/dist')
+    const sources = [
+      s3deploy.Source.jsonData('config.json', {
+        apiBaseUrl: httpApi.apiEndpoint,
+        region: this.region,
+        userPoolId: userPool.userPoolId,
+        userPoolClientId: userPoolClient.userPoolClientId,
+      }),
+    ]
+    if (fs.existsSync(webDistDir)) {
+      sources.unshift(s3deploy.Source.asset(webDistDir))
+    } else {
+      cdk.Annotations.of(this).addInfo(`No web build at ${webDistDir}; deploying config.json only.`)
+    }
     new s3deploy.BucketDeployment(this, 'DeployWeb', {
       sources,
       destinationBucket: webBucket,
@@ -303,17 +370,26 @@ export class MoveNestStack extends cdk.Stack {
       distributionPaths: ['/*'],
     })
 
-    new cdk.CfnOutput(this, 'CloudFrontURL', {
-      value: `https://${distribution.distributionDomainName}`,
-    })
+    // CDK's own custom-resource Lambdas (BucketDeployment, autoDeleteObjects) are not ours to tune.
+    for (const child of this.node.children) {
+      if (/^Custom::(CDKBucketDeployment|S3AutoDeleteObjects)/.test(child.node.id)) {
+        acknowledge(child, {
+          IAM4: 'CDK-managed custom resource uses AWSLambdaBasicExecutionRole.',
+          IAM5: 'CDK-managed custom resource needs object wildcards on the buckets it manages.',
+          L1: 'Runtime is chosen by aws-cdk-lib for its custom resource.',
+        })
+      }
+    }
+
+    // Demo family credentials live in the SecureString /movenest/demo-family, created by hand
+    // (docs/SETUP-AWS.md step 8): CloudFormation cannot create SecureString parameters.
+
+    new cdk.CfnOutput(this, 'CloudFrontURL', { value: `https://${distribution.distributionDomainName}` })
     new cdk.CfnOutput(this, 'ApiUrl', { value: httpApi.apiEndpoint })
     new cdk.CfnOutput(this, 'UserPoolId', { value: userPool.userPoolId })
-    new cdk.CfnOutput(this, 'UserPoolClientId', {
-      value: userPoolClient.userPoolClientId,
-    })
+    new cdk.CfnOutput(this, 'UserPoolClientId', { value: userPoolClient.userPoolClientId })
     new cdk.CfnOutput(this, 'TableName', { value: table.tableName })
-    new cdk.CfnOutput(this, 'DeployRoleArn', { value: deployRole.roleArn })
     new cdk.CfnOutput(this, 'Region', { value: this.region })
-    new cdk.CfnOutput(this, 'ModelId', { value: props.modelId })
+    new cdk.CfnOutput(this, 'DeployRoleArn', { value: deployRole.roleArn })
   }
 }

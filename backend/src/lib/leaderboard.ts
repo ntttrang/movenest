@@ -1,60 +1,67 @@
-import type { Activity, SessionResult } from '@movenest/shared'
+import type { Activity, PlayerId, Score, SessionResult } from '@movenest/shared'
+import { saigonWeekStartMs } from './time.js'
 
-export interface LeaderboardRow {
-  playerId: string
-  points: number
+export type LeaderboardPeriod = 'week' | 'all'
+
+export interface LeaderboardEntry {
+  rank: number
+  playerId: PlayerId
+  value: number
   sessions: number
 }
 
-function scoreValue(session: SessionResult): number {
-  switch (session.score.kind) {
+function scoreValue(score: Score): number {
+  switch (score.kind) {
     case 'reps':
-      return session.score.reps
+      return score.reps
     case 'points':
-      return session.score.points
+      return score.points
     case 'hold':
-      return Math.round(session.score.bestHoldMs / 1000)
-    default:
-      return 0
+      return score.bestHoldMs
   }
 }
 
-function activityMatches(session: SessionResult, activity: Activity): boolean {
-  if (session.activity.kind !== activity.kind) return false
-  if (activity.kind === 'yoga' && session.activity.kind === 'yoga') {
-    return session.activity.pose === activity.pose
-  }
-  return true
+/** Reps and points add up over the period; a yoga hold keeps the personal best. */
+const COMBINE: Record<Score['kind'], (total: number, next: number) => number> = {
+  reps: (total, next) => total + next,
+  points: (total, next) => total + next,
+  hold: Math.max,
 }
 
-/** Pure ranking used by GET /leaderboard (Asia/Saigon week bounds applied by caller). */
+function sameActivity(a: Activity, b: Activity): boolean {
+  if (a.kind === 'yoga' && b.kind === 'yoga') return a.pose === b.pose
+  return a.kind === b.kind
+}
+
+/**
+ * Ranks players for one activity. 'week' starts Monday 00:00 Asia/Saigon.
+ * Tied players share a rank and the next rank is skipped (1, 1, 3).
+ */
 export function rankPlayers(
   sessions: SessionResult[],
   activity: Activity,
-  fromIso?: string,
-  toIso?: string,
-): LeaderboardRow[] {
-  const filtered = sessions.filter((s) => {
-    if (!activityMatches(s, activity)) return false
-    if (fromIso && s.startedAt < fromIso) return false
-    if (toIso && s.startedAt >= toIso) return false
-    return true
-  })
-
-  const map = new Map<string, LeaderboardRow>()
-  for (const s of filtered) {
-    const row = map.get(s.playerId) ?? {
-      playerId: s.playerId,
-      points: 0,
-      sessions: 0,
-    }
-    row.points += scoreValue(s)
-    row.sessions += 1
-    map.set(s.playerId, row)
+  period: LeaderboardPeriod,
+  nowMs: number,
+): LeaderboardEntry[] {
+  const fromMs = period === 'week' ? saigonWeekStartMs(nowMs) : -Infinity
+  const totals = new Map<PlayerId, { value: number; sessions: number }>()
+  for (const s of sessions) {
+    if (!sameActivity(s.activity, activity)) continue
+    if (Date.parse(s.startedAt) < fromMs) continue
+    const value = scoreValue(s.score)
+    const prev = totals.get(s.playerId)
+    totals.set(
+      s.playerId,
+      prev
+        ? { value: COMBINE[s.score.kind](prev.value, value), sessions: prev.sessions + 1 }
+        : { value, sessions: 1 },
+    )
   }
-
-  return [...map.values()].sort((a, b) => {
-    if (b.points !== a.points) return b.points - a.points
-    return a.playerId.localeCompare(b.playerId)
-  })
+  const sorted = [...totals.entries()]
+    .map(([playerId, t]) => ({ playerId, ...t }))
+    .sort((a, b) => b.value - a.value || a.playerId.localeCompare(b.playerId))
+  return sorted.map((entry) => ({
+    rank: 1 + sorted.filter((other) => other.value > entry.value).length,
+    ...entry,
+  }))
 }

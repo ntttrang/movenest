@@ -3,199 +3,213 @@ import {
   asSessionId,
   type CoachReport,
   type FamilyId,
-  type JobId,
   type PlayerId,
 } from '@movenest/shared'
+import { z } from 'zod'
 import type { FamilyRepository } from '../lib/repository.js'
-import type { BedrockClient, ConversationMessage } from './bedrock.js'
-import { COACH_TOOLS, runTool } from './tools.js'
+import type { BedrockClient, ConversationMessage, ContentPart, ToolSpec } from './bedrock.js'
+import { reportIssues } from './checks.js'
+import {
+  COACH_TOOL_SPECS,
+  runTool,
+  type MovementStatsSource,
+  type ToolContext,
+  type ToolOutcome,
+} from './tools.js'
 
-const MEDICAL_DENY =
-  /\b(diagnos|disease|disorder|prescrib|medication|injur(?:y|ies)|physiotherap)/i
+export const MAX_TURNS = 6
 
-export const DEFAULT_MODEL_ID =
-  'global.anthropic.claude-haiku-4-5-20251001-v1:0'
-
-export interface CoachRunInput {
-  familyId: FamilyId
-  jobId: JobId
-  playerId: PlayerId
-  days: number
+export interface Usage {
+  inputTokens: number
+  outputTokens: number
+  toolCalls: number
 }
 
-export interface CoachRunResult {
-  report: CoachReport
-  usage: { inputTokens: number; outputTokens: number; toolCalls: number }
+export interface ModelConfig {
+  bedrock: BedrockClient
+  modelId: string
+  maxTokens: number
+  maxTurns: number
 }
 
-const SYSTEM = `You are MoveNest Coach, a friendly family fitness coach.
-Use tools to read the player's real history. Never invent session IDs.
-Return ONLY a JSON object matching the CoachReport schema:
-{ summary, wins[], focus[{area,why,cue}] (max 3), weeklyPlan[7 days Mon-Sun], evidence[{claim,sessionIds[]}] }.
-Include at least one rest day. No medical diagnosis or injury advice.
-Keep language large-print friendly for kids and parents.`
+export type Parsed<T> = { ok: true; value: T } | { ok: false; issues: string[] }
 
-export async function runCoachJob(
-  input: CoachRunInput,
-  deps: {
-    repo: FamilyRepository
-    bedrock: BedrockClient
-    modelId?: string
-    maxTokens?: number
-    maxTurns?: number
-    now?: Date
-  },
-): Promise<CoachRunResult> {
-  const modelId = deps.modelId ?? process.env.MODEL_ID ?? DEFAULT_MODEL_ID
-  const maxTokens = deps.maxTokens ?? 1200
-  const maxTurns = deps.maxTurns ?? 6
-  const now = deps.now ?? new Date()
+export type CoachErrorCode = 'invalid_output' | 'max_turns' | 'no_valid_plans'
 
-  const messages: ConversationMessage[] = [
-    {
-      role: 'user',
-      content: [
-        {
-          text: `Create a coach report for playerId=${input.playerId} using the last ${input.days} days of history. Call tools as needed, then return the JSON report only.`,
-        },
-      ],
-    },
-  ]
+export class CoachError extends Error {
+  readonly code: CoachErrorCode
 
-  let inputTokens = 0
-  let outputTokens = 0
-  let toolCalls = 0
-  let repairUsed = false
+  constructor(code: CoachErrorCode, message: string) {
+    super(message)
+    this.name = 'CoachError'
+    this.code = code
+  }
+}
 
-  for (let turn = 0; turn < maxTurns; turn++) {
-    const result = await deps.bedrock.converse({
-      modelId,
-      system: SYSTEM,
+export interface ToolBinding {
+  specs: ToolSpec[]
+  run(name: string, input: unknown): Promise<ToolOutcome>
+}
+
+export function bindCoachTools(ctx: ToolContext): ToolBinding {
+  return { specs: COACH_TOOL_SPECS, run: (name, input) => runTool(name, input, ctx) }
+}
+
+export function addUsage(a: Usage, b: Usage): Usage {
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    toolCalls: a.toolCalls + b.toolCalls,
+  }
+}
+
+/** Parses the first-to-last brace span of a reply, so prose or code fences around the JSON are tolerated. */
+export function parseJsonReply<S extends z.ZodType>(schema: S, text: string): Parsed<z.output<S>> {
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (start < 0 || end <= start) return { ok: false, issues: ['reply must be one JSON object'] }
+  let raw: unknown
+  try {
+    raw = JSON.parse(text.slice(start, end + 1))
+  } catch (err) {
+    return { ok: false, issues: [`invalid JSON: ${(err as Error).message}`] }
+  }
+  const result = schema.safeParse(raw)
+  if (result.success) return { ok: true, value: result.data }
+  return {
+    ok: false,
+    issues: result.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`),
+  }
+}
+
+export function jsonSchemaPrompt(schema: z.ZodType): string {
+  const { $schema: _dialect, ...json } = z.toJSONSchema(schema)
+  return JSON.stringify(json)
+}
+
+/**
+ * Converse loop: dispatch tool calls until the model answers, then parse the
+ * answer. A rejected answer gets one repair turn; a second rejection fails.
+ */
+export async function runToolLoop<T>(args: {
+  model: ModelConfig
+  system: string
+  prompt: string
+  tools?: ToolBinding
+  parse: (text: string) => Parsed<T>
+}): Promise<{ value: T; usage: Usage }> {
+  const { model, tools } = args
+  const messages: ConversationMessage[] = [{ role: 'user', content: [{ text: args.prompt }] }]
+  let usage: Usage = { inputTokens: 0, outputTokens: 0, toolCalls: 0 }
+  let repaired = false
+
+  for (let turn = 0; turn < model.maxTurns; turn++) {
+    const res = await model.bedrock.converse({
+      modelId: model.modelId,
+      system: args.system,
       messages,
-      tools: COACH_TOOLS,
-      maxTokens,
+      tools: tools?.specs ?? [],
+      maxTokens: model.maxTokens,
     })
-    inputTokens += result.usage.inputTokens
-    outputTokens += result.usage.outputTokens
+    usage = addUsage(usage, { ...res.usage, toolCalls: 0 })
 
-    if (result.toolUses?.length) {
+    if (tools && res.toolUses?.length) {
+      const assistant: ContentPart[] = res.outputText ? [{ text: res.outputText }] : []
       messages.push({
         role: 'assistant',
-        content: result.toolUses.map((t) => ({
-          toolUse: {
-            toolUseId: t.toolUseId,
-            name: t.name,
-            input: t.input,
-          },
-        })),
+        content: [...assistant, ...res.toolUses.map((toolUse) => ({ toolUse }))],
       })
-      const toolResults: ConversationMessage['content'] = []
-      for (const t of result.toolUses) {
-        toolCalls += 1
-        const out = await runTool(
-          t.name,
-          (t.input ?? {}) as Record<string, unknown>,
-          { repo: deps.repo, familyId: input.familyId, now },
-        )
-        toolResults.push({
+      const results: ContentPart[] = []
+      for (const call of res.toolUses) {
+        const outcome = await tools.run(call.name, call.input)
+        results.push({
           toolResult: {
-            toolUseId: t.toolUseId,
-            content: [{ json: out }],
+            toolUseId: call.toolUseId,
+            content: [{ json: outcome.json }],
+            status: outcome.status,
           },
         })
       }
-      messages.push({ role: 'user', content: toolResults })
+      usage = addUsage(usage, { inputTokens: 0, outputTokens: 0, toolCalls: res.toolUses.length })
+      messages.push({ role: 'user', content: results })
       continue
     }
 
-    const text = result.outputText ?? ''
-    const parsed = tryParseReport(text)
-    if (parsed.success) {
-      assertSafe(parsed.data)
-      await assertEvidence(parsed.data, input, deps.repo)
-      const report: CoachReport = {
-        ...parsed.data,
-        evidence: parsed.data.evidence.map((e) => ({
-          claim: e.claim,
-          sessionIds: e.sessionIds.map((id) => asSessionId(id)),
-        })),
-      }
-      return {
-        report,
-        usage: { inputTokens, outputTokens, toolCalls },
-      }
+    const text = res.outputText ?? ''
+    const parsed = args.parse(text)
+    if (parsed.ok) return { value: parsed.value, usage }
+    if (repaired) {
+      throw new CoachError(
+        'invalid_output',
+        `Coach answer was rejected after one repair: ${parsed.issues.join('; ')}`,
+      )
     }
-
-    if (!repairUsed) {
-      repairUsed = true
-      messages.push({
-        role: 'assistant',
-        content: [{ text }],
-      })
-      messages.push({
+    repaired = true
+    messages.push(
+      { role: 'assistant', content: [{ text: text || '(empty reply)' }] },
+      {
         role: 'user',
         content: [
           {
-            text: `Your JSON was invalid: ${parsed.error}. Return corrected JSON only.`,
+            text: `Your answer was rejected:\n- ${parsed.issues.join('\n- ')}\nReply with the corrected JSON object only.`,
           },
         ],
-      })
-      continue
-    }
-
-    throw new Error(`Coach output failed validation: ${parsed.error}`)
+      },
+    )
   }
-
-  throw new Error('Coach exceeded max tool turns')
+  throw new CoachError('max_turns', `Coach gave no final answer within ${model.maxTurns} turns`)
 }
 
-type ParsedReport = ReturnType<typeof CoachReportSchema.parse>
+const REPORT_SYSTEM = `You are MoveNest Coach, a warm, encouraging fitness coach for families (parents and kids) who exercise with webcam games: squats, Touch Targets, Dodge, and yoga holds (tree, warrior2, chair).
 
-function tryParseReport(
-  text: string,
-): { success: true; data: ParsedReport } | { success: false; error: string } {
-  const start = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (start < 0 || end < 0) return { success: false, error: 'no JSON object' }
-  try {
-    const raw = JSON.parse(text.slice(start, end + 1))
-    const data = CoachReportSchema.parse(raw)
-    return { success: true, data }
-  } catch (err) {
-    return {
-      success: false,
-      error: err instanceof Error ? err.message : 'parse error',
-    }
-  }
+Rules:
+- Call get_player_profile and get_sessions before writing. Call get_movement_stats only when squat form detail would help.
+- Ground every claim in the player's sessions. evidence[].sessionIds may only contain ids that get_sessions returned. With no sessions, return an empty evidence array and a gentle starter plan.
+- weeklyPlan has exactly one entry for each day Mon to Sun and at least one {"kind":"rest"} day.
+- At most 3 focus areas. Use short, friendly sentences a child can read.
+- Never give medical advice or mention diagnoses, injuries, conditions, medication or therapy.
+- Reply with only a JSON object that matches this JSON Schema:
+${jsonSchemaPrompt(CoachReportSchema)}`
+
+export interface CoachRunInput {
+  model: ModelConfig
+  repo: FamilyRepository
+  familyId: FamilyId
+  playerId: PlayerId
+  days: number
+  nowMs: number
+  movementStats: MovementStatsSource
 }
 
-function assertSafe(report: ParsedReport): void {
-  const blob = JSON.stringify(report)
-  if (MEDICAL_DENY.test(blob)) {
-    throw new Error('Coach report failed safety deny-list')
-  }
-}
-
-async function assertEvidence(
-  report: ParsedReport,
+export async function runCoachReport(
   input: CoachRunInput,
-  repo: FamilyRepository,
-): Promise<void> {
-  const sessions = await repo.listSessions(input.familyId, {
-    playerId: input.playerId,
-    limit: 200,
-  })
-  const ids = new Set(sessions.map((s) => s.id as string))
-  for (const e of report.evidence) {
-    for (const id of e.sessionIds) {
-      if (!ids.has(id)) {
-        if (sessions.length === 0) continue
-        throw new Error(`Evidence cites unknown session ${id}`)
-      }
-    }
+): Promise<{ report: CoachReport; usage: Usage }> {
+  const ctx: ToolContext = {
+    repo: input.repo,
+    familyId: input.familyId,
+    nowMs: input.nowMs,
+    movementStats: input.movementStats,
+    seenSessionIds: new Set(),
   }
-  const hasRest = report.weeklyPlan.some(
-    (d: ParsedReport['weeklyPlan'][number]) => d.activity.kind === 'rest',
-  )
-  if (!hasRest) throw new Error('Weekly plan missing rest day')
+  const { value, usage } = await runToolLoop<CoachReport>({
+    model: input.model,
+    system: REPORT_SYSTEM,
+    prompt: `Write a coach report for player ${input.playerId} covering the last ${input.days} days.`,
+    tools: bindCoachTools(ctx),
+    parse: (text) => {
+      const parsed = parseJsonReply(CoachReportSchema, text)
+      if (!parsed.ok) return parsed
+      const issues = reportIssues(parsed.value, ctx.seenSessionIds)
+      if (issues.length) return { ok: false, issues }
+      const report: CoachReport = {
+        ...parsed.value,
+        evidence: parsed.value.evidence.map((e) => ({
+          claim: e.claim,
+          sessionIds: e.sessionIds.map(asSessionId),
+        })),
+      }
+      return { ok: true, value: report }
+    },
+  })
+  return { report: value, usage }
 }

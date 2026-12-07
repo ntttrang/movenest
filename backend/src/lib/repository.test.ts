@@ -1,0 +1,125 @@
+import { asFamilyId, asJobId, asPlayerId, ulid } from '@movenest/shared'
+import { describe, expect, it } from 'vitest'
+import { session } from '../testing/fakes.js'
+import { createDynamoDocumentStore } from './dynamoStore.js'
+import type { CoachJob } from './jobs.js'
+import { FamilyRepository, InMemoryDocumentStore } from './repository.js'
+
+const A = asFamilyId('family-a')
+const B = asFamilyId('family-b')
+const DAY = 24 * 60 * 60 * 1000
+const T0 = Date.parse('2026-12-01T03:00:00.000Z')
+
+function repo() {
+  return new FamilyRepository(new InMemoryDocumentStore())
+}
+
+describe('FamilyRepository sessions', () => {
+  it('keeps the first write when a session id is saved twice', async () => {
+    const r = repo()
+    const first = session('p1', T0, { kind: 'reps', reps: 3 })
+    expect(await r.saveSession(A, first)).toEqual({ created: true, session: first })
+
+    const retry = await r.saveSession(A, { ...first, score: { kind: 'reps', reps: 99 } })
+
+    expect(retry).toEqual({ created: false, session: first })
+    expect(await r.listSessions(A)).toEqual([first])
+  })
+
+  it('lists newest first, filtered by player, window and limit', async () => {
+    const r = repo()
+    const old = session('p1', T0)
+    const mid = session('p2', T0 + DAY)
+    const recent = session('p1', T0 + 2 * DAY)
+    for (const s of [old, recent, mid]) await r.saveSession(A, s)
+
+    expect(await r.listSessions(A)).toEqual([recent, mid, old])
+    expect(await r.listSessions(A, { playerId: asPlayerId('p1') })).toEqual([recent, old])
+    expect(await r.listSessions(A, { sinceMs: T0 + DAY })).toEqual([recent, mid])
+    expect(await r.listSessions(A, { limit: 1 })).toEqual([recent])
+  })
+
+  it('never returns another family\u2019s data', async () => {
+    const r = repo()
+    const s = session('p1', T0)
+    await r.saveSession(A, s)
+    await r.savePlayer(A, { id: asPlayerId('p1'), name: 'Mom', color: '#fff', createdAt: s.startedAt })
+
+    expect(await r.listSessions(B)).toEqual([])
+    expect(await r.getSession(B, s.id)).toBeNull()
+    expect(await r.listPlayers(B)).toEqual([])
+    expect(await r.getPlayer(B, asPlayerId('p1'))).toBeNull()
+  })
+})
+
+describe('FamilyRepository jobs and quota', () => {
+  it('round-trips a job through pending and done', async () => {
+    const r = repo()
+    const pending: CoachJob = {
+      kind: 'report',
+      input: { playerId: asPlayerId('p1'), days: 14 },
+      status: 'pending',
+      jobId: asJobId(ulid(T0)),
+      createdAt: new Date(T0).toISOString(),
+    }
+    await r.saveJob(A, pending)
+    expect(await r.getJob(A, pending.jobId)).toEqual(pending)
+    expect(await r.getJob(B, pending.jobId)).toBeNull()
+
+    const failed: CoachJob = { ...pending, status: 'failed', error: 'boom' }
+    await r.updateJob(A, failed)
+    expect(await r.getJob(A, pending.jobId)).toEqual(failed)
+  })
+
+  it('allows max requests per family per day, then refuses', async () => {
+    const r = repo()
+    const results = []
+    for (let i = 0; i < 6; i++) results.push(await r.tryConsumeQuota(A, '2026-12-07', 5))
+    expect(results).toEqual([true, true, true, true, true, false])
+    expect(await r.tryConsumeQuota(A, '2026-12-08', 5)).toBe(true)
+    expect(await r.tryConsumeQuota(B, '2026-12-07', 5)).toBe(true)
+  })
+})
+
+describe('createDynamoDocumentStore', () => {
+  function fakeClient(respond: (input: Record<string, unknown>, call: number) => unknown) {
+    const inputs: Array<Record<string, unknown>> = []
+    return {
+      inputs,
+      send: async (command: { input: Record<string, unknown> }) => {
+        inputs.push(command.input)
+        return respond(command.input, inputs.length)
+      },
+    }
+  }
+
+  it('maps a failed put-if-absent to "exists"', async () => {
+    const client = fakeClient(() => {
+      throw Object.assign(new Error('conditional'), { name: 'ConditionalCheckFailedException' })
+    })
+    const store = createDynamoDocumentStore('T', client as never)
+
+    const result = await store.put({ PK: 'FAMILY#a', SK: 'SESSION#1', entity: 'session' }, 'absent')
+
+    expect(result).toBe('exists')
+    expect(client.inputs[0]).toMatchObject({ ConditionExpression: 'attribute_not_exists(SK)' })
+  })
+
+  it('follows query pages until the limit is reached', async () => {
+    const item = (n: number) => ({ PK: 'FAMILY#a', SK: `SESSION#${n}`, entity: 'session' })
+    const client = fakeClient((_input, call) =>
+      call === 1
+        ? { Items: [item(3), item(2)], LastEvaluatedKey: { PK: 'FAMILY#a', SK: 'SESSION#2' } }
+        : { Items: [item(1)] },
+    )
+    const store = createDynamoDocumentStore('T', client as never)
+
+    const items = await store.query('FAMILY#a', { prefix: 'SESSION#' }, 3)
+
+    expect(items.map((i) => i.SK)).toEqual(['SESSION#3', 'SESSION#2', 'SESSION#1'])
+    expect(client.inputs[1]).toMatchObject({
+      ExclusiveStartKey: { PK: 'FAMILY#a', SK: 'SESSION#2' },
+      Limit: 1,
+    })
+  })
+})

@@ -1,97 +1,127 @@
+import { asFamilyId, asPlayerId } from '@movenest/shared'
 import { describe, expect, it } from 'vitest'
-import {
-  asFamilyId,
-  asJobId,
-  asPlayerId,
-  asSessionId,
-  ulid,
-} from '@movenest/shared'
 import { FamilyRepository, InMemoryDocumentStore } from '../lib/repository.js'
-import type { BedrockClient, ConversationMessage } from './bedrock.js'
-import { runCoachJob } from './runCoach.js'
+import { answer, scriptedBedrock, session, toolCall, validReport, type ScriptedReply } from '../testing/fakes.js'
+import { CoachError, MAX_TURNS, runCoachReport } from './runCoach.js'
+import { noRecordings } from './tools.js'
 
-function fixtureReport(sessionId: string) {
-  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
-  return {
-    summary: 'Solid squat consistency this week.',
-    wins: ['Showed up four times'],
-    focus: [
-      {
-        area: 'Depth',
-        why: 'Several reps stopped high',
-        cue: 'Sit back until thighs are parallel',
-      },
-    ],
-    weeklyPlan: days.map((day) =>
-      day === 'Sun'
-        ? { day, activity: { kind: 'rest' as const }, target: 'Rest', minutes: 10 }
-        : {
-            day,
-            activity: { kind: 'squat' as const },
-            target: '12 squats',
-            minutes: 15,
-          },
-    ),
-    evidence: [{ claim: 'Completed squat sessions', sessionIds: [sessionId] }],
-  }
-}
+const NOW = Date.parse('2026-12-07T03:00:00.000Z')
+const family = asFamilyId('family-a')
+const playerId = asPlayerId('mom')
 
-function mockBedrock(sessionId: string): BedrockClient {
-  let turn = 0
-  return {
-    async converse({ messages }) {
-      turn += 1
-      if (turn === 1) {
-        return {
-          stopReason: 'tool_use',
-          toolUses: [
-            {
-              toolUseId: 't1',
-              name: 'get_sessions',
-              input: { playerId: 'player-1', days: 14 },
-            },
-          ],
-          usage: { inputTokens: 100, outputTokens: 20 },
-        }
-      }
-      // After tool result, return JSON
-      void messages as ConversationMessage[]
-      return {
-        stopReason: 'end_turn',
-        outputText: JSON.stringify(fixtureReport(sessionId)),
-        usage: { inputTokens: 200, outputTokens: 150 },
-      }
-    },
-  }
-}
-
-describe('runCoachJob', () => {
-  it('runs tool loop and returns a valid report', async () => {
-    const store = new InMemoryDocumentStore()
-    const repo = new FamilyRepository(store)
-    const familyId = asFamilyId('family-1')
-    const sessionId = asSessionId(ulid())
-    await repo.saveSession(familyId, {
-      id: sessionId,
-      playerId: asPlayerId('player-1'),
-      activity: { kind: 'squat' },
-      score: { kind: 'reps', reps: 8 },
-      startedAt: '2026-12-05T10:00:00.000Z',
-      endedAt: '2026-12-05T10:10:00.000Z',
+async function setup(replies: ScriptedReply[]) {
+  const repo = new FamilyRepository(new InMemoryDocumentStore())
+  await repo.savePlayer(family, { id: playerId, name: 'Mom', color: '#fff', createdAt: '2026-11-01T00:00:00.000Z' })
+  const recent = session('mom', NOW - 2 * 24 * 60 * 60 * 1000)
+  await repo.saveSession(family, recent)
+  const bedrock = scriptedBedrock(replies)
+  const run = () =>
+    runCoachReport({
+      model: { bedrock, modelId: 'test-model', maxTokens: 500, maxTurns: MAX_TURNS },
+      repo,
+      familyId: family,
+      playerId,
+      days: 14,
+      nowMs: NOW,
+      movementStats: noRecordings,
     })
+  return { bedrock, recent, run }
+}
 
-    const result = await runCoachJob(
-      {
-        familyId,
-        jobId: asJobId(ulid()),
-        playerId: asPlayerId('player-1'),
-        days: 14,
-      },
-      { repo, bedrock: mockBedrock(sessionId) },
+/** Reads the session ids the model received in its latest get_sessions tool result. */
+function idsFromLastToolResult(request: { messages: Array<{ content: unknown[] }> }): string[] {
+  const results = request.messages.flatMap((m) => m.content) as Array<{
+    toolResult?: { content: Array<{ json: { sessions?: Array<{ id: string }> } }> }
+  }>
+  const last = results.filter((c) => c.toolResult).at(-1)
+  return last?.toolResult?.content[0]?.json.sessions?.map((s) => s.id) ?? []
+}
+
+describe('runCoachReport', () => {
+  it('dispatches tool calls and returns a report grounded in the tool results', async () => {
+    const { bedrock, recent, run } = await setup([
+      toolCall('get_sessions', { playerId: 'mom', days: 14 }),
+      (request) => answer(validReport(idsFromLastToolResult(request))),
+    ])
+
+    const { report, usage } = await run()
+
+    expect(report.evidence).toEqual([{ claim: 'Recent squat sessions', sessionIds: [recent.id] }])
+    expect(usage).toEqual({ inputTokens: 300, outputTokens: 60, toolCalls: 1 })
+    expect(bedrock.requests[0]?.tools.map((t) => t.name)).toEqual([
+      'get_player_profile',
+      'get_sessions',
+      'get_movement_stats',
+    ])
+    expect(bedrock.requests[0]?.modelId).toBe('test-model')
+  })
+
+  it('repairs once after an invalid answer, then succeeds', async () => {
+    const { bedrock, run } = await setup([
+      toolCall('get_sessions', { playerId: 'mom' }),
+      answer('Here you go: {"summary": "missing everything else"}'),
+      (request) => answer(validReport(idsFromLastToolResult(request))),
+    ])
+
+    const { report } = await run()
+
+    expect(report.weeklyPlan).toHaveLength(7)
+    expect(JSON.stringify(bedrock.requests[2]?.messages.at(-1))).toContain('weeklyPlan')
+  })
+
+  it('fails with invalid_output when the repaired answer is still invalid', async () => {
+    const { bedrock, run } = await setup([answer('not json'), answer('still not json')])
+
+    await expect(run()).rejects.toMatchObject({ name: 'CoachError', code: 'invalid_output' })
+    expect(bedrock.requests).toHaveLength(2)
+  })
+
+  it('rejects evidence the model never fetched, even for a real session', async () => {
+    const replies: ScriptedReply[] = []
+    const { bedrock, recent, run } = await setup(replies)
+    replies.push(answer(validReport([recent.id])), answer(validReport(['01INVENTEDSESSIONID0000000'])))
+
+    const error = await run().catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(CoachError)
+    expect(JSON.stringify(bedrock.requests[1]?.messages.at(-1))).toContain('get_sessions did not return')
+  })
+
+  it('sends medical language and missing rest days back for repair', async () => {
+    const medical = { ...validReport([]), summary: 'This could be a knee injury, see a physiotherapist.' }
+    const noRest = {
+      ...validReport([]),
+      weeklyPlan: validReport([]).weeklyPlan.map((d) => ({ ...d, activity: { kind: 'squat' } })),
+    }
+    const { bedrock, run } = await setup([answer(medical), answer(noRest)])
+
+    await expect(run()).rejects.toMatchObject({ code: 'invalid_output' })
+    const repair = JSON.stringify(bedrock.requests[1]?.messages.at(-1))
+    expect(repair).toContain('injury')
+    expect(repair).toContain('physiotherapist')
+  })
+
+  it('returns tool input errors to the model instead of failing', async () => {
+    const { bedrock, run } = await setup([
+      toolCall('get_sessions', { playerId: 'mom', days: 365 }),
+      answer(validReport([])),
+    ])
+
+    await run()
+
+    expect(bedrock.requests[1]?.messages.at(-1)?.content[0]).toMatchObject({
+      toolResult: { status: 'error', content: [{ json: { error: 'invalid_input' } }] },
+    })
+  })
+
+  it(`stops after ${MAX_TURNS} turns`, async () => {
+    const { bedrock, run } = await setup(
+      Array.from({ length: MAX_TURNS + 1 }, (_, i) =>
+        toolCall('get_player_profile', { playerId: 'mom' }, `t${i}`),
+      ),
     )
 
-    expect(result.report.weeklyPlan).toHaveLength(7)
-    expect(result.usage.toolCalls).toBe(1)
-    expect(result.report.evidence[0]?.sessionIds).toContain(sessionId)
+    await expect(run()).rejects.toMatchObject({ code: 'max_turns' })
+    expect(bedrock.requests).toHaveLength(MAX_TURNS)
   })
 })

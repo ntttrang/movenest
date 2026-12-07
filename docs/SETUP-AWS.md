@@ -215,7 +215,7 @@ aws cognito-idp admin-set-user-password \
   --region "$REGION" --profile movenest
 ```
 
-3. Store credentials in SSM (SecureString), not in git:
+3. Store credentials in SSM (SecureString), not in git. CDK does **not** create this parameter (CloudFormation cannot create SecureString values); you must run:
 
 ```bash
 aws ssm put-parameter \

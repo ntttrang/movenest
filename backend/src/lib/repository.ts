@@ -4,16 +4,17 @@ import {
   playerSk,
   quotaSk,
   sessionSk,
+  ulidLowerBound,
   PLAYER_PREFIX,
   SESSION_PREFIX,
   type FamilyId,
-  type Job,
   type JobId,
   type Player,
   type PlayerId,
   type SessionId,
   type SessionResult,
 } from '@movenest/shared'
+import type { CoachJob } from './jobs.js'
 
 export interface RepoItem {
   PK: string
@@ -22,60 +23,82 @@ export interface RepoItem {
   [key: string]: unknown
 }
 
-/** Minimal DynamoDB document surface so tests can inject an in-memory fake. */
+/** Sort-key range: a prefix, or an inclusive [from, to] pair. */
+export type SkRange = { prefix: string } | { from: string; to: string }
+
+/**
+ * The four table operations MoveNest needs. DynamoDB implements it in
+ * dynamoStore.ts; InMemoryDocumentStore implements it for tests and evals.
+ */
 export interface DocumentStore {
   get(pk: string, sk: string): Promise<RepoItem | null>
-  put(item: RepoItem, condition?: 'attribute_not_exists(SK)'): Promise<'ok' | 'exists'>
-  queryPrefix(pk: string, skPrefix: string): Promise<RepoItem[]>
-  update(item: RepoItem): Promise<void>
+  /** With condition 'absent', returns 'exists' instead of overwriting. */
+  put(item: RepoItem, condition?: 'absent'): Promise<'ok' | 'exists'>
+  /** Items in the range, newest (highest SK) first, all pages up to limit. */
+  query(pk: string, range: SkRange, limit?: number): Promise<RepoItem[]>
+  /** Atomically increments a counter unless it already reached max. */
   addQuota(pk: string, sk: string, max: number, ttlEpochSec: number): Promise<boolean>
 }
 
 export class InMemoryDocumentStore implements DocumentStore {
   private readonly items = new Map<string, RepoItem>()
-  private key(pk: string, sk: string) {
-    return `${pk}||${sk}`
+
+  async get(pk: string, sk: string): Promise<RepoItem | null> {
+    const item = this.items.get(`${pk}|${sk}`)
+    return item ? structuredClone(item) : null
   }
 
-  async get(pk: string, sk: string) {
-    return this.items.get(this.key(pk, sk)) ?? null
-  }
-
-  async put(item: RepoItem, condition?: 'attribute_not_exists(SK)') {
-    const k = this.key(item.PK, item.SK)
-    if (condition && this.items.has(k)) return 'exists'
-    this.items.set(k, { ...item })
+  async put(item: RepoItem, condition?: 'absent'): Promise<'ok' | 'exists'> {
+    const key = `${item.PK}|${item.SK}`
+    if (condition === 'absent' && this.items.has(key)) return 'exists'
+    this.items.set(key, structuredClone(item))
     return 'ok'
   }
 
-  async queryPrefix(pk: string, skPrefix: string) {
-    return [...this.items.values()]
-      .filter((i) => i.PK === pk && i.SK.startsWith(skPrefix))
-      .sort((a, b) => (a.SK < b.SK ? 1 : -1))
+  async query(pk: string, range: SkRange, limit?: number): Promise<RepoItem[]> {
+    const inRange = (sk: string) =>
+      'prefix' in range
+        ? sk.startsWith(range.prefix)
+        : sk >= range.from && sk <= range.to
+    const matches = [...this.items.values()]
+      .filter((i) => i.PK === pk && inRange(i.SK))
+      .sort((a, b) => (a.SK < b.SK ? 1 : a.SK > b.SK ? -1 : 0))
+      .map((i) => structuredClone(i))
+    return limit === undefined ? matches : matches.slice(0, limit)
   }
 
-  async update(item: RepoItem) {
-    this.items.set(this.key(item.PK, item.SK), { ...item })
-  }
-
-  async addQuota(pk: string, sk: string, max: number, ttlEpochSec: number) {
-    const k = this.key(pk, sk)
-    const current = this.items.get(k)
-    const count = typeof current?.count === 'number' ? current.count : 0
+  async addQuota(pk: string, sk: string, max: number, ttlEpochSec: number): Promise<boolean> {
+    const key = `${pk}|${sk}`
+    const count = Number(this.items.get(key)?.count ?? 0)
     if (count >= max) return false
-    this.items.set(k, {
-      PK: pk,
-      SK: sk,
-      entity: 'quota',
-      count: count + 1,
-      ttl: ttlEpochSec,
-    })
+    this.items.set(key, { PK: pk, SK: sk, entity: 'quota', count: count + 1, ttl: ttlEpochSec })
     return true
   }
 }
 
+/** Upper bound for SESSION# sort keys: '~' sorts after every ULID character. */
+const SESSION_SK_MAX = `${SESSION_PREFIX}~`
+/** Cap on sessions read for one family request (filters run in Lambda, no GSI). */
+const MAX_SESSIONS_SCANNED = 1000
+const QUOTA_TTL_SECONDS = 48 * 60 * 60
+
+export interface ListSessionsOptions {
+  playerId?: PlayerId
+  /** Only sessions whose ULID id is at or after this time. */
+  sinceMs?: number
+  limit?: number
+}
+
+/**
+ * Family-scoped data access. Every method takes the caller's familyId, which
+ * the api derives from the JWT `sub` and never from a request body.
+ */
 export class FamilyRepository {
-  constructor(private readonly store: DocumentStore) {}
+  private readonly store: DocumentStore
+
+  constructor(store: DocumentStore) {
+    this.store = store
+  }
 
   async savePlayer(familyId: FamilyId, player: Player): Promise<void> {
     await this.store.put({
@@ -87,95 +110,80 @@ export class FamilyRepository {
   }
 
   async listPlayers(familyId: FamilyId): Promise<Player[]> {
-    const items = await this.store.queryPrefix(familyPk(familyId), PLAYER_PREFIX)
-    return items.map((i) => ({
-      id: i.id as PlayerId,
-      name: String(i.name),
-      color: String(i.color),
-      createdAt: String(i.createdAt),
-    }))
+    const items = await this.store.query(familyPk(familyId), { prefix: PLAYER_PREFIX })
+    return items.map(stripKeys<Player>)
   }
 
+  async getPlayer(familyId: FamilyId, playerId: PlayerId): Promise<Player | null> {
+    const item = await this.store.get(familyPk(familyId), playerSk(playerId))
+    return item ? stripKeys<Player>(item) : null
+  }
+
+  /** Idempotent by session id: a retry returns the session stored first. */
   async saveSession(
     familyId: FamilyId,
     session: SessionResult,
-  ): Promise<'created' | 'exists'> {
+  ): Promise<{ created: boolean; session: SessionResult }> {
     const result = await this.store.put(
-      {
-        PK: familyPk(familyId),
-        SK: sessionSk(session.id),
-        entity: 'session',
-        ...session,
-      },
-      'attribute_not_exists(SK)',
+      { PK: familyPk(familyId), SK: sessionSk(session.id), entity: 'session', ...session },
+      'absent',
     )
-    return result === 'exists' ? 'exists' : 'created'
+    if (result === 'ok') return { created: true, session }
+    const existing = await this.getSession(familyId, session.id)
+    return { created: false, session: existing ?? session }
   }
 
   async listSessions(
     familyId: FamilyId,
-    opts?: { playerId?: PlayerId; limit?: number },
+    opts: ListSessionsOptions = {},
   ): Promise<SessionResult[]> {
-    let items = await this.store.queryPrefix(familyPk(familyId), SESSION_PREFIX)
-    let sessions = items.map((i) => itemToSession(i))
-    if (opts?.playerId) {
-      sessions = sessions.filter((s) => s.playerId === opts.playerId)
-    }
-    if (opts?.limit) sessions = sessions.slice(0, opts.limit)
-    return sessions
+    const range: SkRange =
+      opts.sinceMs === undefined
+        ? { prefix: SESSION_PREFIX }
+        : { from: sessionSk(ulidLowerBound(opts.sinceMs) as SessionId), to: SESSION_SK_MAX }
+    const filtering = opts.playerId !== undefined
+    const items = await this.store.query(
+      familyPk(familyId),
+      range,
+      filtering ? MAX_SESSIONS_SCANNED : (opts.limit ?? MAX_SESSIONS_SCANNED),
+    )
+    const sessions = items
+      .map(stripKeys<SessionResult>)
+      .filter((s) => !filtering || s.playerId === opts.playerId)
+    return opts.limit === undefined ? sessions : sessions.slice(0, opts.limit)
   }
 
-  async getSession(
-    familyId: FamilyId,
-    sessionId: SessionId,
-  ): Promise<SessionResult | null> {
+  async getSession(familyId: FamilyId, sessionId: SessionId): Promise<SessionResult | null> {
     const item = await this.store.get(familyPk(familyId), sessionSk(sessionId))
-    return item ? itemToSession(item) : null
+    return item ? stripKeys<SessionResult>(item) : null
   }
 
-  async saveJob<T>(familyId: FamilyId, job: Job<T>): Promise<void> {
-    await this.store.put({
-      PK: familyPk(familyId),
-      SK: jobSk(job.jobId),
-      entity: 'job',
-      ...job,
-    })
+  async saveJob(familyId: FamilyId, job: CoachJob): Promise<void> {
+    await this.store.put(jobItem(familyId, job), 'absent')
   }
 
-  async getJob<T>(familyId: FamilyId, jobId: JobId): Promise<Job<T> | null> {
+  async getJob(familyId: FamilyId, jobId: JobId): Promise<CoachJob | null> {
     const item = await this.store.get(familyPk(familyId), jobSk(jobId))
-    if (!item) return null
-    return item as unknown as Job<T>
+    return item ? stripKeys<CoachJob>(item) : null
   }
 
-  async updateJob<T>(familyId: FamilyId, job: Job<T>): Promise<void> {
-    await this.store.update({
-      PK: familyPk(familyId),
-      SK: jobSk(job.jobId),
-      entity: 'job',
-      ...job,
-    })
+  async updateJob(familyId: FamilyId, job: CoachJob): Promise<void> {
+    await this.store.put(jobItem(familyId, job))
   }
 
-  async tryConsumeQuota(
-    familyId: FamilyId,
-    day: string,
-    max: number,
-  ): Promise<boolean> {
-    const ttl = Math.floor(Date.now() / 1000) + 60 * 60 * 48
+  /** Counts one coach request against the family's daily limit; false once spent. */
+  async tryConsumeQuota(familyId: FamilyId, day: string, max: number): Promise<boolean> {
+    const ttl = Math.floor(Date.now() / 1000) + QUOTA_TTL_SECONDS
     return this.store.addQuota(familyPk(familyId), quotaSk(day), max, ttl)
   }
 }
 
-function itemToSession(i: RepoItem): SessionResult {
-  return {
-    id: i.id as SessionId,
-    playerId: i.playerId as PlayerId,
-    activity: i.activity as SessionResult['activity'],
-    score: i.score as SessionResult['score'],
-    startedAt: String(i.startedAt),
-    endedAt: String(i.endedAt),
-    recordingKey:
-      typeof i.recordingKey === 'string' ? i.recordingKey : undefined,
-  }
+function jobItem(familyId: FamilyId, job: CoachJob): RepoItem {
+  return { PK: familyPk(familyId), SK: jobSk(job.jobId), entity: 'job', ...job }
+}
+
+/** Items are written only by this repository, so their shape is trusted. */
+function stripKeys<T>(item: RepoItem): T {
+  const { PK: _pk, SK: _sk, entity: _entity, ...rest } = item
+  return rest as T
 }

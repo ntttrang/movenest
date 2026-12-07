@@ -1,160 +1,174 @@
-import type {
-  FamilyId,
-  PlanLabResult,
-  PlanStrategy,
-  PlayerId,
-  SessionResult,
-  WeeklyPlanDay,
+import {
+  CoachReportSchema,
+  type FamilyId,
+  type PlanCandidate,
+  type PlanStrategy,
+  type PlayerId,
 } from '@movenest/shared'
+import { z } from 'zod'
+import type { DroppedPlan, PlanLabOutcome } from '../lib/jobs.js'
 import type { FamilyRepository } from '../lib/repository.js'
-import type { BedrockClient } from './bedrock.js'
+import { DAY_MS } from '../lib/time.js'
+import { planIssues, unlockedActivities, WEEKLY_MINUTES_BAND } from './checks.js'
+import {
+  addUsage,
+  bindCoachTools,
+  CoachError,
+  jsonSchemaPrompt,
+  parseJsonReply,
+  runToolLoop,
+  type ModelConfig,
+  type Usage,
+} from './runCoach.js'
+import type { MovementStatsSource } from './tools.js'
 
-const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
+export const STRATEGIES = ['consistency', 'challenge', 'play-first'] as const satisfies readonly PlanStrategy[]
+
+const StrategySchema = z.enum(STRATEGIES)
+
+const GenerationSchema = z.object({
+  candidates: z
+    .array(
+      z.object({
+        strategy: StrategySchema,
+        plan: CoachReportSchema.shape.weeklyPlan,
+        rationale: z.string().min(1).max(400),
+      }),
+    )
+    .length(STRATEGIES.length),
+})
+
+const Rubric = z.number().int().min(1).max(5)
+
+const JudgementSchema = z.object({
+  scores: z.array(
+    z.object({
+      strategy: StrategySchema,
+      adherence: Rubric,
+      progression: Rubric,
+      balance: Rubric,
+      fun: Rubric,
+    }),
+  ),
+  recommended: StrategySchema,
+  comparison: z.string().min(1).max(800),
+})
+
+const STRATEGY_BRIEFS: Record<PlanStrategy, string> = {
+  consistency: 'small daily habits the player will actually keep',
+  challenge: 'steady progression that pushes reps, points or hold time up',
+  'play-first': 'games first, so moving feels like play',
+}
+
+function generatorSystem(unlocked: ReadonlySet<string>): string {
+  return `You are MoveNest Plan Lab. Use get_player_profile and get_sessions, then write one 7-day plan per strategy:
+${STRATEGIES.map((s) => `- ${s}: ${STRATEGY_BRIEFS[s]}`).join('\n')}
+
+Every plan has each day Mon to Sun once, at least one {"kind":"rest"} day, ${WEEKLY_MINUTES_BAND.min}-${WEEKLY_MINUTES_BAND.max} total minutes, and only these activity kinds: ${[...unlocked].join(', ')}.
+Never give medical advice. Reply with only a JSON object that matches this JSON Schema:
+${jsonSchemaPrompt(GenerationSchema)}`
+}
+
+const JUDGE_SYSTEM = `You are an impartial evaluator of family fitness plans. Score each candidate plan against the player's history from 1 (poor) to 5 (excellent) on adherence likelihood, progression, balance and fun, then recommend one and explain the choice in two or three sentences.
+Reply with only a JSON object that matches this JSON Schema:
+${jsonSchemaPrompt(JudgementSchema)}`
 
 export interface PlanLabInput {
+  model: ModelConfig
+  repo: FamilyRepository
   familyId: FamilyId
   playerId: PlayerId
   days: number
+  nowMs: number
+  movementStats: MovementStatsSource
 }
 
-/** Deterministic checks before the evaluator ranks plans. */
-export function verifyPlan(plan: WeeklyPlanDay[]): string[] {
-  const errors: string[] = []
-  if (plan.length !== 7) errors.push('plan must have 7 days')
-  const minutes = plan.reduce((sum, d) => sum + d.minutes, 0)
-  if (minutes < 40 || minutes > 300) {
-    errors.push(`total minutes ${minutes} outside 40–300 band`)
-  }
-  if (!plan.some((d) => d.activity.kind === 'rest')) {
-    errors.push('missing rest day')
-  }
-  return errors
-}
-
-function buildPlan(strategy: PlanStrategy): WeeklyPlanDay[] {
-  return DAYS.map((day, i) => {
-    if (strategy === 'consistency') {
-      if (day === 'Sun') {
-        return { day, activity: { kind: 'rest' }, target: 'Rest', minutes: 10 }
-      }
-      return {
-        day,
-        activity: { kind: 'squat' },
-        target: '12 squats',
-        minutes: 15,
-      }
-    }
-    if (strategy === 'challenge') {
-      if (day === 'Wed' || day === 'Sun') {
-        return { day, activity: { kind: 'rest' }, target: 'Rest', minutes: 10 }
-      }
-      return {
-        day,
-        activity: i % 2 === 0 ? { kind: 'squat' } : { kind: 'targets' },
-        target: i % 2 === 0 ? '20 squats' : 'Score 40+',
-        minutes: 25,
-      }
-    }
-    // play-first
-    if (day === 'Thu') {
-      return { day, activity: { kind: 'rest' }, target: 'Rest', minutes: 10 }
-    }
-    return {
-      day,
-      activity:
-        day === 'Sat' || day === 'Sun'
-          ? { kind: 'targets' }
-          : { kind: 'yoga', pose: 'tree' },
-      target: day === 'Sat' || day === 'Sun' ? 'Play Targets' : 'Hold Tree 20s',
-      minutes: 20,
-    }
-  })
-}
-
-function scoreAgainstHistory(
-  strategy: PlanStrategy,
-  sessions: SessionResult[],
-): PlanLabResult['candidates'][number]['scores'] {
-  const squatDays = sessions.filter((s) => s.activity.kind === 'squat').length
-  const playDays = sessions.filter((s) => s.activity.kind === 'targets').length
-  if (strategy === 'consistency') {
-    return {
-      adherence: squatDays >= 3 ? 0.9 : 0.6,
-      progression: 0.5,
-      balance: 0.6,
-      fun: 0.5,
-    }
-  }
-  if (strategy === 'challenge') {
-    return {
-      adherence: squatDays >= 4 ? 0.5 : 0.4,
-      progression: 0.9,
-      balance: 0.7,
-      fun: 0.6,
-    }
-  }
-  return {
-    adherence: playDays >= 1 ? 0.8 : 0.55,
-    progression: 0.4,
-    balance: 0.8,
-    fun: 0.95,
-  }
-}
-
+/** generate (tool loop) → verify (pure checks, drop with reasons) → judge (separate evaluator call). */
 export async function runPlanLab(
   input: PlanLabInput,
-  deps: {
-    repo: FamilyRepository
-    bedrock: BedrockClient
-    modelId?: string
-  },
-): Promise<{
-  result: PlanLabResult
-  usage: { inputTokens: number; outputTokens: number; toolCalls: number }
-}> {
-  const sessions = await deps.repo.listSessions(input.familyId, {
+): Promise<{ result: PlanLabOutcome; usage: Usage }> {
+  const history = await input.repo.listSessions(input.familyId, {
     playerId: input.playerId,
+    sinceMs: input.nowMs - input.days * DAY_MS,
     limit: 100,
   })
+  const unlocked = unlockedActivities(history)
 
-  const strategies: PlanStrategy[] = ['consistency', 'challenge', 'play-first']
-  const candidates = strategies.map((strategy) => {
-    const plan = buildPlan(strategy)
-    const errors = verifyPlan(plan)
-    if (errors.length) {
-      throw new Error(`Plan ${strategy} failed checks: ${errors.join(', ')}`)
-    }
-    return {
-      strategy,
-      plan,
-      scores: scoreAgainstHistory(strategy, sessions),
-      rationale: `${strategy} plan fitted to recent history (${sessions.length} sessions).`,
-    }
+  const generated = await runToolLoop({
+    model: input.model,
+    system: generatorSystem(unlocked),
+    prompt: `Write the three plans for player ${input.playerId} from the last ${input.days} days of history.`,
+    tools: bindCoachTools({
+      repo: input.repo,
+      familyId: input.familyId,
+      nowMs: input.nowMs,
+      movementStats: input.movementStats,
+      seenSessionIds: new Set(),
+    }),
+    parse: (text) => {
+      const parsed = parseJsonReply(GenerationSchema, text)
+      if (!parsed.ok) return parsed
+      const strategies = new Set(parsed.value.candidates.map((c) => c.strategy))
+      return strategies.size === STRATEGIES.length
+        ? parsed
+        : { ok: false, issues: [`write exactly one plan per strategy: ${STRATEGIES.join(', ')}`] }
+    },
   })
 
-  // Lightweight "evaluator": pick highest average score (no Bedrock call required for offline evals).
-  // When MODEL_ID is set and bedrock is real, a future revision can ask the model to explain.
-  let recommended: PlanStrategy = candidates[0]!.strategy
-  let best = -1
-  for (const c of candidates) {
-    const avg =
-      (c.scores.adherence +
-        c.scores.progression +
-        c.scores.balance +
-        c.scores.fun) /
-      4
-    if (avg > best) {
-      best = avg
-      recommended = c.strategy
-    }
+  const kept: typeof generated.value.candidates = []
+  const dropped: DroppedPlan[] = []
+  for (const candidate of generated.value.candidates) {
+    const issues = planIssues(candidate.plan, unlocked)
+    if (issues.length) dropped.push({ strategy: candidate.strategy, issues })
+    else kept.push(candidate)
+  }
+  if (kept.length === 0) {
+    throw new CoachError(
+      'no_valid_plans',
+      `Every plan failed the safety checks: ${dropped.map((d) => `${d.strategy} (${d.issues.join('; ')})`).join(', ')}`,
+    )
   }
 
+  const keptStrategies = new Set(kept.map((c) => c.strategy))
+  const judged = await runToolLoop({
+    model: input.model,
+    system: JUDGE_SYSTEM,
+    prompt: JSON.stringify({
+      history: history.map((s) => ({ activity: s.activity, score: s.score, startedAt: s.startedAt })),
+      candidates: kept.map(({ strategy, plan }) => ({ strategy, plan })),
+    }),
+    parse: (text) => {
+      const parsed = parseJsonReply(JudgementSchema, text)
+      if (!parsed.ok) return parsed
+      const scored = parsed.value.scores.map((s) => s.strategy)
+      const issues: string[] = []
+      if (scored.length !== keptStrategies.size || scored.some((s) => !keptStrategies.has(s))) {
+        issues.push(`score each candidate exactly once: ${[...keptStrategies].join(', ')}`)
+      }
+      if (!keptStrategies.has(parsed.value.recommended)) {
+        issues.push(`recommended must be one of: ${[...keptStrategies].join(', ')}`)
+      }
+      return issues.length ? { ok: false, issues } : parsed
+    },
+  })
+
+  const scoresBy = new Map(judged.value.scores.map((s) => [s.strategy, s]))
+  const candidates: PlanCandidate[] = kept.map((c) => {
+    const { adherence, progression, balance, fun } = scoresBy.get(c.strategy)!
+    return {
+      strategy: c.strategy,
+      plan: c.plan,
+      rationale: c.rationale,
+      scores: { adherence, progression, balance, fun },
+    }
+  })
   return {
     result: {
       candidates,
-      recommended,
-      comparison: `Recommended ${recommended} based on adherence, progression, balance and fun.`,
+      recommended: judged.value.recommended,
+      comparison: judged.value.comparison,
+      dropped,
     },
-    usage: { inputTokens: 0, outputTokens: 0, toolCalls: 0 },
+    usage: addUsage(generated.usage, judged.usage),
   }
 }

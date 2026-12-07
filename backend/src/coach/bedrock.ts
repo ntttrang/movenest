@@ -1,77 +1,95 @@
+import {
+  BedrockRuntimeClient,
+  ConverseCommand,
+  type ContentBlock,
+  type Message,
+} from '@aws-sdk/client-bedrock-runtime'
+
+export const DEFAULT_MODEL_ID = 'global.anthropic.claude-haiku-4-5-20251001-v1:0'
+export const DEFAULT_MAX_TOKENS = 2000
+
 export interface ToolSpec {
   name: string
   description: string
   inputSchema: Record<string, unknown>
 }
 
+export interface ToolUse {
+  toolUseId: string
+  name: string
+  input: unknown
+}
+
+export type ContentPart =
+  | { text: string }
+  | { toolUse: ToolUse }
+  | {
+      toolResult: {
+        toolUseId: string
+        content: Array<{ json: unknown }>
+        status: 'success' | 'error'
+      }
+    }
+
 export interface ConversationMessage {
   role: 'user' | 'assistant'
-  content: Array<
-    | { text: string }
-    | { toolUse: { toolUseId: string; name: string; input: unknown } }
-    | { toolResult: { toolUseId: string; content: Array<{ json: unknown }> } }
-  >
+  content: ContentPart[]
 }
 
 export interface ConverseResult {
-  stopReason: 'tool_use' | 'end_turn' | 'max_tokens' | string
+  stopReason: string
   outputText?: string
-  toolUses?: Array<{ toolUseId: string; name: string; input: unknown }>
+  toolUses?: ToolUse[]
   usage: { inputTokens: number; outputTokens: number }
 }
 
-export interface BedrockClient {
-  converse(args: {
-    modelId: string
-    system: string
-    messages: ConversationMessage[]
-    tools: ToolSpec[]
-    maxTokens: number
-  }): Promise<ConverseResult>
+export interface ConverseRequest {
+  modelId: string
+  system: string
+  messages: ConversationMessage[]
+  tools: ToolSpec[]
+  maxTokens: number
 }
 
-/** Production client — dynamically imported so unit tests never load the SDK. */
-export function createBedrockRuntimeClient(): BedrockClient {
+/** The one Bedrock call the coach makes. Tests and evals pass a scripted fake. */
+export interface BedrockClient {
+  converse(request: ConverseRequest): Promise<ConverseResult>
+}
+
+export function createBedrockRuntimeClient(
+  client: BedrockRuntimeClient = new BedrockRuntimeClient({}),
+): BedrockClient {
   return {
-    async converse(args) {
-      const { BedrockRuntimeClient, ConverseCommand } = await import(
-        '@aws-sdk/client-bedrock-runtime'
-      )
-      const client = new BedrockRuntimeClient({})
-      // SDK ContentBlock unions are brittle across versions; cast at the boundary.
+    async converse(request) {
       const response = await client.send(
         new ConverseCommand({
-          modelId: args.modelId,
-          system: [{ text: args.system }],
-          messages: args.messages as never,
-          toolConfig: {
-            tools: args.tools.map((t) => ({
-              toolSpec: {
-                name: t.name,
-                description: t.description,
-                inputSchema: { json: t.inputSchema },
-              },
-            })) as never,
-          },
-          inferenceConfig: { maxTokens: args.maxTokens },
+          modelId: request.modelId,
+          system: [{ text: request.system }],
+          // ContentPart mirrors the SDK's ContentBlock members; tool JSON is a DocumentType.
+          messages: request.messages as Message[],
+          toolConfig: request.tools.length
+            ? {
+                tools: request.tools.map((t) => ({
+                  toolSpec: {
+                    name: t.name,
+                    description: t.description,
+                    inputSchema: { json: t.inputSchema as never },
+                  },
+                })),
+              }
+            : undefined,
+          inferenceConfig: { maxTokens: request.maxTokens },
         }),
       )
-
-      const content = response.output?.message?.content ?? []
-      const toolUses = content
-        .filter((c) => c.toolUse)
-        .map((c) => ({
-          toolUseId: c.toolUse!.toolUseId!,
-          name: c.toolUse!.name!,
-          input: c.toolUse!.input,
-        }))
-      const outputText = content
-        .filter((c) => c.text)
-        .map((c) => c.text!)
-        .join('\n')
-
+      const content: ContentBlock[] = response.output?.message?.content ?? []
+      const toolUses = content.flatMap((c) =>
+        c.toolUse?.toolUseId && c.toolUse.name
+          ? [{ toolUseId: c.toolUse.toolUseId, name: c.toolUse.name, input: c.toolUse.input }]
+          : [],
+      )
+      const outputText = content.flatMap((c) => (c.text ? [c.text] : [])).join('\n')
       return {
-        stopReason: String(response.stopReason ?? 'end_turn'),
+        stopReason: response.stopReason ?? 'end_turn',
         outputText,
         toolUses: toolUses.length ? toolUses : undefined,
         usage: {

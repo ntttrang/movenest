@@ -16,5 +16,5 @@
     "types": ["node"]
   },
   "include": ["bin/**/*.ts", "lib/**/*.ts", "src/**/*.ts", "evals/**/*.ts"],
-  "exclude": ["dist", "cdk.out", "node_modules", "**/*.test.ts"]
+  "exclude": ["dist", "cdk.out", "node_modules"]
 }

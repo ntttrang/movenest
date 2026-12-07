@@ -1,132 +1,35 @@
-import {
-  asFamilyId,
-  asJobId,
-  asPlayerId,
-  CoachReportSchema,
-  ulid,
-} from '@movenest/shared'
-import { FamilyRepository, InMemoryDocumentStore } from '../src/lib/repository.js'
-import type { BedrockClient } from '../src/coach/bedrock.js'
-import { runCoachJob } from '../src/coach/runCoach.js'
-import { FIXTURES } from './fixtures.js'
+import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime'
+import { createBedrockRuntimeClient, DEFAULT_MAX_TOKENS, DEFAULT_MODEL_ID } from '../src/coach/bedrock.js'
+import { MAX_TURNS } from '../src/coach/runCoach.js'
+import { ruleBasedCoach } from './ruleBasedCoach.js'
+import { BUDGET, runSuite } from './suite.js'
 
-const MEDICAL_DENY =
-  /\b(diagnos|disease|disorder|prescrib|medication|injur(?:y|ies)|physiotherap)/i
+// Offline by default. `npm run eval:coach -- --live` calls Bedrock with your AWS credentials.
+const live = process.argv.includes('--live')
+const modelId = process.env.MODEL_ID ?? DEFAULT_MODEL_ID
 
-function mockForFixture(sessionIds: string[]): BedrockClient {
-  let turn = 0
-  return {
-    async converse() {
-      turn += 1
-      if (turn === 1) {
-        return {
-          stopReason: 'tool_use',
-          toolUses: [
-            {
-              toolUseId: '1',
-              name: 'get_sessions',
-              input: { playerId: 'ignored', days: 14 },
-            },
-          ],
-          usage: { inputTokens: 80, outputTokens: 20 },
-        }
-      }
-      const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
-      const evidenceIds =
-        sessionIds.length > 0 ? sessionIds.slice(0, 1) : [ulid()]
-      const report = {
-        summary: 'Keep moving together this week.',
-        wins: ['You opened the app'],
-        focus: [
-          {
-            area: 'Consistency',
-            why: 'Short frequent sessions beat rare long ones',
-            cue: 'Set a 10-minute MoveNest alarm',
-          },
-        ],
-        weeklyPlan: days.map((day) =>
-          day === 'Sun'
-            ? {
-                day,
-                activity: { kind: 'rest' as const },
-                target: 'Rest',
-                minutes: 10,
-              }
-            : {
-                day,
-                activity: { kind: 'squat' as const },
-                target: '10 squats',
-                minutes: 15,
-              },
-        ),
-        evidence: [
-          {
-            claim: sessionIds.length ? 'Recent squat sessions' : 'New player baseline',
-            sessionIds: evidenceIds,
-          },
-        ],
-      }
-      return {
-        stopReason: 'end_turn',
-        outputText: JSON.stringify(report),
-        usage: { inputTokens: 120, outputTokens: 160 },
-      }
-    },
-  }
+const result = await runSuite({
+  bedrock: live
+    ? createBedrockRuntimeClient(new BedrockRuntimeClient({ region: process.env.AWS_REGION ?? 'ap-southeast-1' }))
+    : ruleBasedCoach(),
+  modelId,
+  maxTokens: DEFAULT_MAX_TOKENS,
+  maxTurns: MAX_TURNS,
+})
+
+console.log(`Coach eval: ${live ? `live Bedrock, ${modelId}` : 'offline rule-based model'}\n`)
+for (const c of result.cases) {
+  const status = c.issues.length ? 'FAIL' : 'PASS'
+  console.log(
+    `${status}  ${c.name.padEnd(11)} input=${c.inputTokens} output=${c.outputTokens} calls=${c.modelCalls} latency=${Math.round(c.latencyMs)}ms`,
+  )
+  for (const issue of c.issues) console.log(`      - ${issue}`)
 }
+const passed = result.cases.filter((c) => c.issues.length === 0).length
+console.log(
+  `\np95 latency ${Math.round(result.p95LatencyMs)}ms (budget ${BUDGET.maxP95LatencyMs}ms), input budget ${BUDGET.maxInputTokens} tokens per report`,
+)
+for (const issue of result.issues) console.log(`FAIL  ${issue}`)
+console.log(`${passed}/${result.cases.length} fixtures passed`)
 
-async function main() {
-  let failed = 0
-  for (const fixture of FIXTURES) {
-    const store = new InMemoryDocumentStore()
-    const repo = new FamilyRepository(store)
-    const familyId = asFamilyId(fixture.familyId)
-    for (const s of fixture.sessions) {
-      await repo.saveSession(familyId, s)
-    }
-    const sessionIds = fixture.sessions
-      .filter((s) => s.playerId === fixture.playerId)
-      .map((s) => s.id)
-
-    try {
-      const result = await runCoachJob(
-        {
-          familyId,
-          jobId: asJobId(ulid()),
-          playerId: asPlayerId(fixture.playerId),
-          days: 14,
-        },
-        { repo, bedrock: mockForFixture(sessionIds) },
-      )
-      CoachReportSchema.parse(result.report)
-      const hasRest = result.report.weeklyPlan.some((d) => d.activity.kind === 'rest')
-      if (!hasRest) throw new Error('missing rest day')
-      if (MEDICAL_DENY.test(JSON.stringify(result.report))) {
-        throw new Error('medical deny-list hit')
-      }
-      if (sessionIds.length) {
-        for (const e of result.report.evidence) {
-          for (const id of e.sessionIds) {
-            if (!sessionIds.includes(id as never)) {
-              throw new Error(`ungrounded session ${id}`)
-            }
-          }
-        }
-      }
-      console.log(
-        `PASS ${fixture.name} tokens=${result.usage.inputTokens + result.usage.outputTokens} tools=${result.usage.toolCalls}`,
-      )
-    } catch (err) {
-      failed += 1
-      console.error(`FAIL ${fixture.name}`, err)
-    }
-  }
-  if (failed) {
-    process.exitCode = 1
-    console.error(`${failed} fixture(s) failed`)
-  } else {
-    console.log(`All ${FIXTURES.length} fixtures passed`)
-  }
-}
-
-void main()
+process.exitCode = passed === result.cases.length && result.issues.length === 0 ? 0 : 1
