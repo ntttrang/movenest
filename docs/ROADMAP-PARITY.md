@@ -1,11 +1,11 @@
 # MoveNest roadmap: Fire Motion feature parity (browser edition)
 
-**Status:** planning document only. Nothing here is implemented yet.
-**Baseline:** `main` @ `6e3a3a3` (PR #1 AWS setup scripts and PR #2 skeleton recordings + CloudWatch are merged).
+**Status:** Phase 1 **done** (PR #3 merged). Owner decisions recorded 2026-12-07 (section 10). Next: Phase 2 engine foundations.
+**Baseline:** `main` after PR #3 (parity Phase 1) and PR #4 (this roadmap). Earlier: PR #1 AWS setup scripts, PR #2 skeleton recordings + CloudWatch.
 **Goal:** full feature parity with [Fire Motion](https://devpost.com/software/fire-motion) ([demo video](https://www.youtube.com/watch?v=TqMNeyZ2qWg)) **except** the Fire TV / Unity / Android-companion platform. MoveNest stays a single browser tab with a laptop webcam, on-device MediaPipe, and the AWS + Bedrock backend that already exists.
 **Ground rule:** MoveNest uses its own names, characters and art. Nothing is copied from Fire Motion except the *mechanics*, which are generic (catch, dodge, freeze, squat, hold a pose).
 
-> **Phase 1 is in flight on a separate branch** (another agent): the gap review's bugs and top-5 gaps. That covers per-obstacle dodge hits, the Tree pose fix, the targets pixel-space hit test, left-to-right 2P identity, rules drawn on the canvas for existing activities, Web Audio SFX + `speechSynthesis` cues, the player picker via `/players`, coach polling, `confirmSignUp`, token refresh, the leaderboard fix, fullscreen + 3-2-1 countdown + round summary, and minimal motion/audio/draw helpers. This roadmap starts at **Phase 2** and says where each Phase 1 foundation gets extended (section 9).
+> **Phase 1 (PR #3) is merged:** gap-review bugs and top-5 gaps — per-obstacle dodge hits, Tree pose fix, targets pixel-space hit test, left-to-right 2P identity, rules drawn on canvas for existing activities, Web Audio SFX + `speechSynthesis` cues, player picker via `/players`, coach polling, `confirmSignUp`, token refresh, leaderboard yoga poses, fullscreen + 3-2-1 countdown + round summary, and minimal `web/src/engine/` motion/audio/draw/countdown helpers. This roadmap continues at **Phase 2** and says where each Phase 1 foundation gets extended (section 9).
 
 ---
 
@@ -134,16 +134,16 @@ Devpost names **four** minigame mechanics: catch eggs in a held basket, pop bubb
 | Cross-body knee tap | reps, alternating | opposite wrist within 0.35 L of knee | hips + knees + wrists | lift the knee higher; cross the middle |
 | Side leg raise | reps, alternating | leg abduction angle > 30° | full | stand tall (no torso lean) |
 | Squat hold | hold | `hipDrop` ≥ 0.30 L and `stillness` | full (upper) | sit lower; stay still |
-| Push-up | reps | elbow angle hysteresis 100° / 155° (side view) | side floor | keep hips in line; go lower |
-| Plank | hold | body line 165° ± 15° and `stillness` | side floor | lift hips / lower hips |
-| Glute bridge | reps | hip rise ≥ 0.35 L (side) | side floor | squeeze up to a straight line |
+| Wall push-up *(standing; replaces floor push-up — Decision 11)* | reps | elbow angle hysteresis 100° / 155° (front/side) | upper body | keep body line; go lower |
+| Standing plank hold *(standing; replaces floor plank — Decision 11)* | hold | arms extended to wall/desk, body line + `stillness` | upper body / hips-up | hold the line; stay still |
+| Standing hip hinge *(standing; replaces floor glute bridge — Decision 11)* | reps | hip hinge depth ≥ 0.25 L then return | hips-up / full | hinge from hips; stand tall |
 
 | Workout | Level | Length | Blocks |
 | --- | --- | --- | --- |
 | Wake-Up Five | beginner | 5 min | jacks 30 s, squats ×10, high knees 30 s, reverse lunges ×8, squat hold 20 s; 15 s rests |
 | Leg Day Lite | beginner/intermediate | 10 min | squats, reverse lunges, squat hold, jacks ×2 rounds (side leg raises and glute bridges join after PR 11.1) |
 | Cardio Burst | intermediate | 8 min | 30 s on / 15 s off: jacks, high knees, squats, reverse lunges ×2 |
-| Core Builder | intermediate | 8 min | plank, knee taps, glute bridges, push-ups, side leg raises |
+| Core Builder | intermediate | 8 min | standing plank, knee taps, standing hip hinges, wall push-ups, side leg raises |
 | Family Circuit | all (2P) | 10 min | co-op totals ("40 squats together", "60 knee taps together") alternating with versus blocks |
 
 Wake-Up Five, Leg Day Lite and Cardio Burst use only the five exercises from PR 6.1, so they ship in PR 6.2. Core Builder and Family Circuit need the PR 11.1 exercises.
@@ -496,7 +496,8 @@ export type GameId = 'touch-targets' | 'duck-jump' | 'dumpling-catch' | 'jelly-b
   | 'rain-maker' | 'pancake-stack' | 'dragon-paddle' | 'lantern-keeper' | 'chefs-order' | 'ufo-weave'
   | 'comet-patrol' | 'rooftop-rush'
 export type ExerciseId = 'squat' | 'reverse-lunge' | 'jumping-jack' | 'high-knees' | 'knee-tap'
-  | 'side-leg-raise' | 'squat-hold' | 'push-up' | 'plank' | 'glute-bridge'
+  | 'side-leg-raise' | 'squat-hold' | 'wall-push-up' | 'standing-plank' | 'standing-hip-hinge'
+  // Decision 11: standing alternatives replace floor push-up / plank / glute-bridge
 export type WorkoutId = 'wake-up-five' | 'leg-day-lite' | 'cardio-burst' | 'core-builder' | 'family-circuit'
 export type FlowSessionId = 'sunrise-stretch' | 'little-tree' | 'moon-breath' | 'starlight-rest'
   | 'warrior-path' | 'balance-builders' | 'desk-unwind' | 'floor-flow' | 'hip-opener'
@@ -687,7 +688,7 @@ Each PR is one change with its own evidence: unit/golden tests, e2e smoke where 
 
 ```mermaid
 flowchart TD
-  P1[Phase 1 in flight] --> E21[2.1 Engine core]
+  P1[Phase 1 done PR3] --> E21[2.1 Engine core]
   E21 --> E22[2.2 Motion primitives]
   P1 --> E23[2.3 Catalog + schema v2]
   E21 --> E24[2.4 Fixture cam, e2e, bundle gate, lazy loader]
@@ -1005,6 +1006,35 @@ Parallel tracks once Phase 2 lands: **web content** (4.x, 5.x, 6.x), **backend/A
 ---
 
 ## 10. Open questions for the owner
+
+### Decisions (2026-12-07)
+
+Owner answers (recorded for implementers; original questions kept below for context):
+
+| # | Decision |
+| --- | --- |
+| 1 | **Approve** cast (Kip, Pia, Tock, Chef Bao), activity names as proposed, and light Mid-Autumn theme. |
+| 2 | **Implement** the five unverified mechanics as described; adjust later if the video differs. |
+| 3 | **Procedural vector art only** (no AI-generated / commissioned rasters). |
+| 4 | Nest Party: **5 rounds**, **30 s** each; **tie = shared star**. |
+| 5 | Rooftop Rush: **auto-run**, jump/duck only (no jog boost). |
+| 6 | Real **Three.js** lazy chunk (~160 kB gzip) is **OK**. |
+| 7 | Phone Cam = **stretch, later**; signaling via **HTTP API polling**. |
+| 8 | **No** `ageBand` on players. |
+| 9 | Recordings **off** for games/party; **on** for workouts/yoga when signed in. |
+| 10 | **English first**; Vietnamese later. |
+| 11 | **Replace** floor push-up / plank / glute bridge with **standing alternatives** (wall push-up, standing plank hold, standing hip hinge). Catalog `ExerciseId`s should use the standing names when they land. |
+| 12 | **Synthetic skeleton fixtures first**; adult-only real clips later. |
+| 13 | **Keep** demo family login + **5 coach reports/day**. |
+| 14 | **Self-host** MediaPipe WASM + model under CloudFront. |
+| 15 | **One-per-session FPS beacon only**; no CloudWatch RUM. |
+| 16 | Try **Claude Haiku 5.5** if callable in `ap-southeast-1` (keep model ID configurable); else keep Haiku 4.5. |
+| 17 | **Keep** the **$10/month** budget alarm. |
+| 18 | **Keep** the planned phase order (do not pull Rooftop ahead of Nest Gym). |
+
+**Phase 2 note:** single activity catalog is PR **2.3**. Per-player recordings / `repStats` and the leaderboard 1000-session scan cap remain **PR 12.1 / 12.2** (not Phase 2).
+
+### Original questions
 
 1. **Names and theme.** Approve the cast (Kip, Pia, Tock, Chef Bao), the activity names (Nest Party, Party Picks, Dumpling Catch, Jelly Bonk, Statue Stop, Rain Maker, Pancake Stack, Dragon Paddle, Lantern Keeper, Chef's Order, UFO Weave, Comet Patrol, Rooftop Rush, Nest Gym, Breathe & Bend) and the light Mid-Autumn flavor? Any you want swapped?
 2. **Unverified minigame mechanics.** Five of the nine (keep-away from bees, flap race, balloon-head dodge, squat-to-drop, grab-what-is-shown) come from the Gemini summary of the demo video, not the Devpost text. Please confirm them from the video; a different mechanic changes one PR row only.
