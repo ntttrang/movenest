@@ -1,6 +1,7 @@
 import type { CameraStatus } from '../camera/webcam'
 import type { ActivityHud } from '../activities/types'
 import { ACTIVITY_OPTIONS, type ActivityChoice } from '../activities/registry'
+import type { Player } from '@movenest/shared'
 
 function statusMessage(status: CameraStatus, detail?: string): string {
   switch (status) {
@@ -39,9 +40,17 @@ export function parseActivityChoice(value: string): ActivityChoice {
   return { id: 'squat' }
 }
 
+export type LeaderboardActivityValue =
+  | 'squat'
+  | 'targets'
+  | 'dodge'
+  | 'yoga:tree'
+  | 'yoga:warrior2'
+  | 'yoga:chair'
+
 export function mountShell(root: HTMLElement): void {
   root.innerHTML = `
-    <div class="app">
+    <div class="app" id="app-shell">
       <header class="top">
         <div class="brand-block">
           <p class="brand">MoveNest</p>
@@ -50,6 +59,8 @@ export function mountShell(root: HTMLElement): void {
         <div class="top-meta">
           <span id="mode-badge" class="mode-badge">Guest · local only</span>
           <span id="fps" class="fps" aria-live="polite">FPS —</span>
+          <button type="button" id="btn-mute" class="btn ghost compact" aria-pressed="false" title="Mute (M)">Sound on</button>
+          <button type="button" id="btn-fullscreen" class="btn ghost compact" title="Fullscreen (F)">Fullscreen</button>
         </div>
       </header>
 
@@ -59,14 +70,32 @@ export function mountShell(root: HTMLElement): void {
         <form id="auth-form" class="auth-form">
           <label>Email <input id="auth-email" type="email" autocomplete="username" required /></label>
           <label>Password <input id="auth-password" type="password" autocomplete="current-password" required minlength="8" /></label>
+          <label id="confirm-code-label" hidden>Confirmation code
+            <input id="auth-confirm-code" type="text" inputmode="numeric" autocomplete="one-time-code" />
+          </label>
           <div class="auth-actions">
             <button type="submit" class="btn primary" id="btn-signin">Sign in</button>
             <button type="button" class="btn ghost" id="btn-signup">Sign up</button>
+            <button type="button" class="btn ghost" id="btn-confirm" hidden>Confirm code</button>
             <button type="button" class="btn ghost" id="btn-demo-login">Demo family</button>
             <button type="button" class="btn ghost" id="btn-signout" hidden>Sign out</button>
           </div>
         </form>
         <p id="auth-status" class="auth-status" role="status"></p>
+      </section>
+
+      <section id="players-panel" class="players-panel" hidden>
+        <p class="auth-title">Family players</p>
+        <div class="players-row">
+          <label>Active player
+            <select id="player-select" class="activity-select" aria-label="Active player"></select>
+          </label>
+          <form id="player-create-form" class="player-create-form">
+            <input id="player-name" type="text" maxlength="40" placeholder="New player name" required />
+            <button type="submit" class="btn ghost compact">Add</button>
+          </form>
+        </div>
+        <p id="players-status" class="auth-status" role="status"></p>
       </section>
 
       <nav class="activity-bar" aria-label="Activity">
@@ -80,6 +109,7 @@ export function mountShell(root: HTMLElement): void {
           </select>
         </label>
         <p id="activity-hint" class="activity-hint">Squats · stand so hips, knees and ankles are visible.</p>
+        <p class="keys-hint">Keys: Space start/reset · 1–6 activity · F fullscreen · M mute · Esc exit</p>
       </nav>
 
       <main class="layout">
@@ -98,11 +128,11 @@ export function mountShell(root: HTMLElement): void {
 
         <aside class="hud" aria-label="Scores">
           <div id="player-cards" class="player-cards"></div>
-          <p class="hint">Up to 2 people. Sessions save locally until you sign in.</p>
+          <p class="hint">Up to 2 people. Left-of-screen is Player 1. Sessions save locally until you sign in.</p>
         </aside>
       </main>
 
-      <section class="panels" aria-label="History and coach">
+      <section class="panels" aria-label="History and coach" id="panels">
         <div class="panel">
           <div class="panel-head">
             <h2>Leaderboard</h2>
@@ -114,8 +144,10 @@ export function mountShell(root: HTMLElement): void {
               <select id="lb-activity" aria-label="Leaderboard activity">
                 <option value="squat">Squats</option>
                 <option value="targets">Targets</option>
-                <option value="yoga">Yoga · Warrior II</option>
                 <option value="dodge">Dodge</option>
+                <option value="yoga:tree">Yoga · Tree</option>
+                <option value="yoga:warrior2">Yoga · Warrior II</option>
+                <option value="yoga:chair">Yoga · Chair</option>
               </select>
             </div>
           </div>
@@ -142,6 +174,17 @@ export function mountShell(root: HTMLElement): void {
           <div id="coach-result" class="panel-body"></div>
         </div>
       </section>
+
+      <div id="round-summary" class="round-summary" hidden role="dialog" aria-modal="true" aria-labelledby="round-summary-title">
+        <div class="round-summary-card">
+          <h2 id="round-summary-title">Round complete</h2>
+          <div id="round-summary-body"></div>
+          <div class="round-summary-actions">
+            <button type="button" id="btn-play-again" class="btn primary">Play again</button>
+            <button type="button" id="btn-summary-close" class="btn ghost">Close</button>
+          </div>
+        </div>
+      </div>
     </div>
   `
 }
@@ -161,6 +204,12 @@ export function renderActivityHud(
   container: HTMLElement,
   players: ActivityHud[],
 ): void {
+  const signature = players
+    .map((p) => `${p.label}|${p.primary}|${p.cue}|${p.detail ?? ''}|${p.color}`)
+    .join('||')
+  if (container.dataset.hudSig === signature) return
+  container.dataset.hudSig = signature
+
   if (players.length === 0) {
     container.innerHTML = `
       <article class="player-card empty">
@@ -197,4 +246,48 @@ export function activityHint(choice: ActivityChoice): string {
     case 'yoga':
       return `Yoga · ${choice.pose === 'warrior2' ? 'Warrior II' : choice.pose[0]!.toUpperCase() + choice.pose.slice(1)} · hold the pose; accuracy ≥ 80% counts hold time.`
   }
+}
+
+export function renderPlayerSelect(
+  select: HTMLSelectElement,
+  players: Player[],
+  activeId: string | null,
+): void {
+  select.innerHTML = players
+    .map(
+      (p) =>
+        `<option value="${p.id}" ${p.id === activeId ? 'selected' : ''}>${p.name}</option>`,
+    )
+    .join('')
+}
+
+export function showRoundSummary(
+  root: HTMLElement,
+  rows: Array<{ label: string; primary: string; detail?: string; color: string }>,
+  title = 'Round complete',
+): void {
+  const overlay = root.querySelector('#round-summary') as HTMLElement
+  const body = root.querySelector('#round-summary-body') as HTMLElement
+  const titleEl = root.querySelector('#round-summary-title') as HTMLElement
+  titleEl.textContent = title
+  body.innerHTML = rows
+    .map(
+      (r) => `
+      <article class="summary-row" style="--player-color: ${r.color}">
+        <p class="player-label">${r.label}</p>
+        <p class="player-reps">${r.primary}</p>
+        <p class="player-angle">${r.detail ?? ''}</p>
+      </article>`,
+    )
+    .join('')
+  overlay.hidden = false
+}
+
+export function hideRoundSummary(root: HTMLElement): void {
+  const overlay = root.querySelector('#round-summary') as HTMLElement
+  if (overlay) overlay.hidden = true
+}
+
+export function setBigScreenMode(enabled: boolean): void {
+  document.body.classList.toggle('big-screen', enabled)
 }

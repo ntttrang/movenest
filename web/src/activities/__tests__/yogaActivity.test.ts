@@ -66,4 +66,12 @@ describe('yogaActivity', () => {
     const empty = Array.from({ length: 33 }, () => lm(0, 0, 0))
     expect(poseAccuracy(empty, YOGA_POSES.tree)).toBeNull()
   })
+
+  it('uses a near-straight standing knee for Tree (not an acute target)', () => {
+    const standing = YOGA_POSES.tree.joints.find((j) => j.label === 'standing knee')
+    const lifted = YOGA_POSES.tree.joints.find((j) => j.label === 'lifted leg')
+    expect(standing?.targetDeg).toBeGreaterThan(150)
+    expect(lifted?.targetDeg).toBeLessThan(90)
+    expect(YOGA_POSES.tree.mirrorJoints?.length).toBeGreaterThan(0)
+  })
 })

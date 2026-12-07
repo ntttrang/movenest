@@ -28,86 +28,82 @@ describe('coachClient', () => {
     })
   })
 
-  it('polls until the job is done', async () => {
+  it('polls until the job is done (top-level Job shape)', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
         json: async () => ({
-          job: {
-            status: 'pending',
-            jobId: 'job1',
-            createdAt: '2026-12-07T00:00:00.000Z',
-          },
+          status: 'pending',
+          jobId: 'job1',
+          createdAt: '2026-12-07T00:00:00.000Z',
         }),
       })
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
         json: async () => ({
-          job: {
-            status: 'done',
-            jobId: 'job1',
-            createdAt: '2026-12-07T00:00:00.000Z',
-            result: {
-              summary: 'Nice work this week.',
-              wins: ['Showed up three times'],
-              focus: [
-                {
-                  area: 'depth',
-                  why: 'Knees stayed high',
-                  cue: 'Sit lower',
-                },
-              ],
-              weeklyPlan: [
-                {
-                  day: 'Mon',
-                  activity: { kind: 'squat' },
-                  target: '10 reps',
-                  minutes: 10,
-                },
-                {
-                  day: 'Tue',
-                  activity: { kind: 'rest' },
-                  target: 'Rest',
-                  minutes: 10,
-                },
-                {
-                  day: 'Wed',
-                  activity: { kind: 'targets' },
-                  target: '1 round',
-                  minutes: 10,
-                },
-                {
-                  day: 'Thu',
-                  activity: { kind: 'yoga', pose: 'tree' },
-                  target: '20s hold',
-                  minutes: 10,
-                },
-                {
-                  day: 'Fri',
-                  activity: { kind: 'squat' },
-                  target: '12 reps',
-                  minutes: 10,
-                },
-                {
-                  day: 'Sat',
-                  activity: { kind: 'rest' },
-                  target: 'Rest',
-                  minutes: 10,
-                },
-                {
-                  day: 'Sun',
-                  activity: { kind: 'dodge' },
-                  target: '1 round',
-                  minutes: 10,
-                },
-              ],
-              evidence: [],
-            },
-            usage: { inputTokens: 10, outputTokens: 20, toolCalls: 1 },
+          status: 'done',
+          jobId: 'job1',
+          createdAt: '2026-12-07T00:00:00.000Z',
+          result: {
+            summary: 'Nice work this week.',
+            wins: ['Showed up three times'],
+            focus: [
+              {
+                area: 'depth',
+                why: 'Knees stayed high',
+                cue: 'Sit lower',
+              },
+            ],
+            weeklyPlan: [
+              {
+                day: 'Mon',
+                activity: { kind: 'squat' },
+                target: '10 reps',
+                minutes: 10,
+              },
+              {
+                day: 'Tue',
+                activity: { kind: 'rest' },
+                target: 'Rest',
+                minutes: 10,
+              },
+              {
+                day: 'Wed',
+                activity: { kind: 'targets' },
+                target: '1 round',
+                minutes: 10,
+              },
+              {
+                day: 'Thu',
+                activity: { kind: 'yoga', pose: 'tree' },
+                target: '20s hold',
+                minutes: 10,
+              },
+              {
+                day: 'Fri',
+                activity: { kind: 'squat' },
+                target: '12 reps',
+                minutes: 10,
+              },
+              {
+                day: 'Sat',
+                activity: { kind: 'rest' },
+                target: 'Rest',
+                minutes: 10,
+              },
+              {
+                day: 'Sun',
+                activity: { kind: 'dodge' },
+                target: '1 round',
+                minutes: 10,
+              },
+            ],
+            evidence: [],
           },
+          usage: { inputTokens: 10, outputTokens: 20, toolCalls: 1 },
         }),
       })
     vi.stubGlobal('fetch', fetchMock)

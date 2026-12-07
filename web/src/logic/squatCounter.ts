@@ -1,3 +1,10 @@
+import {
+  hipDropInTorsos,
+  poseMetrics,
+  shoulderDropInTorsos,
+  visible,
+  LM,
+} from '../engine/landmarks'
 import { kneeAngleFromLandmarks, smoothAngle, type LandmarkLike } from './angles'
 
 /** Cue shown to the player for coaching feedback. */
@@ -14,6 +21,10 @@ export interface SquatCounterConfig {
   smoothingAlpha: number
   /** Minimum landmark visibility to trust a side. */
   minVisibility: number
+  /** Hip/shoulder drop in torso lengths to count as down. */
+  downDepthTorsos: number
+  /** Drop at or below this (torsos) counts as standing again. */
+  upDepthTorsos: number
 }
 
 export const DEFAULT_SQUAT_CONFIG: Readonly<SquatCounterConfig> = {
@@ -21,14 +32,21 @@ export const DEFAULT_SQUAT_CONFIG: Readonly<SquatCounterConfig> = {
   upThresholdDeg: 155,
   smoothingAlpha: 0.35,
   minVisibility: 0.5,
+  downDepthTorsos: 0.28,
+  upDepthTorsos: 0.1,
 }
 
 export interface SquatCounterState {
   phase: SquatPhase
   reps: number
   smoothedAngle: number | null
+  /** Positive = lower than standing baseline, in torso lengths. */
+  depthTorsos: number | null
   cue: SquatCue
   lastRepAt: number | null
+  baselineHipY: number | null
+  baselineShoulderY: number | null
+  baselineSamples: number
 }
 
 export function createSquatCounterState(): SquatCounterState {
@@ -36,15 +54,67 @@ export function createSquatCounterState(): SquatCounterState {
     phase: 'standing',
     reps: 0,
     smoothedAngle: null,
+    depthTorsos: null,
     cue: 'ready',
     lastRepAt: null,
+    baselineHipY: null,
+    baselineShoulderY: null,
+    baselineSamples: 0,
   }
+}
+
+function calibrateStanding(
+  state: SquatCounterState,
+  landmarks: LandmarkLike[],
+  minVisibility: number,
+): SquatCounterState {
+  const m = poseMetrics(landmarks, minVisibility)
+  if (!m.midShoulder) return state
+  const n = state.baselineSamples + 1
+  const hipY = m.midHip?.y ?? state.baselineHipY
+  const shoulderY = m.midShoulder.y
+  return {
+    ...state,
+    baselineHipY:
+      hipY === null || hipY === undefined
+        ? state.baselineHipY
+        : state.baselineHipY === null
+          ? hipY
+          : (state.baselineHipY * state.baselineSamples + hipY) / n,
+    baselineShoulderY:
+      state.baselineShoulderY === null
+        ? shoulderY
+        : (state.baselineShoulderY * state.baselineSamples + shoulderY) / n,
+    baselineSamples: n,
+  }
+}
+
+function depthFromPose(
+  state: SquatCounterState,
+  landmarks: LandmarkLike[],
+  minVisibility: number,
+): number | null {
+  const anklesOk =
+    visible(landmarks[LM.LEFT_ANKLE], minVisibility) ||
+    visible(landmarks[LM.RIGHT_ANKLE], minVisibility)
+  const hipsOk =
+    visible(landmarks[LM.LEFT_HIP], minVisibility) &&
+    visible(landmarks[LM.RIGHT_HIP], minVisibility)
+
+  if (hipsOk && anklesOk && state.baselineHipY !== null) {
+    const d = hipDropInTorsos(landmarks, state.baselineHipY, minVisibility)
+    if (d !== null) return d
+  }
+  if (state.baselineShoulderY !== null) {
+    return shoulderDropInTorsos(landmarks, state.baselineShoulderY, minVisibility)
+  }
+  return null
 }
 
 /**
  * Pure squat rep state machine with hysteresis + EMA smoothing.
- * - standing → down when smoothed knee angle drops below `downThresholdDeg`
- * - down → standing when angle rises above `upThresholdDeg` (counts one rep)
+ * Prefers torso-scaled hip (or shoulder) depth for front-facing webcams;
+ * knee angle still contributes when visible.
  */
 export function updateSquatCounter(
   state: SquatCounterState,
@@ -56,40 +126,64 @@ export function updateSquatCounter(
     return { ...state, cue: state.reps === 0 ? 'ready' : state.cue }
   }
 
-  const raw = kneeAngleFromLandmarks(landmarks, config.minVisibility)
-  if (raw === null) {
-    return { ...state }
+  let next = state
+  if (next.baselineSamples < 12 && next.phase === 'standing' && next.reps === 0) {
+    next = calibrateStanding(next, landmarks, config.minVisibility)
   }
 
-  const smoothed = smoothAngle(state.smoothedAngle, raw, config.smoothingAlpha)
-  let { phase, reps, cue, lastRepAt } = state
+  const raw = kneeAngleFromLandmarks(landmarks, config.minVisibility)
+  const smoothed =
+    raw === null
+      ? next.smoothedAngle
+      : smoothAngle(next.smoothedAngle, raw, config.smoothingAlpha)
+
+  const depth = depthFromPose(next, landmarks, config.minVisibility)
+
+  const deepByAngle = smoothed !== null && smoothed <= config.downThresholdDeg
+  const standingByAngle = smoothed !== null && smoothed >= config.upThresholdDeg
+  const deepByDepth = depth !== null && depth >= config.downDepthTorsos
+  const standingByDepth = depth !== null && depth <= config.upDepthTorsos
+
+  // Prefer depth when calibrated; otherwise fall back to knee angle alone.
+  const hasDepth = next.baselineSamples >= 8 && depth !== null
+  const isDeep = hasDepth ? deepByDepth || deepByAngle : deepByAngle
+  const isStanding = hasDepth
+    ? standingByDepth || (standingByAngle && !deepByDepth)
+    : standingByAngle
+
+  let { phase, reps, cue, lastRepAt } = next
 
   if (phase === 'standing') {
-    if (smoothed < config.upThresholdDeg && smoothed > config.downThresholdDeg) {
-      cue = 'go_lower'
-    }
-    if (smoothed <= config.downThresholdDeg) {
+    if (isDeep) {
       phase = 'down'
       cue = null
+    } else if (
+      (hasDepth && depth !== null && depth > config.upDepthTorsos) ||
+      (smoothed !== null &&
+        smoothed < config.upThresholdDeg &&
+        smoothed > config.downThresholdDeg)
+    ) {
+      cue = 'go_lower'
+    } else {
+      cue = 'ready'
     }
   } else if (phase === 'down') {
-    if (smoothed <= config.downThresholdDeg) {
-      cue = null
-    } else if (smoothed < config.upThresholdDeg) {
-      cue = null
-    }
-    if (smoothed >= config.upThresholdDeg) {
+    if (isStanding) {
       phase = 'standing'
       reps += 1
       cue = 'good_rep'
       lastRepAt = nowMs
+    } else {
+      cue = null
     }
   }
 
   return {
+    ...next,
     phase,
     reps,
     smoothedAngle: smoothed,
+    depthTorsos: depth,
     cue,
     lastRepAt,
   }

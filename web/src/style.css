@@ -276,6 +276,11 @@ body {
   font-weight: 700;
 }
 
+.auth-form label[hidden],
+[hidden] {
+  display: none !important;
+}
+
 .auth-form input {
   font: inherit;
   padding: 0.65rem 0.8rem;
@@ -563,4 +568,111 @@ body {
   padding: 0;
   margin: 0 0 0.5rem;
   font-size: 0.85rem;
+}
+
+.players-panel {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius);
+  padding: 1rem 1.25rem;
+  max-width: 720px;
+}
+
+.players-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  align-items: end;
+}
+
+.player-create-form {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.player-create-form input {
+  font: inherit;
+  padding: 0.55rem 0.8rem;
+  border-radius: 12px;
+  border: 1px solid var(--panel-border);
+  background: #0c1020;
+  color: var(--text);
+}
+
+.keys-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  width: 100%;
+}
+
+.round-summary {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 10, 20, 0.72);
+  display: grid;
+  place-items: center;
+  z-index: 50;
+  padding: 1rem;
+}
+
+.round-summary[hidden] {
+  display: none;
+}
+
+.round-summary-card {
+  width: min(520px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius);
+  padding: 1.25rem 1.4rem 1.4rem;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+}
+
+.round-summary-card h2 {
+  margin: 0 0 1rem;
+  font-size: 1.6rem;
+}
+
+.summary-row {
+  --player-color: var(--accent);
+  border: 2px solid var(--player-color);
+  border-radius: 14px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+  text-align: center;
+}
+
+.round-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+body.big-screen .auth-panel,
+body.big-screen .players-panel,
+body.big-screen .panels,
+body.big-screen .keys-hint,
+body.big-screen .activity-hint {
+  display: none !important;
+}
+
+body.big-screen .app {
+  padding: 0.75rem;
+  gap: 0.75rem;
+}
+
+body.big-screen .layout {
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 0.35fr);
+}
+
+body.big-screen .stage {
+  border-radius: 12px;
+  max-height: 78vh;
+}
+
+body.big-screen .brand {
+  font-size: clamp(1.8rem, 4vw, 3rem);
 }

@@ -24,6 +24,15 @@ describe('targetsActivity', () => {
     )
   })
 
+  it('uses aspect-correct hit tests so vertical reach matches the drawn circle', () => {
+    const target = { x: 0.5, y: 0.5, r: 0.055 }
+    // Near the top of a pixel-space circle (dy ≈ r * aspect in normalized Y).
+    const nearTop = { x: 0.5, y: 0.5 - 0.055 * (16 / 9) * 0.9 }
+    expect(wristHitsTarget(nearTop, target, 16 / 9)).toBe(true)
+    // Same point fails a naive isotropic (aspect=1) test that ignored 16:9.
+    expect(wristHitsTarget(nearTop, target, 1)).toBe(false)
+  })
+
   it('scores a hit when the wrist reaches a spawned target', () => {
     let state = targetsActivity.init(1, 0) as TargetsState
     state = {

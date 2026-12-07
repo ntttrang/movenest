@@ -3,6 +3,7 @@ import {
   asPlayerId,
   asSessionId,
   ulid,
+  type Player,
   type SessionResult,
 } from '@movenest/shared'
 import {
@@ -31,10 +32,15 @@ import { getActivity, type ActivityChoice } from './activities/registry'
 import type { ActivityModule } from './activities/types'
 import {
   activityHint,
+  hideRoundSummary,
   mountShell,
   parseActivityChoice,
   renderActivityHud,
+  renderPlayerSelect,
   renderStatus,
+  setBigScreenMode,
+  showRoundSummary,
+  type LeaderboardActivityValue,
 } from './ui/render'
 import { renderHistory, renderLeaderboard } from './ui/history'
 import { mountReplayModal } from './ui/replay'
@@ -50,9 +56,31 @@ import {
   waitForCoachReport,
   waitForPlanLab,
 } from './api/coachClient'
+import {
+  createPlayer,
+  ensureDefaultPlayers,
+} from './api/playersClient'
+import { audioBus } from './engine/audio'
+import {
+  countdownLabel,
+  createCountdown,
+  idleCountdown,
+  tickCountdown,
+  type CountdownState,
+} from './engine/countdown'
+import { drawCountdownOverlay, drawFramingBanner } from './engine/draw'
+import { checkFraming, sortPosesLeftToRight } from './engine/landmarks'
 
 const MAX_PLAYERS = 2
 const DEMO_IMAGE = '/sample-pose.jpg'
+const ACTIVITY_HOTKEYS: ActivityChoice[] = [
+  { id: 'squat' },
+  { id: 'targets' },
+  { id: 'yoga', pose: 'tree' },
+  { id: 'yoga', pose: 'warrior2' },
+  { id: 'yoga', pose: 'chair' },
+  { id: 'dodge' },
+]
 
 let store: SessionStore = new LocalSessionStore()
 let recordings: RecordingStore = new LocalRecordingStore()
@@ -78,7 +106,17 @@ let activity: ActivityModule<unknown> = getActivity(activityChoice)
 let activityState: unknown = activity.init(1, performance.now())
 let sessionStartedAt: string | null = null
 let activePlayerCount = 0
+/** Max players observed during the current round (survives brief dropouts). */
+let sessionPlayerCount = 1
 let saving = false
+let familyPlayers: Player[] = []
+let activePlayerId: string | null = null
+let guestPlayerIds = [asPlayerId('player-1'), asPlayerId('player-2')]
+let countdown: CountdownState = idleCountdown()
+let pendingStartAfterCountdown = false
+let lastSpokenCue = ''
+let bigScreen = false
+let appRoot: HTMLElement | null = null
 
 function $(id: string): HTMLElement {
   const el = document.getElementById(id)
@@ -97,6 +135,13 @@ function modeLabel(): string {
   return 'Guest · local only'
 }
 
+function syncMuteButton(): void {
+  const btn = $('btn-mute') as HTMLButtonElement
+  const muted = audioBus.isMuted()
+  btn.textContent = muted ? 'Sound off' : 'Sound on'
+  btn.setAttribute('aria-pressed', muted ? 'true' : 'false')
+}
+
 function syncHud(): void {
   renderActivityHud($('player-cards'), activity.hud(activityState))
   ;($('btn-reset') as HTMLButtonElement).disabled = cameraStatus !== 'ready'
@@ -104,13 +149,18 @@ function syncHud(): void {
   if (mode) mode.textContent = modeLabel()
 }
 
+async function freshIdToken(): Promise<string | null> {
+  const session = await auth.currentSession()
+  if (session) {
+    authSession = session
+    return session.idToken
+  }
+  return authSession?.idToken ?? null
+}
+
 async function refreshLists(): Promise<void> {
   const period = ($('lb-period') as HTMLSelectElement).value as 'week' | 'all'
-  const act = ($('lb-activity') as HTMLSelectElement).value as
-    | 'squat'
-    | 'targets'
-    | 'yoga'
-    | 'dodge'
+  const act = ($('lb-activity') as HTMLSelectElement).value as LeaderboardActivityValue
   await Promise.all([
     renderHistory($('history'), store, {
       recordings,
@@ -158,12 +208,34 @@ function playerCountForInit(): number {
   return Math.max(1, Math.min(MAX_PLAYERS, activePlayerCount || 1))
 }
 
+function playerIdForIndex(index: number): ReturnType<typeof asPlayerId> {
+  if (authSession && familyPlayers.length > 0) {
+    if (index === 0 && activePlayerId) {
+      return asPlayerId(activePlayerId)
+    }
+    const other = familyPlayers.find((p) => p.id !== activePlayerId)
+    if (index === 1 && other) return asPlayerId(other.id)
+    const fallback = familyPlayers[Math.min(index, familyPlayers.length - 1)]
+    if (fallback) return asPlayerId(fallback.id)
+  }
+  return guestPlayerIds[Math.min(index, guestPlayerIds.length - 1)]!
+}
+
+function beginCountdownThenActivity(): void {
+  countdown = createCountdown(performance.now(), 3)
+  pendingStartAfterCountdown = true
+  audioBus.play('countdown')
+  audioBus.speak('Three')
+}
+
 function startActivity(nowMs = performance.now()): void {
   activity = getActivity(activityChoice)
   activityState = activity.init(playerCountForInit(), nowMs)
   sessionStartedAt = new Date().toISOString()
+  sessionPlayerCount = playerCountForInit()
   recordingBuffer.reset()
   $('activity-hint').textContent = activityHint(activityChoice)
+  lastSpokenCue = ''
   syncHud()
 }
 
@@ -174,13 +246,13 @@ async function persistSessionSnapshot(): Promise<void> {
     const endedAt = new Date().toISOString()
     const snapshot = recordingBuffer.isEmpty() ? null : recordingBuffer.snapshot()
     const saves: Promise<void>[] = []
-    const n = Math.max(1, Math.min(MAX_PLAYERS, activePlayerCount || 1))
+    const n = Math.max(1, Math.min(MAX_PLAYERS, sessionPlayerCount || activePlayerCount || 1))
     for (let i = 0; i < n; i++) {
       const score = activity.result(activityState, i)
       if (!score) continue
       const record: SessionResult = {
         id: asSessionId(ulid()),
-        playerId: asPlayerId(`player-${i + 1}`),
+        playerId: playerIdForIndex(i),
         activity: activity.activityFor(activityState, i),
         score,
         startedAt: sessionStartedAt,
@@ -207,9 +279,43 @@ async function persistSessionSnapshot(): Promise<void> {
   }
 }
 
+function openRoundSummary(): void {
+  if (!appRoot) return
+  const hud = activity.hud(activityState)
+  showRoundSummary(
+    appRoot,
+    hud.map((h) => ({
+      label: h.label,
+      primary: h.primary,
+      detail: h.detail,
+      color: h.color,
+    })),
+  )
+  audioBus.play('fanfare')
+}
+
 async function resetActivity(save = false): Promise<void> {
   if (save) await persistSessionSnapshot()
-  startActivity()
+  hideRoundSummary(appRoot ?? document.body)
+  beginCountdownThenActivity()
+}
+
+function speakCueFromHud(): void {
+  const hud = activity.hud(activityState)
+  const cue = hud[0]?.cue ?? ''
+  if (!cue || cue === lastSpokenCue) return
+  if (
+    cue === 'Go lower' ||
+    cue === 'Good rep!' ||
+    cue === 'Hold…' ||
+    cue === 'Still — hold it' ||
+    cue === 'Round over!'
+  ) {
+    lastSpokenCue = cue
+    audioBus.speak(cue)
+    if (cue === 'Good rep!') audioBus.play('rep')
+    if (cue === 'Hold…' || cue === 'Still — hold it') audioBus.play('hold')
+  }
 }
 
 function onFrame(now: number): void {
@@ -227,8 +333,35 @@ function onFrame(now: number): void {
   lastTs = timestampMs
 
   const result = tracker.detect(video, timestampMs)
-  const poses = result.landmarks ?? []
+  const poses = sortPosesLeftToRight(result.landmarks ?? [])
   activePlayerCount = poses.length
+  if (poses.length > sessionPlayerCount) sessionPlayerCount = poses.length
+
+  // Countdown gate: freeze activity until Go!
+  if (countdown.phase === 'running') {
+    const prev = countdown.value
+    countdown = tickCountdown(countdown, timestampMs)
+    if (countdown.value !== prev && countdown.phase === 'running' && countdown.value > 0) {
+      audioBus.play('countdown')
+      audioBus.speak(String(countdown.value))
+    }
+    drawSkeletons(ctx, canvas.width, canvas.height, poses, tracker.connections)
+    if (countdown.phase === 'running') {
+      const label = countdownLabel(countdown)
+      if (label) drawCountdownOverlay(ctx, canvas.width, canvas.height, label)
+      syncHud()
+      return
+    }
+    // phase flipped to done inside tickCountdown
+    if (pendingStartAfterCountdown) {
+      pendingStartAfterCountdown = false
+      countdown = idleCountdown()
+      startActivity(timestampMs)
+      audioBus.play('fanfare')
+      audioBus.speak('Go')
+    }
+  }
+
   recordingBuffer.push(
     timestampMs,
     poses.map((pose) =>
@@ -243,6 +376,13 @@ function onFrame(now: number): void {
   drawSkeletons(ctx, canvas.width, canvas.height, poses, tracker.connections)
   activityState = activity.step(activityState, poses, timestampMs)
   activity.draw?.(ctx, activityState, canvas.width, canvas.height)
+
+  const framing = checkFraming(poses[0])
+  if (framing.message && !framing.ok) {
+    drawFramingBanner(ctx, canvas.width, canvas.height, framing.message)
+  }
+
+  speakCueFromHud()
 
   fpsFrames += 1
   if (!fpsWindowStart) fpsWindowStart = now
@@ -259,7 +399,8 @@ function onFrame(now: number): void {
     void (async () => {
       stopLoop()
       await persistSessionSnapshot()
-      updateStatus('ready', 'Round complete — saved. Start camera or demo to play again.')
+      openRoundSummary()
+      updateStatus('ready', 'Round complete — saved. Play again or pick another activity.')
     })()
   }
 }
@@ -279,10 +420,11 @@ async function bindStream(
   await video.play()
 
   await ensureTracker()
-  startActivity()
+  await audioBus.resume()
   lastVideoTime = -1
   lastTs = 0
   updateStatus('ready')
+  beginCountdownThenActivity()
   rafId = requestAnimationFrame(onFrame)
 }
 
@@ -326,14 +468,16 @@ function applyAuthSession(session: AuthSession | null): void {
   const signInBtn = $('btn-signin') as HTMLButtonElement
   const signUpBtn = $('btn-signup') as HTMLButtonElement
   const demoBtn = $('btn-demo-login') as HTMLButtonElement
+  const playersPanel = $('players-panel')
   if (session && isCloudConfigured(config)) {
-    const getToken = async () => session.idToken
-    store = new ApiSessionStore(config.apiBaseUrl, getToken)
-    recordings = new ApiRecordingStore(config.apiBaseUrl, getToken)
+    store = new ApiSessionStore(config.apiBaseUrl, freshIdToken)
+    recordings = new ApiRecordingStore(config.apiBaseUrl, freshIdToken)
     signOutBtn.hidden = false
     signInBtn.hidden = true
     signUpBtn.hidden = true
     demoBtn.hidden = true
+    playersPanel.hidden = false
+    void loadFamilyPlayers()
   } else {
     store = new LocalSessionStore()
     recordings = new LocalRecordingStore()
@@ -341,9 +485,31 @@ function applyAuthSession(session: AuthSession | null): void {
     signInBtn.hidden = false
     signUpBtn.hidden = false
     demoBtn.hidden = false
+    playersPanel.hidden = true
+    familyPlayers = []
+    activePlayerId = null
   }
   syncHud()
   void refreshLists()
+}
+
+async function loadFamilyPlayers(): Promise<void> {
+  if (!authSession || !isCloudConfigured(config)) return
+  try {
+    familyPlayers = await ensureDefaultPlayers(config.apiBaseUrl, freshIdToken, 2)
+    if (!activePlayerId || !familyPlayers.some((p) => p.id === activePlayerId)) {
+      activePlayerId = familyPlayers[0]?.id ?? null
+    }
+    renderPlayerSelect(
+      $('player-select') as HTMLSelectElement,
+      familyPlayers,
+      activePlayerId,
+    )
+    $('players-status').textContent = `${familyPlayers.length} players ready`
+  } catch (err) {
+    $('players-status').textContent =
+      err instanceof Error ? err.message : 'Could not load players'
+  }
 }
 
 function setAuthStatus(msg: string): void {
@@ -355,7 +521,7 @@ function setCoachStatus(msg: string): void {
 }
 
 function coachPlayerId(): string {
-  return asPlayerId('player-1')
+  return asPlayerId(activePlayerId ?? familyPlayers[0]?.id ?? 'player-1')
 }
 
 async function runCoach(): Promise<void> {
@@ -373,14 +539,14 @@ async function runCoach(): Promise<void> {
   setCoachStatus('Requesting report…')
   resultEl.innerHTML = ''
   try {
-    const getToken = async () => authSession?.idToken ?? null
+    if (familyPlayers.length === 0) await loadFamilyPlayers()
     const jobId = await requestCoachReport(
       config.apiBaseUrl,
-      getToken,
+      freshIdToken,
       coachPlayerId(),
     )
     setCoachStatus(`Job ${jobId.slice(0, 8)}… polling`)
-    const report = await waitForCoachReport(config.apiBaseUrl, getToken, jobId)
+    const report = await waitForCoachReport(config.apiBaseUrl, freshIdToken, jobId)
     setCoachStatus('Report ready')
     renderCoachReport(resultEl, report)
   } catch (err) {
@@ -412,14 +578,14 @@ async function runPlanLab(): Promise<void> {
   setCoachStatus('Plan Lab generating…')
   resultEl.innerHTML = ''
   try {
-    const getToken = async () => authSession?.idToken ?? null
+    if (familyPlayers.length === 0) await loadFamilyPlayers()
     const jobId = await requestPlanLab(
       config.apiBaseUrl,
-      getToken,
+      freshIdToken,
       coachPlayerId(),
     )
     setCoachStatus(`Job ${jobId.slice(0, 8)}… polling`)
-    const result = await waitForPlanLab(config.apiBaseUrl, getToken, jobId)
+    const result = await waitForPlanLab(config.apiBaseUrl, freshIdToken, jobId)
     setCoachStatus('Plan Lab ready')
     renderPlanLab(resultEl, result)
   } catch (err) {
@@ -436,9 +602,37 @@ async function runPlanLab(): Promise<void> {
   }
 }
 
+function setConfirmUi(visible: boolean): void {
+  ;($('confirm-code-label') as HTMLElement).hidden = !visible
+  ;($('btn-confirm') as HTMLButtonElement).hidden = !visible
+}
+
+function toggleFullscreen(): void {
+  bigScreen = !bigScreen
+  setBigScreenMode(bigScreen)
+  const stage = $('stage')
+  if (bigScreen) {
+    void stage.requestFullscreen?.().catch(() => {
+      /* browsers may block; CSS big-screen still helps */
+    })
+  } else if (document.fullscreenElement) {
+    void document.exitFullscreen()
+  }
+}
+
+function selectActivity(choice: ActivityChoice): void {
+  activityChoice = choice
+  const select = $('activity-select') as HTMLSelectElement
+  const value =
+    choice.id === 'yoga' ? `yoga:${choice.pose}` : choice.id
+  if (select.value !== value) select.value = value
+  void resetActivity(cameraStatus === 'ready')
+}
+
 async function boot(): Promise<void> {
   const root = document.querySelector<HTMLElement>('#app')
   if (!root) throw new Error('#app missing')
+  appRoot = root
   mountShell(root)
 
   config = await loadRuntimeConfig()
@@ -455,6 +649,7 @@ async function boot(): Promise<void> {
       'Sign in to sync sessions and unlock the AI coach.')
     : 'Local guest mode. After AWS deploy, /config.json enables Cognito sign-in (docs/SETUP-AWS.md).'
 
+  syncMuteButton()
   applyAuthSession(await auth.currentSession())
 
   $('auth-form').addEventListener('submit', (e) => {
@@ -467,6 +662,7 @@ async function boot(): Promise<void> {
         const session = await auth.signIn(email, password)
         applyAuthSession(session)
         setAuthStatus('Signed in.')
+        setConfirmUi(false)
       } catch (err) {
         setAuthStatus(err instanceof Error ? err.message : 'Sign-in failed')
       }
@@ -480,13 +676,29 @@ async function boot(): Promise<void> {
       try {
         setAuthStatus('Creating family…')
         const { needsConfirmation } = await auth.signUp(email, password)
-        setAuthStatus(
-          needsConfirmation
-            ? 'Check your email for a confirmation code, then sign in.'
-            : 'Account created — you can sign in.',
-        )
+        if (needsConfirmation) {
+          setConfirmUi(true)
+          setAuthStatus('Enter the confirmation code from your email, then Confirm.')
+        } else {
+          setAuthStatus('Account created — you can sign in.')
+        }
       } catch (err) {
         setAuthStatus(err instanceof Error ? err.message : 'Sign-up failed')
+      }
+    })()
+  })
+
+  $('btn-confirm').addEventListener('click', () => {
+    void (async () => {
+      const email = ($('auth-email') as HTMLInputElement).value.trim()
+      const code = ($('auth-confirm-code') as HTMLInputElement).value.trim()
+      try {
+        setAuthStatus('Confirming…')
+        await auth.confirmSignUp(email, code)
+        setAuthStatus('Confirmed — you can sign in.')
+        setConfirmUi(false)
+      } catch (err) {
+        setAuthStatus(err instanceof Error ? err.message : 'Confirmation failed')
       }
     })()
   })
@@ -518,10 +730,36 @@ async function boot(): Promise<void> {
     })()
   })
 
+  $('player-select').addEventListener('change', (e) => {
+    activePlayerId = (e.target as HTMLSelectElement).value
+  })
+
+  $('player-create-form').addEventListener('submit', (e) => {
+    e.preventDefault()
+    void (async () => {
+      const name = ($('player-name') as HTMLInputElement).value.trim()
+      if (!name || !authSession) return
+      try {
+        const player = await createPlayer(config.apiBaseUrl, freshIdToken, name)
+        familyPlayers = [...familyPlayers, player]
+        activePlayerId = player.id
+        renderPlayerSelect(
+          $('player-select') as HTMLSelectElement,
+          familyPlayers,
+          activePlayerId,
+        )
+        ;($('player-name') as HTMLInputElement).value = ''
+        $('players-status').textContent = `Added ${player.name}`
+      } catch (err) {
+        $('players-status').textContent =
+          err instanceof Error ? err.message : 'Could not add player'
+      }
+    })()
+  })
+
   $('activity-select').addEventListener('change', (e) => {
     const value = (e.target as HTMLSelectElement).value
-    activityChoice = parseActivityChoice(value)
-    void resetActivity(cameraStatus === 'ready')
+    selectActivity(parseActivityChoice(value))
   })
 
   $('lb-period').addEventListener('change', () => void refreshLists())
@@ -529,6 +767,51 @@ async function boot(): Promise<void> {
   $('btn-refresh-history').addEventListener('click', () => void refreshLists())
   $('btn-coach').addEventListener('click', () => void runCoach())
   $('btn-plan-lab').addEventListener('click', () => void runPlanLab())
+  $('btn-mute').addEventListener('click', () => {
+    audioBus.toggleMute()
+    syncMuteButton()
+  })
+  $('btn-fullscreen').addEventListener('click', () => toggleFullscreen())
+  $('btn-play-again').addEventListener('click', () => {
+    hideRoundSummary(root)
+    void (async () => {
+      if (cameraStatus === 'ready' && mediaStream) {
+        beginCountdownThenActivity()
+        if (!rafId) rafId = requestAnimationFrame(onFrame)
+      } else {
+        await startDemo()
+      }
+    })()
+  })
+  $('btn-summary-close').addEventListener('click', () => hideRoundSummary(root))
+
+  window.addEventListener('keydown', (e) => {
+    const tag = (e.target as HTMLElement | null)?.tagName
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
+    if (e.code === 'Space') {
+      e.preventDefault()
+      if (cameraStatus === 'ready') void resetActivity(true)
+      else void startCamera()
+    } else if (e.key === 'f' || e.key === 'F') {
+      toggleFullscreen()
+    } else if (e.key === 'm' || e.key === 'M') {
+      audioBus.toggleMute()
+      syncMuteButton()
+    } else if (e.key === 'Escape') {
+      if (bigScreen) toggleFullscreen()
+      hideRoundSummary(root)
+    } else if (/^[1-6]$/.test(e.key)) {
+      const choice = ACTIVITY_HOTKEYS[Number(e.key) - 1]
+      if (choice) selectActivity(choice)
+    }
+  })
+
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && bigScreen) {
+      bigScreen = false
+      setBigScreenMode(false)
+    }
+  })
 
   updateStatus('idle')
   startActivity()
