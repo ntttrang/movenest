@@ -195,6 +195,6 @@ export function activityHint(choice: ActivityChoice): string {
     case 'dodge':
       return 'Duck & Jump · duck under high bars, jump over low ones.'
     case 'yoga':
-      return `Yoga · ${choice.pose} · hold the pose; accuracy ≥ 80% counts hold time.`
+      return `Yoga · ${choice.pose === 'warrior2' ? 'Warrior II' : choice.pose[0]!.toUpperCase() + choice.pose.slice(1)} · hold the pose; accuracy ≥ 80% counts hold time.`
   }
 }
