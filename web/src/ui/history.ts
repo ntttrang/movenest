@@ -1,9 +1,20 @@
-import type { SessionResult } from '@movenest/shared'
+import {
+  ACTIVITY_CATALOG,
+  activityFromKey,
+  activityKey,
+  isActivityKey,
+  type Activity,
+  type ActivityKey,
+  type SessionResult,
+} from '@movenest/shared'
 import { rankPlayers, type LeaderboardPeriod } from '@movenest/shared'
 import type { SessionStore } from '../storage'
 import type { RecordingStore } from '../storage/recordingStore'
 
 function formatActivity(s: SessionResult): string {
+  const key = activityKey(s.activity)
+  const title = ACTIVITY_CATALOG[key]?.title
+  if (title) return title
   if (s.activity.kind === 'yoga') return `yoga · ${s.activity.pose}`
   return s.activity.kind
 }
@@ -16,6 +27,14 @@ function formatScore(s: SessionResult): string {
       return `${s.score.points} pts (${s.score.hits} hits)`
     case 'hold':
       return `${(s.score.bestHoldMs / 1000).toFixed(1)}s · ${Math.round(s.score.avgAccuracy * 100)}%`
+    case 'time':
+      return `${(s.score.ms / 1000).toFixed(1)}s${s.score.finished ? '' : ' (DNF)'}`
+    case 'workout':
+      return `${s.score.blocksDone}/${s.score.blocksTotal} blocks · ${Math.round(s.score.formScore * 100)}%`
+    case 'flow':
+      return `${s.score.posesHeld}/${s.score.posesTotal} poses · ${Math.round(s.score.avgMatch * 100)}%`
+    case 'match':
+      return `${s.score.stars}★ · ${s.score.won ? 'win' : 'loss'}`
   }
 }
 
@@ -95,24 +114,14 @@ export async function renderHistory(
   })
 }
 
-export type LeaderboardActivityFilter =
-  | 'squat'
-  | 'targets'
-  | 'dodge'
-  | 'yoga:tree'
-  | 'yoga:warrior2'
-  | 'yoga:chair'
-  | 'yoga'
+/** Leaderboard <select> values: catalog keys, plus legacy aliases. */
+export type LeaderboardActivityFilter = ActivityKey | 'squat' | 'targets' | 'dodge' | `yoga:${string}`
 
-function parseLeaderboardActivity(
-  activityKind: LeaderboardActivityFilter,
-): { kind: 'squat' } | { kind: 'targets' } | { kind: 'dodge' } | { kind: 'yoga'; pose: 'tree' | 'warrior2' | 'chair' } {
-  if (activityKind === 'yoga') return { kind: 'yoga', pose: 'warrior2' }
+function parseLeaderboardActivity(activityKind: LeaderboardActivityFilter): Activity {
+  if (isActivityKey(activityKind)) return activityFromKey(activityKind)
   if (activityKind.startsWith('yoga:')) {
-    const pose = activityKind.slice(5)
-    if (pose === 'tree' || pose === 'warrior2' || pose === 'chair') {
-      return { kind: 'yoga', pose }
-    }
+    const poseKey = `pose:${activityKind.slice(5)}`
+    if (isActivityKey(poseKey)) return activityFromKey(poseKey)
   }
   if (activityKind === 'targets' || activityKind === 'dodge' || activityKind === 'squat') {
     return { kind: activityKind }
@@ -124,13 +133,15 @@ export async function renderLeaderboard(
   container: HTMLElement,
   store: SessionStore,
   period: LeaderboardPeriod,
-  activityKind: LeaderboardActivityFilter = 'squat',
+  activityKind: LeaderboardActivityFilter = 'exercise:squat',
 ): Promise<void> {
   const sessions = await store.list({ limit: 500 })
   const activity = parseLeaderboardActivity(activityKind)
-  const rows = rankPlayers(sessions, activity, period, Date.now())
+  const key = activityKey(activity)
+  const rows = rankPlayers(sessions, key, period, Date.now())
+  const label = ACTIVITY_CATALOG[key]?.title ?? activityKind
   if (rows.length === 0) {
-    container.innerHTML = `<p class="empty-note">No ${activityKind} scores for this period yet.</p>`
+    container.innerHTML = `<p class="empty-note">No ${label} scores for this period yet.</p>`
     return
   }
   container.innerHTML = `
@@ -141,7 +152,7 @@ export async function renderLeaderboard(
         <li>
           <span class="lb-rank">#${r.rank}</span>
           <span class="lb-player">${r.playerId}</span>
-          <span class="lb-value">${Math.round(r.value)}</span>
+          <span class="lb-value">${Number.isInteger(r.value) ? r.value : r.value.toFixed(2)}</span>
           <span class="lb-sessions">${r.sessions} sessions</span>
         </li>`,
         )

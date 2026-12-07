@@ -1,5 +1,7 @@
 import './style.css'
 import {
+  ACTIVITY_CATALOG,
+  activityKey,
   asPlayerId,
   asSessionId,
   ulid,
@@ -184,8 +186,8 @@ async function refreshLists(): Promise<void> {
 }
 
 function formatActivityShort(s: { activity: SessionResult['activity'] }): string {
-  if (s.activity.kind === 'yoga') return `Yoga ${s.activity.pose}`
-  return s.activity.kind
+  const key = activityKey(s.activity)
+  return ACTIVITY_CATALOG[key]?.title ?? (s.activity.kind === 'yoga' ? `Yoga ${s.activity.pose}` : s.activity.kind)
 }
 
 function updateStatus(status: CameraStatus, detail?: string): void {
@@ -244,7 +246,7 @@ function startActivity(nowMs = performance.now()): void {
   syncHud()
 }
 
-async function persistSessionSnapshot(): Promise<void> {
+async function persistSessionSnapshot(opts?: { keepalive?: boolean }): Promise<void> {
   if (!sessionStartedAt || saving) return
   saving = true
   try {
@@ -265,8 +267,8 @@ async function persistSessionSnapshot(): Promise<void> {
       }
       saves.push(
         (async () => {
-          await store.save(record)
-          if (snapshot) {
+          await store.save(record, { keepalive: opts?.keepalive })
+          if (snapshot && !opts?.keepalive) {
             try {
               await recordings.save(record.id, snapshot)
             } catch (err) {
@@ -278,7 +280,7 @@ async function persistSessionSnapshot(): Promise<void> {
     }
     await Promise.all(saves)
     recordingBuffer.reset()
-    await refreshLists()
+    if (!opts?.keepalive) await refreshLists()
   } finally {
     saving = false
   }
@@ -864,7 +866,7 @@ async function boot(): Promise<void> {
   $('btn-reset').addEventListener('click', () => void resetActivity(true))
 
   window.addEventListener('beforeunload', () => {
-    void persistSessionSnapshot()
+    void persistSessionSnapshot({ keepalive: true })
     stopLoop()
     tracker?.close()
     stopStream(mediaStream)

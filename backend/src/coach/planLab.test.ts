@@ -28,7 +28,7 @@ describe('planIssues', () => {
     const plan = weekPlan().map((d) =>
       d.day === 'Tue' ? { ...d, activity: { kind: 'targets' as const } } : d,
     )
-    expect(planIssues(plan, squatOnly).join()).toMatch(/not unlocked yet: targets/)
+    expect(planIssues(plan, squatOnly).join()).toMatch(/not unlocked yet: game:touch-targets/)
     const played = unlockedActivities([
       session('p', NOW, { kind: 'points', points: 1, hits: 1, misses: 0 }, { kind: 'targets' }),
     ])

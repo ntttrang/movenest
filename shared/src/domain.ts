@@ -1,18 +1,87 @@
 import { z } from 'zod'
-import type { FamilyId, JobId, PlayerId, SessionId } from './ids.js'
+import {
+  EXERCISE_IDS,
+  FLOW_SESSION_IDS,
+  GAME_IDS,
+  WORKOUT_IDS,
+  YOGA_POSE_IDS,
+  type ExerciseId,
+  type FlowSessionId,
+  type GameId,
+  type WorkoutId,
+  type YogaPoseId,
+} from './catalog.js'
+import type { ActivityKey } from './catalog.js'
+import type { FamilyId, JobId, MatchId, PlayerId, SessionId } from './ids.js'
 
-export type YogaPoseId = 'tree' | 'warrior2' | 'chair'
+export type Difficulty = 'beginner' | 'intermediate' | 'advanced'
+
+/** Form-cue ids counted in SessionMetrics (extensible string union). */
+export type CueId =
+  | 'sit_lower'
+  | 'knees_out'
+  | 'chest_up'
+  | 'step_back'
+  | 'knee_over_ankle'
+  | 'arms_up'
+  | 'feet_wider'
+  | 'knees_higher'
+  | 'keep_going'
+  | 'stand_tall'
+  | 'stay_still'
+  | 'body_line'
+  | 'go_lower'
+  | 'hinge_hips'
+  | (string & {})
 
 export type Activity =
   | { kind: 'squat' }
   | { kind: 'targets' }
   | { kind: 'dodge' }
   | { kind: 'yoga'; pose: YogaPoseId }
+  | { kind: 'game'; game: GameId }
+  | { kind: 'exercise'; exercise: ExerciseId }
+  | { kind: 'workout'; workout: WorkoutId }
+  | { kind: 'flow'; session: FlowSessionId }
+  | { kind: 'party' }
 
 export type Score =
   | { kind: 'reps'; reps: number }
   | { kind: 'points'; points: number; hits: number; misses: number }
   | { kind: 'hold'; bestHoldMs: number; avgAccuracy: number }
+  | { kind: 'time'; ms: number; finished: boolean }
+  | {
+      kind: 'workout'
+      blocksDone: number
+      blocksTotal: number
+      reps: number
+      holdMs: number
+      formScore: number
+    }
+  | {
+      kind: 'flow'
+      posesHeld: number
+      posesTotal: number
+      holdMs: number
+      avgMatch: number
+      minutes: number
+    }
+  | { kind: 'match'; won: boolean; stars: number; rounds: number }
+
+export interface SessionContext {
+  mode: 'solo' | 'versus' | 'vs-ai' | 'co-op'
+  matchId?: MatchId
+  sequenceId?: string
+  difficulty?: Difficulty
+  seed?: number
+}
+
+export interface SessionMetrics {
+  reps?: Array<{ t: number; depthL?: number; tempoMs?: number }>
+  holds?: Array<{ key: ActivityKey; ms: number; avgMatch: number; swayLps: number }>
+  cues?: Partial<Record<CueId, number>>
+  fallback?: { shoulderMs: number }
+}
 
 export interface SessionResult {
   id: SessionId
@@ -22,6 +91,12 @@ export interface SessionResult {
   startedAt: string
   endedAt: string
   recordingKey?: string
+  /** Absent = v1. */
+  v?: 2
+  context?: SessionContext
+  metrics?: SessionMetrics
+  appVersion?: string
+  catalogVersion?: number
 }
 
 export interface Player {
@@ -94,13 +169,24 @@ export interface FamilyContext {
   familyId: FamilyId
 }
 
-export const YogaPoseIdSchema = z.enum(['tree', 'warrior2', 'chair'])
+export const DifficultySchema = z.enum(['beginner', 'intermediate', 'advanced'])
+
+export const YogaPoseIdSchema = z.enum(YOGA_POSE_IDS)
+export const GameIdSchema = z.enum(GAME_IDS)
+export const ExerciseIdSchema = z.enum(EXERCISE_IDS)
+export const WorkoutIdSchema = z.enum(WORKOUT_IDS)
+export const FlowSessionIdSchema = z.enum(FLOW_SESSION_IDS)
 
 export const ActivitySchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('squat') }),
   z.object({ kind: z.literal('targets') }),
   z.object({ kind: z.literal('dodge') }),
   z.object({ kind: z.literal('yoga'), pose: YogaPoseIdSchema }),
+  z.object({ kind: z.literal('game'), game: GameIdSchema }),
+  z.object({ kind: z.literal('exercise'), exercise: ExerciseIdSchema }),
+  z.object({ kind: z.literal('workout'), workout: WorkoutIdSchema }),
+  z.object({ kind: z.literal('flow'), session: FlowSessionIdSchema }),
+  z.object({ kind: z.literal('party') }),
 ])
 
 export const ScoreSchema = z.discriminatedUnion('kind', [
@@ -119,7 +205,67 @@ export const ScoreSchema = z.discriminatedUnion('kind', [
     bestHoldMs: z.number().nonnegative(),
     avgAccuracy: z.number().min(0).max(1),
   }),
+  z.object({
+    kind: z.literal('time'),
+    ms: z.number().nonnegative(),
+    finished: z.boolean(),
+  }),
+  z.object({
+    kind: z.literal('workout'),
+    blocksDone: z.number().int().nonnegative(),
+    blocksTotal: z.number().int().positive(),
+    reps: z.number().int().nonnegative(),
+    holdMs: z.number().nonnegative(),
+    formScore: z.number().min(0).max(1),
+  }),
+  z.object({
+    kind: z.literal('flow'),
+    posesHeld: z.number().int().nonnegative(),
+    posesTotal: z.number().int().positive(),
+    holdMs: z.number().nonnegative(),
+    avgMatch: z.number().min(0).max(1),
+    minutes: z.number().nonnegative(),
+  }),
+  z.object({
+    kind: z.literal('match'),
+    won: z.boolean(),
+    stars: z.number().int().nonnegative(),
+    rounds: z.number().int().positive(),
+  }),
 ])
+
+export const SessionContextSchema = z.object({
+  mode: z.enum(['solo', 'versus', 'vs-ai', 'co-op']),
+  matchId: z.string().min(1).optional(),
+  sequenceId: z.string().min(1).optional(),
+  difficulty: DifficultySchema.optional(),
+  seed: z.number().int().optional(),
+})
+
+export const SessionMetricsSchema = z.object({
+  reps: z
+    .array(
+      z.object({
+        t: z.number(),
+        depthL: z.number().optional(),
+        tempoMs: z.number().optional(),
+      }),
+    )
+    .max(60)
+    .optional(),
+  holds: z
+    .array(
+      z.object({
+        key: z.string().min(1),
+        ms: z.number().nonnegative(),
+        avgMatch: z.number().min(0).max(1),
+        swayLps: z.number().nonnegative(),
+      }),
+    )
+    .optional(),
+  cues: z.record(z.string(), z.number().nonnegative()).optional(),
+  fallback: z.object({ shoulderMs: z.number().nonnegative() }).optional(),
+})
 
 export const SessionResultSchema = z.object({
   id: z.string().min(1),
@@ -129,6 +275,11 @@ export const SessionResultSchema = z.object({
   startedAt: z.string().datetime(),
   endedAt: z.string().datetime(),
   recordingKey: z.string().min(1).optional(),
+  v: z.literal(2).optional(),
+  context: SessionContextSchema.optional(),
+  metrics: SessionMetricsSchema.optional(),
+  appVersion: z.string().min(1).optional(),
+  catalogVersion: z.number().int().nonnegative().optional(),
 })
 
 export const PlayerSchema = z.object({

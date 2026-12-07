@@ -1,10 +1,11 @@
 import {
+  SessionResultSchema,
   asPlayerId,
   asSessionId,
   type SessionResult,
   ulid,
 } from '@movenest/shared'
-import type { LegacySessionRecord, SessionStore } from './types'
+import type { LegacySessionRecord, SaveSessionOptions, SessionStore } from './types'
 
 const V2_KEY = 'movenest.sessions.v2'
 const V1_KEY = 'movenest.sessions.v1'
@@ -26,6 +27,22 @@ function migrateV1(raw: string): SessionResult[] {
   }
 }
 
+/** Accept stored v1 and v2 SessionResult shapes; drop corrupt rows. */
+function parseStoredSessions(raw: string): SessionResult[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    const sessions: SessionResult[] = []
+    for (const item of parsed) {
+      const result = SessionResultSchema.safeParse(item)
+      if (result.success) sessions.push(result.data as SessionResult)
+    }
+    return sessions
+  } catch {
+    return []
+  }
+}
+
 export class LocalSessionStore implements SessionStore {
   private readonly key: string
 
@@ -36,10 +53,7 @@ export class LocalSessionStore implements SessionStore {
   private readAll(): SessionResult[] {
     try {
       const raw = localStorage.getItem(this.key)
-      if (raw) {
-        const parsed = JSON.parse(raw) as SessionResult[]
-        return Array.isArray(parsed) ? parsed : []
-      }
+      if (raw) return parseStoredSessions(raw)
       const v1 = localStorage.getItem(V1_KEY)
       if (v1) {
         const migrated = migrateV1(v1)
@@ -57,7 +71,7 @@ export class LocalSessionStore implements SessionStore {
     localStorage.setItem(this.key, JSON.stringify(sessions))
   }
 
-  async save(session: SessionResult): Promise<void> {
+  async save(session: SessionResult, _opts?: SaveSessionOptions): Promise<void> {
     const sessions = this.readAll().filter((s) => s.id !== session.id)
     sessions.push(session)
     this.writeAll(sessions)
@@ -89,7 +103,7 @@ export class LocalSessionStore implements SessionStore {
 export class MemorySessionStore implements SessionStore {
   private sessions = new Map<string, SessionResult>()
 
-  async save(session: SessionResult): Promise<void> {
+  async save(session: SessionResult, _opts?: SaveSessionOptions): Promise<void> {
     this.sessions.set(session.id, session)
   }
 

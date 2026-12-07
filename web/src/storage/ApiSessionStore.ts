@@ -2,7 +2,7 @@ import {
   SessionResultSchema,
   type SessionResult,
 } from '@movenest/shared'
-import type { SessionStore } from './types'
+import type { SaveSessionOptions, SessionStore } from './types'
 
 export type TokenProvider = () => Promise<string | null>
 
@@ -25,11 +25,12 @@ export class ApiSessionStore implements SessionStore {
     }
   }
 
-  async save(session: SessionResult): Promise<void> {
+  async save(session: SessionResult, opts?: SaveSessionOptions): Promise<void> {
     const res = await fetch(`${this.baseUrl}/sessions`, {
       method: 'POST',
       headers: await this.headers(),
       body: JSON.stringify(session),
+      keepalive: opts?.keepalive === true,
     })
     if (!res.ok) {
       throw new Error(`Save session failed: ${res.status} ${await res.text()}`)

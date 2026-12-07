@@ -56,7 +56,7 @@ describe('history + leaderboard UI', () => {
     expect(history.textContent).toMatch(/12 reps/)
 
     const board = document.createElement('div')
-    await renderLeaderboard(board, store, 'all', 'squat')
+    await renderLeaderboard(board, store, 'all', 'exercise:squat')
     expect(board.textContent).toMatch(/player-2/)
     expect(board.textContent).toMatch(/#1/)
     expect(board.textContent).toMatch(/12/)
