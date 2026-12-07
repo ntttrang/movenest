@@ -19,6 +19,15 @@ import {
 } from './lib/openai-review/agent.mjs'
 import { filterFindings } from './lib/openai-review/self-check.mjs'
 import { shouldExcludePath, buildDiffMap } from './openai-pr-review.mjs'
+import {
+  mapPatchRightLines,
+  buildFileLineMaps,
+  anchorFinding,
+  findingFingerprint,
+  partitionFindingsForPublish,
+  extractFingerprintsFromText,
+} from './lib/openai-review/diff-map.mjs'
+import { renderInlineComment, renderSummaryComment } from './lib/openai-review/render.mjs'
 
 describe('path sandbox', () => {
   /** @type {string} */
@@ -258,6 +267,83 @@ describe('agent loop with mocked OpenAI client', () => {
     assert.ok(result.stepsUsed >= 2)
     assert.match(result.draftText, /env leak|Found a leak/)
     assert.ok(tools.evidence.some((e) => e.tool === 'read_file'))
+  })
+
+  it('maps unified diff RIGHT lines and falls back outside the hunk', () => {
+    const patch = [
+      '@@ -10,4 +10,5 @@',
+      ' context',
+      '-old',
+      '+newA',
+      '+newB',
+      ' trail',
+    ].join('\n')
+    // Starting at new line 10: context(10), -old (no new), +newA(11), +newB(12), trail(13)
+    const { lines } = mapPatchRightLines(patch)
+    assert.equal(lines.has(10), true) // context
+    assert.equal(lines.has(11), true) // newA
+    assert.equal(lines.has(12), true) // newB
+    assert.equal(lines.has(13), true) // trail
+    // Pure deletions don't create unique "added-only" constraint — context+additions are valid RIGHT anchors
+    const maps = buildFileLineMaps([{ filename: 'src/a.ts', patch }])
+    assert.equal(anchorFinding({ file: 'src/a.ts', line: 11 }, maps).ok, true)
+    assert.equal(anchorFinding({ file: 'src/a.ts', line: 99 }, maps).ok, false)
+    assert.equal(anchorFinding({ file: 'missing.ts', line: 1 }, maps).ok, false)
+
+    const finding = {
+      severity: 'high',
+      confidence: 'high',
+      file: 'src/a.ts',
+      line: 11,
+      title: 'bad',
+    }
+    const fp = findingFingerprint(finding)
+    const already = new Set([fp])
+    const part = partitionFindingsForPublish(
+      [
+        finding,
+        { ...finding, line: 99, title: 'outside' },
+        { ...finding, title: 'again' },
+      ],
+      maps,
+      already,
+    )
+    assert.equal(part.skippedDupes.length, 1)
+    assert.equal(part.inline.length, 1) // retitled finding is new fingerprint
+    assert.equal(part.outside.length, 1)
+    assert.match(part.outside[0].reason, /not in diff|line not/i)
+
+    // Without already-posted, line 11 is inline
+    const part2 = partitionFindingsForPublish([finding], maps, new Set())
+    assert.equal(part2.inline.length, 1)
+    assert.equal(part2.inline[0].anchor.side, 'RIGHT')
+
+    const inlineBody = renderInlineComment({
+      finding: { ...finding, why: 'because', suggestion: 'fixed()' },
+      fingerprint: fp,
+    })
+    assert.match(inlineBody, /```suggestion/)
+    assert.ok(extractFingerprintsFromText(inlineBody).has(fp))
+
+    const summary = renderSummaryComment({
+      model: 'gpt-test',
+      headSha: 'abc1234',
+      summary: 'Looks fine',
+      walkthrough: [{ path: 'src/a.ts', description: 'tweaks' }],
+      sequenceNote: 'n/a',
+      planConformance: 'ok',
+      findings: [finding],
+      outsideFindings: part.outside,
+      stepsUsed: 2,
+      toolCalls: 1,
+      totalTokens: 10,
+      estimatedCostUsd: 0.01,
+      stoppedReason: 'completed',
+      inlinePosted: 1,
+    })
+    assert.match(summary, /Walkthrough/)
+    assert.match(summary, /Outside diff range/)
+    assert.match(summary, /Actionable findings/)
   })
 
   it('stops when maxSteps would be exceeded and still publishes draft', async () => {

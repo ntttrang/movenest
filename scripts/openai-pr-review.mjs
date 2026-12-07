@@ -2,21 +2,8 @@
 /**
  * Agentic OpenAI PR reviewer for MoveNest.
  *
- * Loads the PR head (read-only workspace), runs a Responses API tool loop
- * (read_file / grep / list_dir / get_diff / read_doc), then a structured
- * self-check pass, and upserts one PR comment.
- *
- * Env:
- *   OPENAI_API_KEY (required to run; missing → green skip)
- *   GITHUB_TOKEN, GITHUB_REPOSITORY, PR_NUMBER
- *   OPENAI_REVIEW_MODEL (default gpt-6.1-terra)
- *   OPENAI_REVIEW_MAX_STEPS (default 8)
- *   OPENAI_REVIEW_MAX_MINUTES (default 8)
- *   OPENAI_REVIEW_MAX_TOKENS (default 200000)
- *   OPENAI_REVIEW_MIN_CONFIDENCE (default medium)
- *   OPENAI_REVIEW_REASONING (default medium)
- *   REPO_ROOT (default: parent of scripts/)
- *   MAX_DIFF_CHARS, EXPECTED_HEAD_SHA, GITHUB_API_URL
+ * Tool loop → self-check → CodeRabbit-style summary comment + COMMENT review
+ * with inline notes on changed lines.
  */
 import { dirname, join, extname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -24,8 +11,9 @@ import { createOpenAIClient } from './lib/openai-review/client.mjs'
 import { createToolRunner } from './lib/openai-review/tools.mjs'
 import { runAgentLoop } from './lib/openai-review/agent.mjs'
 import { runSelfCheck } from './lib/openai-review/self-check.mjs'
-import { renderReviewComment, COMMENT_MARKER } from './lib/openai-review/render.mjs'
+import { COMMENT_MARKER } from './lib/openai-review/render.mjs'
 import { estimateCostUsd } from './lib/openai-review/pricing.mjs'
+import { publishReviewArtifacts } from './lib/openai-review/publish.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_ROOT = join(__dirname, '..')
@@ -85,7 +73,7 @@ export function shouldExcludePath(path) {
   return IMAGE_EXTS.has(extname(path).toLowerCase())
 }
 
-async function gh(pathname, { method = 'GET', body, token, apiUrl } = {}) {
+export async function gh(pathname, { method = 'GET', body, token, apiUrl } = {}) {
   const res = await fetch(`${apiUrl}${pathname}`, {
     method,
     headers: {
@@ -105,7 +93,12 @@ async function gh(pathname, { method = 'GET', body, token, apiUrl } = {}) {
     data = text
   }
   if (!res.ok) {
-    fail(`GitHub API ${method} ${pathname} failed (${res.status}): ${JSON.stringify(data)}`)
+    const err = new Error(
+      `GitHub API ${method} ${pathname} failed (${res.status}): ${JSON.stringify(data)}`,
+    )
+    err.status = res.status
+    err.data = data
+    throw err
   }
   return data
 }
@@ -150,8 +143,7 @@ export function buildDiffMap(files, maxChars) {
     }
     if (used + file.patch.length > maxChars) {
       truncated = true
-      skipped.push(`${path} (diff budget; tool get_diff may still see stored patch if under per-file cap)`)
-      // Still keep individual patches up to a per-file soft cap for get_diff
+      skipped.push(`${path} (diff budget; per-file patch may still be kept)`)
       if (file.patch.length <= 40_000) patches.set(path, file.patch)
       continue
     }
@@ -160,74 +152,6 @@ export function buildDiffMap(files, maxChars) {
   }
 
   return { patches, skipped, truncated, used, summary: summaryLines.join('\n') }
-}
-
-function isBotComment(comment) {
-  const login = comment?.user?.login || ''
-  return Boolean(comment?.user?.type === 'Bot' || login.endsWith('[bot]'))
-}
-
-async function listIssueComments({ owner, repo, issueNumber, token, apiUrl }) {
-  const comments = []
-  let page = 1
-  for (;;) {
-    const data = await gh(
-      `/repos/${owner}/${repo}/issues/${issueNumber}/comments?per_page=100&page=${page}`,
-      { token, apiUrl },
-    )
-    if (!Array.isArray(data) || data.length === 0) break
-    comments.push(...data)
-    if (data.length < 100) break
-    page += 1
-  }
-  return comments
-}
-
-export async function upsertComment({ owner, repo, issueNumber, body, token, apiUrl }) {
-  const comments = await listIssueComments({
-    owner,
-    repo,
-    issueNumber,
-    token,
-    apiUrl,
-  })
-  const botMarkers = comments
-    .filter(
-      (c) =>
-        typeof c.body === 'string' &&
-        c.body.includes(COMMENT_MARKER) &&
-        isBotComment(c),
-    )
-    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
-
-  const [primary, ...dupes] = botMarkers
-  for (const dupe of dupes) {
-    await gh(`/repos/${owner}/${repo}/issues/comments/${dupe.id}`, {
-      method: 'DELETE',
-      token,
-      apiUrl,
-    })
-    notice(`Deleted duplicate OpenAI review comment #${dupe.id}`)
-  }
-
-  if (primary) {
-    await gh(`/repos/${owner}/${repo}/issues/comments/${primary.id}`, {
-      method: 'PATCH',
-      token,
-      apiUrl,
-      body: { body },
-    })
-    notice(`Updated existing OpenAI review comment #${primary.id}`)
-    return
-  }
-
-  await gh(`/repos/${owner}/${repo}/issues/${issueNumber}/comments`, {
-    method: 'POST',
-    token,
-    apiUrl,
-    body: { body },
-  })
-  notice('Posted new OpenAI review comment')
 }
 
 /**
@@ -266,6 +190,7 @@ export async function runReview(opts) {
     'END_UNTRUSTED_PR_CONTENT',
     '',
     'Use tools to inspect files and docs/ROADMAP-PARITY.md before reporting findings.',
+    'When citing a finding, prefer a line number that appears on the RIGHT side of the file diff.',
   ].join('\n')
 
   const agent = await runAgentLoop({
@@ -285,6 +210,7 @@ export async function runReview(opts) {
     draftText: agent.draftText,
     evidence: agent.evidence,
     stoppedReason: agent.stoppedReason,
+    changedFiles: files.map((f) => f.filename),
     minConfidence,
     reasoningEffort,
   })
@@ -299,29 +225,23 @@ export async function runReview(opts) {
     output_tokens: outputTokens || Math.round(totalTokens * 0.3),
   })
 
-  const body = renderReviewComment({
-    model,
-    headSha: pr.head?.sha,
-    summary: checked.summary,
-    findings: checked.findings,
-    planConformance: checked.planConformance,
-    stoppedReason: agent.stoppedReason,
-    stoppedNote: checked.stoppedNote,
-    stepsUsed: agent.stepsUsed,
-    toolCalls: agent.toolCalls,
-    inputTokens: inputTokens || undefined,
-    outputTokens: outputTokens || undefined,
-    totalTokens,
-    estimatedCostUsd,
-    truncatedDiff: truncated,
-  })
-
   return {
-    body,
     agent,
     checked,
     truncated,
     estimatedCostUsd,
+    meta: {
+      model,
+      headSha: pr.head?.sha,
+      stoppedReason: agent.stoppedReason,
+      stepsUsed: agent.stepsUsed,
+      toolCalls: agent.toolCalls,
+      inputTokens: inputTokens || undefined,
+      outputTokens: outputTokens || undefined,
+      totalTokens,
+      estimatedCostUsd,
+      truncatedDiff: truncated,
+    },
   }
 }
 
@@ -343,16 +263,27 @@ async function main() {
 
   const root = process.env.REPO_ROOT || DEFAULT_ROOT
   const model = process.env.OPENAI_REVIEW_MODEL?.trim() || DEFAULT_MODEL
-  const maxDiffChars = Number(process.env.MAX_DIFF_CHARS || DEFAULT_MAX_DIFF_CHARS) || DEFAULT_MAX_DIFF_CHARS
+  const maxDiffChars =
+    Number(process.env.MAX_DIFF_CHARS || DEFAULT_MAX_DIFF_CHARS) ||
+    DEFAULT_MAX_DIFF_CHARS
   const maxSteps = Number(process.env.OPENAI_REVIEW_MAX_STEPS || 8) || 8
   const maxMinutes = Number(process.env.OPENAI_REVIEW_MAX_MINUTES || 8) || 8
   const maxWallMs = maxMinutes * 60 * 1000
-  const maxTotalTokens = Number(process.env.OPENAI_REVIEW_MAX_TOKENS || 200_000) || 200_000
-  const minConfidence = process.env.OPENAI_REVIEW_MIN_CONFIDENCE?.trim() || 'medium'
-  const reasoningEffort = process.env.OPENAI_REVIEW_REASONING?.trim() || 'medium'
-  const apiUrl = (process.env.GITHUB_API_URL || 'https://api.github.com').replace(/\/$/, '')
+  const maxTotalTokens =
+    Number(process.env.OPENAI_REVIEW_MAX_TOKENS || 200_000) || 200_000
+  const minConfidence =
+    process.env.OPENAI_REVIEW_MIN_CONFIDENCE?.trim() || 'medium'
+  const reasoningEffort =
+    process.env.OPENAI_REVIEW_REASONING?.trim() || 'medium'
+  const apiUrl = (process.env.GITHUB_API_URL || 'https://api.github.com').replace(
+    /\/$/,
+    '',
+  )
 
-  const pr = await gh(`/repos/${owner}/${repo}/pulls/${prNumber}`, { token, apiUrl })
+  const callGh = (pathname, init = {}) =>
+    gh(pathname, { ...init, token, apiUrl })
+
+  const pr = await callGh(`/repos/${owner}/${repo}/pulls/${prNumber}`)
   pr.number = prNumber
 
   if (pr.state !== 'open') {
@@ -397,7 +328,7 @@ async function main() {
     reasoningEffort,
   })
 
-  const fresh = await gh(`/repos/${owner}/${repo}/pulls/${prNumber}`, { token, apiUrl })
+  const fresh = await callGh(`/repos/${owner}/${repo}/pulls/${prNumber}`)
   if (fresh.head?.sha && reviewedHeadSha && fresh.head.sha !== reviewedHeadSha) {
     notice(
       `PR head changed during review (${reviewedHeadSha.slice(0, 7)} → ${fresh.head.sha.slice(0, 7)}); skipping publish.`,
@@ -409,15 +340,20 @@ async function main() {
     return
   }
 
-  await upsertComment({
+  await publishReviewArtifacts({
+    gh: callGh,
     owner,
     repo,
-    issueNumber: prNumber,
-    body: result.body,
-    token,
-    apiUrl,
+    pullNumber: prNumber,
+    commitId: reviewedHeadSha,
+    files,
+    checked: result.checked,
+    meta: result.meta,
+    notice,
   })
 }
+
+export { COMMENT_MARKER }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((err) => fail(err?.stack || String(err)))

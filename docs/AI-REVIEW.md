@@ -52,7 +52,12 @@ The workflow uses `CODERABBIT_TRIGGER_TOKEN` when set, otherwise falls back to `
 
 ## OpenAI PR reviewer (agentic)
 
-A GitHub Actions workflow checks out the **PR head** (read-only, `persist-credentials: false`) and runs an **agentic** OpenAI **Responses API** loop with sandboxed read-only tools, then a structured **self-check** pass. It upserts **one** PR conversation comment (`<!-- openai-ai-review -->`) per PR. Inline review comments are not posted.
+A GitHub Actions workflow checks out the **PR head** (read-only, `persist-credentials: false`) and runs an **agentic** OpenAI **Responses API** loop with sandboxed read-only tools, then a structured **self-check** pass. It publishes like CodeRabbit:
+
+1. **Top-level summary comment** (`<!-- openai-ai-review -->`) — updated in place each run (walkthrough table, sequence note, plan conformance, severity counts, outside-diff findings, footer).
+2. **Pull request review** (`POST .../pulls/{n}/reviews`, `event: COMMENT` only — never APPROVE / REQUEST_CHANGES) with **inline** comments on RIGHT-side diff lines (`path` + `line`, optional `start_line`). Each inline note includes a severity badge, explanation, optional `suggestion` block, and a hidden fingerprint marker.
+
+Findings whose lines are not in the diff (or that GitHub rejects) go under **Outside diff range** in the summary instead of failing the job. On new pushes, fingerprints skip already-posted findings; duplicate summary comments are marked superseded. Owner can reply on an inline thread with `/ai-review` to re-run (OWNER only).
 
 ### How the agent loop works
 
@@ -64,10 +69,58 @@ A GitHub Actions workflow checks out the **PR head** (read-only, `persist-creden
    - `read_doc(section)` — sections of `docs/ROADMAP-PARITY.md`
 2. Paths outside the repo, `.git`, `node_modules`, `.env` / secrets-like names are rejected. There are **no** network or write tools; the reviewer **never executes** PR code (no shell, no `node` of repo entrypoints).
 3. Loop stops at `OPENAI_REVIEW_MAX_STEPS` (default **8**), wall-clock (`OPENAI_REVIEW_MAX_MINUTES`, default **8**), or token budget (`OPENAI_REVIEW_MAX_TOKENS`, default **200000**). On budget exhaustion it asks for a draft from verified evidence so far.
-4. **Self-check.** A second Responses call (same model) gets the draft + evidence, returns **JSON** findings (schema), drops low-confidence / unverified items, merges duplicates, and assigns severity + confidence. Only findings with confidence ≥ `OPENAI_REVIEW_MIN_CONFIDENCE` (default **medium**) are published.
-5. Comment footer includes model, steps, tool-call count, tokens, and estimated cost. `store: false` on all API calls.
+4. **Self-check.** A second Responses call (same model) gets the draft + evidence, returns **JSON** (summary, walkthrough, findings with optional suggestion / start_line), drops low-confidence items, and filters to confidence ≥ `OPENAI_REVIEW_MIN_CONFIDENCE` (default **medium**).
+5. **Publish.** Upsert summary + post COMMENT review with validated inline anchors. Footer: model, steps, tool calls, tokens, cost. `store: false` on all API calls.
 
 The workflow loads the **runner script from the default branch** when present (so a PR cannot rewrite the process holding `OPENAI_API_KEY`), while tools read the checked-out PR head via `REPO_ROOT`.
+
+### Sample output (shape)
+
+**Summary comment (abbreviated):**
+
+```markdown
+<!-- openai-ai-review -->
+## OpenAI PR review
+
+Short PR summary…
+
+### Walkthrough
+| File | Description |
+| --- | --- |
+| `web/src/engine/body.ts` | Identity lock tweak |
+
+### Sequence / flow
+Camera → landmarks → body identity → activity.
+
+### Plan conformance
+Aligns with Decision 14 (self-host MediaPipe)…
+
+### Actionable findings
+**2** total — critical 0, high 1, medium 1, low 0
+Inline comments posted this run: **1**
+
+### Outside diff range
+1. **[medium]** `README.md:12` — …
+   - _Not inlined:_ line not in diff hunk (RIGHT)
+
+---
+**Model:** `gpt-6.1-terra` · **Head:** `abc1234`
+**Steps:** 5 · **Tool calls:** 7
+**Tokens:** in 42000 / out 3500 / total 45500 · **Est. cost:** ≈$0.06
+```
+
+**Inline review comment (abbreviated):**
+
+```markdown
+<!-- openai-finding:ofp_deadbeef -->
+**🟠 high** — Null deref on empty landmarks
+
+Why it matters…
+```suggestion
+if (!landmarks?.length) return null
+```
+_Confidence: high_
+```
 
 ### Why not `openai/codex-action`
 
@@ -119,14 +172,14 @@ Lockfiles, vendored MediaPipe/WASM, fixture JSON, `dist` / `cdk.out` / coverage,
 ### Triggers
 
 - Non-draft PRs to `main`: `opened`, `reopened`, `synchronize`, `ready_for_review` (same-repo only; **forks skipped**; never `pull_request_target`).
-- Manual re-run: PR comment **`/ai-review`** from the repo **OWNER**.
+- Manual re-run: PR comment **`/ai-review`** from the repo **OWNER**, or the same phrase on an **inline review thread** reply (`pull_request_review_comment`, OWNER only).
 - Actions UI: **OpenAI PR review** → **Run workflow** with a PR number.
 
 Permissions: `contents: read`, `pull-requests: write`. Concurrency per PR with `cancel-in-progress`. Job timeout **10 minutes**.
 
 ### Tests
 
-`npm run test:openai-review` (`node:test`) covers path sandboxing, tool caps, and a mocked agent loop (no network). Wired into root `npm test` / CI.
+`npm run test:openai-review` (`node:test`) covers path sandboxing, tool caps, diff-line anchoring / fallback, fingerprints, and a mocked agent loop (no network). Wired into root `npm test` / CI.
 
 ### Disable the OpenAI reviewer
 

@@ -8,6 +8,9 @@ on:
     branches: [main]
   issue_comment:
     types: [created]
+  # Owner can reply on an inline review thread with /ai-review to re-run.
+  pull_request_review_comment:
+    types: [created]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -16,7 +19,7 @@ on:
         type: string
 
 concurrency:
-  group: openai-pr-review-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number || github.run_id }}
+  group: openai-pr-review-${{ github.event.pull_request.number || github.event.issue.number || github.event.pull_request_review_comment.pull_request.number || inputs.pr_number || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -33,6 +36,11 @@ jobs:
        github.event.issue.pull_request != null &&
        contains(github.event.comment.body, '/ai-review') &&
        github.event.comment.author_association == 'OWNER') ||
+      (github.event_name == 'pull_request_review_comment' &&
+       contains(github.event.comment.body, '/ai-review') &&
+       github.event.comment.author_association == 'OWNER' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.draft == false) ||
       (github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -56,15 +64,26 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_FROM_PULL: ${{ github.event.pull_request.number }}
           PR_FROM_ISSUE: ${{ github.event.issue.number }}
+          PR_FROM_REVIEW_COMMENT: ${{ github.event.pull_request.number }}
           PR_FROM_INPUT: ${{ inputs.pr_number }}
           HEAD_FROM_PULL: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           case "$EVENT_NAME" in
-            pull_request)
-              echo "number=${PR_FROM_PULL}" >> "$GITHUB_OUTPUT"
-              echo "head_sha=${HEAD_FROM_PULL}" >> "$GITHUB_OUTPUT"
+            pull_request|pull_request_review_comment)
+              if [ "$EVENT_NAME" = "pull_request_review_comment" ]; then
+                NUMBER="${PR_FROM_REVIEW_COMMENT}"
+              else
+                NUMBER="${PR_FROM_PULL}"
+              fi
+              echo "number=${NUMBER}" >> "$GITHUB_OUTPUT"
+              if [ -n "${HEAD_FROM_PULL}" ]; then
+                echo "head_sha=${HEAD_FROM_PULL}" >> "$GITHUB_OUTPUT"
+              else
+                HEAD_SHA="$(gh api "repos/${REPO}/pulls/${NUMBER}" --jq .head.sha)"
+                echo "head_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+              fi
               ;;
             issue_comment|workflow_dispatch)
               if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
