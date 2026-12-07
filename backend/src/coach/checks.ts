@@ -1,4 +1,11 @@
-import type { CoachReportSchema, SessionResult, WeeklyPlanDay } from '@movenest/shared'
+import {
+  ACTIVITY_CATALOG,
+  activityKey,
+  type ActivityKey,
+  type CoachReportSchema,
+  type SessionResult,
+  type WeeklyPlanDay,
+} from '@movenest/shared'
 import type { z } from 'zod'
 
 export const WEEK_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
@@ -9,7 +16,9 @@ const MEDICAL_TERMS =
   /\b(diagnos\w*|disease\w*|disorder\w*|syndrome\w*|prescri\w*|medication\w*|medicine\w*|injur\w*|physiotherap\w*|therap\w*|arthritis|tendinitis|scoliosis|obes\w*)\b/gi
 
 type ReportShape = z.output<typeof CoachReportSchema>
-type ActivityKind = WeeklyPlanDay['activity']['kind']
+
+/** Rest plus catalog activity keys a player may be planned for. */
+export type UnlockToken = ActivityKey | 'rest'
 
 export function medicalTerms(value: unknown): string[] {
   const matches = JSON.stringify(value).match(MEDICAL_TERMS) ?? []
@@ -46,13 +55,34 @@ export function reportIssues(report: ReportShape, seenSessionIds: ReadonlySet<st
   return issues
 }
 
-/** Activity kinds a player may be planned for: squats (the base game), rest, and anything played. */
-export function unlockedActivities(history: SessionResult[]): Set<ActivityKind> {
-  return new Set<ActivityKind>(['squat', 'rest', ...history.map((s) => s.activity.kind)])
+function planActivityToken(activity: WeeklyPlanDay['activity']): UnlockToken {
+  if (activity.kind === 'rest') return 'rest'
+  return activityKey(activity)
+}
+
+/**
+ * Unlocked plan tokens: base squat + rest, every played activity key, and
+ * beginner catalog entries in any family the player has already touched.
+ */
+export function unlockedActivities(history: SessionResult[]): Set<UnlockToken> {
+  const unlocked = new Set<UnlockToken>(['exercise:squat', 'rest'])
+  const playedFamilies = new Set<(typeof ACTIVITY_CATALOG)[ActivityKey]['family']>()
+  for (const s of history) {
+    const key = activityKey(s.activity)
+    unlocked.add(key)
+    const entry = ACTIVITY_CATALOG[key]
+    if (entry) playedFamilies.add(entry.family)
+  }
+  for (const entry of Object.values(ACTIVITY_CATALOG)) {
+    if (playedFamilies.has(entry.family) && entry.level === 'beginner') {
+      unlocked.add(entry.key)
+    }
+  }
+  return unlocked
 }
 
 /** Plan Lab's deterministic gate, run before the evaluator sees a candidate. */
-export function planIssues(plan: WeeklyPlanDay[], unlocked: ReadonlySet<ActivityKind>): string[] {
+export function planIssues(plan: WeeklyPlanDay[], unlocked: ReadonlySet<UnlockToken>): string[] {
   const issues = weekIssues(plan)
   const minutes = plan.reduce((sum, d) => sum + d.minutes, 0)
   if (minutes < WEEKLY_MINUTES_BAND.min || minutes > WEEKLY_MINUTES_BAND.max) {
@@ -60,7 +90,9 @@ export function planIssues(plan: WeeklyPlanDay[], unlocked: ReadonlySet<Activity
       `total minutes ${minutes} outside ${WEEKLY_MINUTES_BAND.min}-${WEEKLY_MINUTES_BAND.max}`,
     )
   }
-  const locked = [...new Set(plan.map((d) => d.activity.kind))].filter((k) => !unlocked.has(k))
+  const locked = [...new Set(plan.map((d) => planActivityToken(d.activity)))].filter(
+    (k) => !unlocked.has(k),
+  )
   if (locked.length) issues.push(`activities not unlocked yet: ${locked.join(', ')}`)
   return issues
 }

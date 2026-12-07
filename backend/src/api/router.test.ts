@@ -269,4 +269,18 @@ describe('GET /leaderboard', () => {
     const { call } = setup()
     expect((await call('GET /leaderboard', { query: { activity: 'yoga' } })).status).toBe(400)
   })
+
+  it('accepts a catalog activity key', async () => {
+    const { call, addPlayer } = setup()
+    const mom = await addPlayer('Mom')
+    await call('POST /sessions', {
+      body: session(mom, NOW - 60_000, { kind: 'reps', reps: 4 }),
+    })
+    const res = await call('GET /leaderboard', {
+      query: { activity: 'exercise:squat', period: 'week' },
+    })
+    expect(res.status).toBe(200)
+    expect(res.body.activityKey).toBe('exercise:squat')
+    expect(res.body.entries[0]).toMatchObject({ name: 'Mom', value: 4 })
+  })
 })

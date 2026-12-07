@@ -1,4 +1,4 @@
-import type { Score, YogaPoseId } from '@movenest/shared'
+import type { Score } from '@movenest/shared'
 import {
   accuracyColor,
   drawHoldRing,
@@ -9,6 +9,9 @@ import { isStill, motionEnergy } from '../engine/motion'
 import { angleDegrees, type LandmarkLike } from '../logic/angles'
 import { PLAYER_COLORS } from '../pose/drawSkeleton'
 import type { ActivityModule } from './types'
+
+/** Poses implemented in Phase 1; catalog YogaPoseId grows ahead of playable defs. */
+export type PlayableYogaPoseId = 'tree' | 'warrior2' | 'chair'
 
 /** Joint triple: landmark indices a-b-c with target interior angle at b. */
 export interface JointTarget {
@@ -21,7 +24,7 @@ export interface JointTarget {
 }
 
 export interface YogaPoseDef {
-  id: YogaPoseId
+  id: PlayableYogaPoseId
   label: string
   /** Primary (e.g. left-standing) joint set. */
   joints: JointTarget[]
@@ -30,7 +33,7 @@ export interface YogaPoseDef {
 }
 
 // Landmark indices: L/R shoulder 11/12, elbow 13/14, wrist 15/16, hip 23/24, knee 25/26, ankle 27/28
-export const YOGA_POSES: Record<YogaPoseId, YogaPoseDef> = {
+export const YOGA_POSES: Record<PlayableYogaPoseId, YogaPoseDef> = {
   tree: {
     id: 'tree',
     label: 'Tree',
@@ -151,7 +154,7 @@ export interface YogaPlayerState {
 }
 
 export interface YogaActivityState {
-  poseId: YogaPoseId
+  poseId: PlayableYogaPoseId
   players: YogaPlayerState[]
   lastTs: number | null
 }
@@ -172,7 +175,7 @@ function emptyPlayer(def: YogaPoseDef): YogaPlayerState {
   }
 }
 
-export function createYogaActivity(poseId: YogaPoseId): ActivityModule<YogaActivityState> {
+export function createYogaActivity(poseId: PlayableYogaPoseId): ActivityModule<YogaActivityState> {
   const def = YOGA_POSES[poseId]
   return {
     id: `yoga-${poseId}`,

@@ -1,4 +1,10 @@
-import type { CoachReport, PlanLabResult, PlanStrategy } from '@movenest/shared'
+import {
+  ACTIVITY_CATALOG,
+  activityKey,
+  type CoachReport,
+  type PlanLabResult,
+  type PlanStrategy,
+} from '@movenest/shared'
 
 function escapeHtml(s: string): string {
   return s
@@ -10,6 +16,8 @@ function escapeHtml(s: string): string {
 
 function activityLabel(day: CoachReport['weeklyPlan'][number]): string {
   if (day.activity.kind === 'rest') return 'Rest'
+  const title = ACTIVITY_CATALOG[activityKey(day.activity)]?.title
+  if (title) return title
   if (day.activity.kind === 'yoga') return `yoga · ${day.activity.pose}`
   return day.activity.kind
 }

@@ -1,7 +1,12 @@
 import type { CameraStatus } from '../camera/webcam'
 import type { ActivityHud } from '../activities/types'
 import { ACTIVITY_OPTIONS, type ActivityChoice } from '../activities/registry'
-import type { Player } from '@movenest/shared'
+import {
+  ACTIVITY_CATALOG,
+  ACTIVITY_KEYS,
+  type ActivityKey,
+  type Player,
+} from '@movenest/shared'
 
 function statusMessage(status: CameraStatus, detail?: string): string {
   switch (status) {
@@ -40,13 +45,22 @@ export function parseActivityChoice(value: string): ActivityChoice {
   return { id: 'squat' }
 }
 
-export type LeaderboardActivityValue =
-  | 'squat'
-  | 'targets'
-  | 'dodge'
-  | 'yoga:tree'
-  | 'yoga:warrior2'
-  | 'yoga:chair'
+export type LeaderboardActivityValue = ActivityKey
+
+/** Currently playable activities + every yoga pose (catalog-driven picker). */
+const PLAYABLE_LEADERBOARD_KEYS: ActivityKey[] = [
+  'exercise:squat',
+  'game:touch-targets',
+  'game:duck-jump',
+  ...ACTIVITY_KEYS.filter((k) => k.startsWith('pose:')),
+]
+
+function leaderboardActivityOptions(): string {
+  return PLAYABLE_LEADERBOARD_KEYS.map((key) => {
+    const title = ACTIVITY_CATALOG[key]?.title ?? key
+    return `<option value="${key}">${title}</option>`
+  }).join('')
+}
 
 export function mountShell(root: HTMLElement): void {
   root.innerHTML = `
@@ -142,12 +156,7 @@ export function mountShell(root: HTMLElement): void {
                 <option value="all">All time</option>
               </select>
               <select id="lb-activity" aria-label="Leaderboard activity">
-                <option value="squat">Squats</option>
-                <option value="targets">Targets</option>
-                <option value="dodge">Dodge</option>
-                <option value="yoga:tree">Yoga · Tree</option>
-                <option value="yoga:warrior2">Yoga · Warrior II</option>
-                <option value="yoga:chair">Yoga · Chair</option>
+                ${leaderboardActivityOptions()}
               </select>
             </div>
           </div>

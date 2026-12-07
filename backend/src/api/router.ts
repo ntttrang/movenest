@@ -5,11 +5,17 @@ import {
   CreatePlayerBodySchema,
   CreateSessionBodySchema,
   MAX_RECORDING_BYTES,
+  activityFromKey,
+  activityKey,
   asFamilyId,
   asJobId,
+  asMatchId,
   asPlayerId,
   asSessionId,
+  isActivityKey,
   ulid,
+  type Activity,
+  type ActivityKey,
   type FamilyId,
   type Player,
   type SessionResult,
@@ -71,10 +77,23 @@ const ListSessionsQuerySchema = z.object({
 })
 
 const LeaderboardQuerySchema = z.object({
-  activity: z.enum(['squat', 'targets', 'dodge', 'yoga']).default('squat'),
+  /** Catalog ActivityKey (e.g. exercise:squat) or legacy kind (squat/targets/dodge/yoga). */
+  activity: z.string().min(1).default('squat'),
   pose: z.string().optional(),
   period: z.enum(['week', 'all']).default('week'),
 })
+
+/** Resolve legacy kind+pose or a catalog ActivityKey into an Activity for ranking. */
+function resolveLeaderboardActivity(q: {
+  activity: string
+  pose?: string
+}): Activity {
+  if (isActivityKey(q.activity)) return activityFromKey(q.activity)
+  if (q.activity === 'yoga') {
+    return parseWith(ActivitySchema, { kind: 'yoga', pose: q.pose })
+  }
+  return parseWith(ActivitySchema, { kind: q.activity })
+}
 
 const handlers: Record<FamilyRouteKey, FamilyHandler> = {
   'GET /players': async ({ familyId }, deps) =>
@@ -109,6 +128,24 @@ const handlers: Record<FamilyRouteKey, FamilyHandler> = {
       ...input,
       id: asSessionId(input.id),
       playerId: asPlayerId(input.playerId),
+      context: input.context
+        ? {
+            ...input.context,
+            matchId:
+              input.context.matchId === undefined
+                ? undefined
+                : asMatchId(input.context.matchId),
+          }
+        : undefined,
+      metrics: input.metrics
+        ? {
+            ...input.metrics,
+            holds: input.metrics.holds?.map((h) => ({
+              ...h,
+              key: h.key as ActivityKey,
+            })),
+          }
+        : undefined,
     }
     const saved = await deps.repo.saveSession(familyId, session)
     if (saved.created) deps.metrics?.sessionsSaved?.(1)
@@ -146,7 +183,8 @@ const handlers: Record<FamilyRouteKey, FamilyHandler> = {
 
   'GET /leaderboard': async ({ familyId, query, nowMs }, deps) => {
     const q = parseWith(LeaderboardQuerySchema, query)
-    const activity = parseWith(ActivitySchema, { kind: q.activity, pose: q.pose })
+    const activity = resolveLeaderboardActivity(q)
+    const key = activityKey(activity)
     const [sessions, players] = await Promise.all([
       deps.repo.listSessions(familyId, {
         sinceMs: q.period === 'week' ? saigonWeekStartMs(nowMs) : undefined,
@@ -154,12 +192,12 @@ const handlers: Record<FamilyRouteKey, FamilyHandler> = {
       deps.repo.listPlayers(familyId),
     ])
     const byId = new Map(players.map((p) => [p.id, p]))
-    const entries = rankPlayers(sessions, activity, q.period, nowMs).map((e) => ({
+    const entries = rankPlayers(sessions, key, q.period, nowMs).map((e) => ({
       ...e,
       name: byId.get(e.playerId)?.name ?? 'Player',
       color: byId.get(e.playerId)?.color ?? PLAYER_COLORS[0],
     }))
-    return json(200, { activity, period: q.period, entries })
+    return json(200, { activity, activityKey: key, period: q.period, entries })
   },
 
   'POST /coach/reports': (req, deps) => startCoachJob('report', req, deps),
