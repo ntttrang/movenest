@@ -1,4 +1,4 @@
-# Second-opinion AI PR review via OpenAI Responses API (owner secret OPENAI_API_KEY).
+# Agentic OpenAI PR review (owner secret OPENAI_API_KEY).
 # Never uses pull_request_target. Fork PRs and drafts are skipped. Missing key → green skip.
 name: OpenAI PR review
 
@@ -49,7 +49,7 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Resolve PR number
+      - name: Resolve PR number and head SHA
         if: steps.key.outputs.present == 'true'
         id: pr
         env:
@@ -57,16 +57,28 @@ jobs:
           PR_FROM_PULL: ${{ github.event.pull_request.number }}
           PR_FROM_ISSUE: ${{ github.event.issue.number }}
           PR_FROM_INPUT: ${{ inputs.pr_number }}
+          HEAD_FROM_PULL: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           case "$EVENT_NAME" in
-            pull_request) echo "number=${PR_FROM_PULL}" >> "$GITHUB_OUTPUT" ;;
-            issue_comment) echo "number=${PR_FROM_ISSUE}" >> "$GITHUB_OUTPUT" ;;
-            workflow_dispatch)
-              if ! [[ "$PR_FROM_INPUT" =~ ^[0-9]+$ ]]; then
-                echo "::error::workflow_dispatch pr_number must be a positive integer"
+            pull_request)
+              echo "number=${PR_FROM_PULL}" >> "$GITHUB_OUTPUT"
+              echo "head_sha=${HEAD_FROM_PULL}" >> "$GITHUB_OUTPUT"
+              ;;
+            issue_comment|workflow_dispatch)
+              if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+                NUMBER="$PR_FROM_INPUT"
+              else
+                NUMBER="$PR_FROM_ISSUE"
+              fi
+              if ! [[ "$NUMBER" =~ ^[0-9]+$ ]]; then
+                echo "::error::PR number must be a positive integer"
                 exit 1
               fi
-              echo "number=${PR_FROM_INPUT}" >> "$GITHUB_OUTPUT"
+              HEAD_SHA="$(gh api "repos/${REPO}/pulls/${NUMBER}" --jq .head.sha)"
+              echo "number=${NUMBER}" >> "$GITHUB_OUTPUT"
+              echo "head_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
               ;;
             *)
               echo "::error::Unsupported event: $EVENT_NAME"
@@ -74,28 +86,48 @@ jobs:
               ;;
           esac
 
-      # Always load reviewer tooling + ROADMAP decisions from the default branch so
-      # a same-repo PR cannot rewrite the script that receives OPENAI_API_KEY.
-      # Diff content is fetched via the GitHub API only (never executed).
-      - name: Checkout reviewer tooling
+      # PR head for read-only tool access. Do not persist credentials (never push).
+      - name: Checkout PR head (read-only)
         if: steps.key.outputs.present == 'true'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ steps.pr.outputs.head_sha }}
+          persist-credentials: false
 
+      # Run trusted reviewer code from the default branch when available so a
+      # same-repo PR cannot rewrite the process that holds OPENAI_API_KEY.
+      # Tools still read the checked-out PR head via REPO_ROOT.
       - name: Run OpenAI PR review
         if: steps.key.outputs.present == 'true'
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_REVIEW_MODEL: ${{ vars.OPENAI_REVIEW_MODEL }}
+          OPENAI_REVIEW_MAX_STEPS: ${{ vars.OPENAI_REVIEW_MAX_STEPS }}
+          OPENAI_REVIEW_MAX_MINUTES: ${{ vars.OPENAI_REVIEW_MAX_MINUTES }}
+          OPENAI_REVIEW_MAX_TOKENS: ${{ vars.OPENAI_REVIEW_MAX_TOKENS }}
+          OPENAI_REVIEW_MIN_CONFIDENCE: ${{ vars.OPENAI_REVIEW_MIN_CONFIDENCE }}
+          OPENAI_REVIEW_REASONING: ${{ vars.OPENAI_REVIEW_REASONING }}
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
-          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+          REPO_ROOT: ${{ github.workspace }}
           MAX_DIFF_CHARS: '100000'
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          if [ ! -f scripts/openai-pr-review.mjs ]; then
-            echo "::notice::scripts/openai-pr-review.mjs is not on the default branch yet; skipping until this change is merged."
-            exit 0
+          set -euo pipefail
+          TRUSTED="/tmp/movenest-openai-review"
+          rm -rf "$TRUSTED"
+          mkdir -p "$TRUSTED/scripts/lib/openai-review"
+          git fetch --depth=1 origin "$DEFAULT_BRANCH"
+          if git cat-file -e "origin/${DEFAULT_BRANCH}:scripts/openai-pr-review.mjs" 2>/dev/null; then
+            git show "origin/${DEFAULT_BRANCH}:scripts/openai-pr-review.mjs" > "$TRUSTED/scripts/openai-pr-review.mjs"
+            while IFS= read -r f; do
+              git show "origin/${DEFAULT_BRANCH}:scripts/lib/openai-review/${f}" > "$TRUSTED/scripts/lib/openai-review/${f}"
+            done < <(git ls-tree --name-only "origin/${DEFAULT_BRANCH}:scripts/lib/openai-review" 2>/dev/null || true)
+          else
+            echo "::notice::Trusted reviewer not on default branch yet; using workspace copy for bootstrap."
+            cp scripts/openai-pr-review.mjs "$TRUSTED/scripts/openai-pr-review.mjs"
+            cp -r scripts/lib/openai-review/. "$TRUSTED/scripts/lib/openai-review/"
           fi
-          node scripts/openai-pr-review.mjs
+          node "$TRUSTED/scripts/openai-pr-review.mjs"

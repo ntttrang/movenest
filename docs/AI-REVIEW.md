@@ -3,7 +3,7 @@
 MoveNest uses two complementary AI reviewers on pull requests to `main`:
 
 1. **CodeRabbit** (GitHub App) — broad review + inline comments via [`.coderabbit.yaml`](../.coderabbit.yaml) and [`.github/workflows/coderabbit-trigger.yml`](../.github/workflows/coderabbit-trigger.yml).
-2. **OpenAI PR reviewer** (Actions + owner API key) — second opinion focused on bugs, security, and [ROADMAP-PARITY.md](./ROADMAP-PARITY.md) plan conformance via [`.github/workflows/openai-pr-review.yml`](../.github/workflows/openai-pr-review.yml) and [`scripts/openai-pr-review.mjs`](../scripts/openai-pr-review.mjs).
+2. **OpenAI PR reviewer** (Actions + owner API key) — agentic second opinion focused on bugs, security, and [ROADMAP-PARITY.md](./ROADMAP-PARITY.md) plan conformance via [`.github/workflows/openai-pr-review.yml`](../.github/workflows/openai-pr-review.yml) and [`scripts/openai-pr-review.mjs`](../scripts/openai-pr-review.mjs).
 
 ---
 
@@ -50,21 +50,34 @@ The workflow uses `CODERABBIT_TRIGGER_TOKEN` when set, otherwise falls back to `
 
 ---
 
-## OpenAI PR reviewer
+## OpenAI PR reviewer (agentic)
 
-A GitHub Actions workflow calls the OpenAI **Responses API** with the PR diff (filtered + size-capped) and upserts **one** PR conversation comment (`<!-- openai-ai-review -->`) on each run instead of stacking comments. Inline review comments are intentionally not posted (unreliable line mapping on force-pushes / large refactors).
+A GitHub Actions workflow checks out the **PR head** (read-only, `persist-credentials: false`) and runs an **agentic** OpenAI **Responses API** loop with sandboxed read-only tools, then a structured **self-check** pass. It upserts **one** PR conversation comment (`<!-- openai-ai-review -->`) per PR. Inline review comments are not posted.
+
+### How the agent loop works
+
+1. **Investigate (tool loop).** The model receives a filtered change summary (untrusted) and can call:
+   - `read_file(path, start_line?, end_line?)` — size-capped
+   - `grep(pattern, path_glob?)` — match-capped
+   - `list_dir(path)`
+   - `get_diff(file)` — single-file patch from the PR
+   - `read_doc(section)` — sections of `docs/ROADMAP-PARITY.md`
+2. Paths outside the repo, `.git`, `node_modules`, `.env` / secrets-like names are rejected. There are **no** network or write tools; the reviewer **never executes** PR code (no shell, no `node` of repo entrypoints).
+3. Loop stops at `OPENAI_REVIEW_MAX_STEPS` (default **8**), wall-clock (`OPENAI_REVIEW_MAX_MINUTES`, default **8**), or token budget (`OPENAI_REVIEW_MAX_TOKENS`, default **200000**). On budget exhaustion it asks for a draft from verified evidence so far.
+4. **Self-check.** A second Responses call (same model) gets the draft + evidence, returns **JSON** findings (schema), drops low-confidence / unverified items, merges duplicates, and assigns severity + confidence. Only findings with confidence ≥ `OPENAI_REVIEW_MIN_CONFIDENCE` (default **medium**) are published.
+5. Comment footer includes model, steps, tool-call count, tokens, and estimated cost. `store: false` on all API calls.
+
+The workflow loads the **runner script from the default branch** when present (so a PR cannot rewrite the process holding `OPENAI_API_KEY`), while tools read the checked-out PR head via `REPO_ROOT`.
 
 ### Why not `openai/codex-action`
 
-We verified the official [`openai/codex-action`](https://github.com/openai/codex-action) (latest main at `4aac6da…`, inputs include `openai-api-key`, `prompt` / `prompt-file`, `model`, `output-file`, `permission-profile`, `safety-strategy`, etc.). It runs a full **`codex exec` agent session**, not a PR-comment publisher. We would still need custom logic for draft/fork skips, diff filtering/truncation, comment upsert, `/ai-review` + `workflow_dispatch`, and a clean “no key → green skip” path — while also fighting write-access / bot gates and a heavier Codex + proxy install. A small Node script that only calls `/v1/responses` and the GitHub API is the better fit.
+We verified the official [`openai/codex-action`](https://github.com/openai/codex-action). It runs a full **`codex exec` agent session**, not our upserted PR comment + confidence self-check pipeline. A focused Node script with explicit sandboxed tools fits this repo better.
 
 ### Create an OpenAI API key (with a budget)
 
 1. Sign in at [platform.openai.com](https://platform.openai.com/).
-2. Open **Settings → Organization → Limits** (or **Billing → Usage limits**) and set a monthly budget / hard limit you are comfortable with (e.g. $5–$10 while evaluating).
+2. Open **Settings → Organization → Limits** (or **Billing → Usage limits**) and set a monthly budget / hard limit (e.g. $10–$20 while evaluating agentic reviews).
 3. Open **API keys** → **Create new secret key**. Name it something like `movenest-pr-review`. Copy the key once.
-
-Prefer a project-scoped key if your org uses projects, and rotate it if it ever leaks from logs (this workflow does not print the key).
 
 ### Add the repo secret `OPENAI_API_KEY`
 
@@ -75,37 +88,45 @@ Prefer a project-scoped key if your org uses projects, and rotate it if it ever 
 
 Until this secret exists, the workflow **skips cleanly** with an Actions notice and the job stays green.
 
-### Optional model override `OPENAI_REVIEW_MODEL`
+### Repository variables
 
-1. Same **Settings → Secrets and variables → Actions** page → **Variables** tab.
-2. **New repository variable**
-3. Name: `OPENAI_REVIEW_MODEL`
-4. Value: an OpenAI model id (examples below).
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `OPENAI_REVIEW_MODEL` | `gpt-6.1-terra` | Responses model id |
+| `OPENAI_REVIEW_REASONING` | `medium` | `reasoning.effort` |
+| `OPENAI_REVIEW_MAX_STEPS` | `8` | Max investigate tool-loop steps |
+| `OPENAI_REVIEW_MAX_MINUTES` | `8` | Wall-clock budget inside the 10-minute job |
+| `OPENAI_REVIEW_MAX_TOKENS` | `200000` | Soft total-token budget across investigate calls |
+| `OPENAI_REVIEW_MIN_CONFIDENCE` | `medium` | Publish findings with confidence ≥ this (`low`/`medium`/`high`) |
 
-**Default (when the variable is unset):** `gpt-6.1-terra` — current cost-efficient coding-capable model for review-quality work ([models](https://developers.openai.com/api/docs/models), [pricing](https://developers.openai.com/api/docs/pricing)).
+Set under **Settings → Secrets and variables → Actions → Variables**.
 
 | Model | Rough fit | Approx. list price (short context) |
 | --- | --- | --- |
-| `gpt-6.1-terra` (default) | Coding-capable, good default | ~$1 / $5 per 1M input/output tokens |
+| `gpt-6.1-terra` (default) | Coding-capable default | ~$1 / $5 per 1M input/output tokens |
 | `gpt-6-luna` | Cheapest high-volume | ~$0.10 / $0.50 per 1M |
 | `gpt-6.2-sol` | Higher quality everyday coding | ~$2 / $10 per 1M |
 
-### Expected cost per review
+### Expected cost per review (agentic)
 
-The script caps the textual diff at **100 000 characters** (~25–35k tokens with instructions/decisions) and asks for a compact Markdown report (`max_output_tokens: 2500`).
+Agentic review uses multiple Responses turns (tools + self-check). Typical medium PR:
 
-- **Default `gpt-6.1-terra`:** typically about **$0.03–$0.10 per review** for a medium PR; large truncated diffs stay near the upper end.
-- **`gpt-6-luna`:** often about **$0.005–$0.02 per review**.
+- **Default `gpt-6.1-terra`:** about **$0.15–$0.60 per review** (often ~50–150k total tokens depending on tool use). Large PRs near the token/step caps trend toward the high end (occasionally ~$0.80).
+- **`gpt-6-luna`:** often about **$0.02–$0.10 per review**.
 
-Lockfiles, vendored MediaPipe/WASM, fixture JSON, `dist` / `cdk.out` / coverage, and common image/binary extensions are excluded from the prompt (aligned with `.coderabbit.yaml` path filters).
+Lockfiles, vendored MediaPipe/WASM, fixture JSON, `dist` / `cdk.out` / coverage, and common image/binary extensions are excluded from the bulk diff map (aligned with `.coderabbit.yaml`).
 
 ### Triggers
 
 - Non-draft PRs to `main`: `opened`, `reopened`, `synchronize`, `ready_for_review` (same-repo only; **forks skipped**; never `pull_request_target`).
-- Manual re-run: PR comment **`/ai-review`** from the repo **OWNER** (`issue_comment`).
-- Actions UI: **OpenAI PR review** → **Run workflow** with a PR number (`workflow_dispatch`).
+- Manual re-run: PR comment **`/ai-review`** from the repo **OWNER**.
+- Actions UI: **OpenAI PR review** → **Run workflow** with a PR number.
 
-Permissions are minimal (`contents: read`, `pull-requests: write`). Concurrency is per PR with `cancel-in-progress`. Job timeout is 10 minutes. Reviewer tooling and `docs/ROADMAP-PARITY.md` decisions are checked out from the **default branch** (`main`); the PR diff is loaded only through the GitHub API and is never executed with the secret. Residual note: a collaborator with push access can still edit the workflow YAML on a same-repo branch (GitHub runs that YAML for same-repo `pull_request` events) — keep write access limited to trusted people.
+Permissions: `contents: read`, `pull-requests: write`. Concurrency per PR with `cancel-in-progress`. Job timeout **10 minutes**.
+
+### Tests
+
+`npm run test:openai-review` (`node:test`) covers path sandboxing, tool caps, and a mocked agent loop (no network). Wired into root `npm test` / CI.
 
 ### Disable the OpenAI reviewer
 

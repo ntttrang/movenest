@@ -1,0 +1,310 @@
+import { describe, it, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  rmSync,
+} from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { resolveRepoPath } from './lib/openai-review/paths.mjs'
+import {
+  createToolRunner,
+  DEFAULT_TOOL_CAPS,
+} from './lib/openai-review/tools.mjs'
+import {
+  runAgentLoop,
+  confidenceMeetsThreshold,
+} from './lib/openai-review/agent.mjs'
+import { filterFindings } from './lib/openai-review/self-check.mjs'
+import { shouldExcludePath, buildDiffMap } from './openai-pr-review.mjs'
+
+describe('path sandbox', () => {
+  /** @type {string} */
+  let root
+  before(() => {
+    root = mkdtempSync(join(tmpdir(), 'mn-review-'))
+    mkdirSync(join(root, 'src'))
+    mkdirSync(join(root, 'docs'))
+    mkdirSync(join(root, 'node_modules', 'x'), { recursive: true })
+    mkdirSync(join(root, '.git'), { recursive: true })
+    writeFileSync(join(root, 'src', 'ok.ts'), ' const x = 1\n')
+    writeFileSync(join(root, '.env'), 'SECRET=1\n')
+    writeFileSync(join(root, 'docs', 'ROADMAP-PARITY.md'), '### Decisions\n| 1 | yes |\n### Original questions\n')
+  })
+  after(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('allows in-repo relative paths', () => {
+    const r = resolveRepoPath(root, 'src/ok.ts')
+    assert.equal(r.ok, true)
+    assert.equal(r.rel, 'src/ok.ts')
+  })
+
+  it('rejects path escape with ..', () => {
+    const r = resolveRepoPath(root, '../outside')
+    assert.equal(r.ok, false)
+    assert.match(r.error, /escapes/)
+  })
+
+  it('rejects .git and node_modules', () => {
+    assert.equal(resolveRepoPath(root, '.git/config').ok, false)
+    assert.equal(resolveRepoPath(root, 'node_modules/x/index.js').ok, false)
+  })
+
+  it('rejects .env and secret-like names', () => {
+    assert.equal(resolveRepoPath(root, '.env').ok, false)
+    assert.equal(resolveRepoPath(root, 'secrets/key').ok, false)
+  })
+})
+
+describe('tool caps', () => {
+  /** @type {string} */
+  let root
+  before(() => {
+    root = mkdtempSync(join(tmpdir(), 'mn-tools-'))
+    mkdirSync(join(root, 'pkg'), { recursive: true })
+    const big = Array.from({ length: 400 }, (_, i) => `line-${i} findme`).join('\n')
+    writeFileSync(join(root, 'pkg', 'big.txt'), big)
+    mkdirSync(join(root, 'docs'), { recursive: true })
+    writeFileSync(
+      join(root, 'docs', 'ROADMAP-PARITY.md'),
+      '### Decisions (2026-12-07)\n| 1 | Approve |\n### Original questions\nQ',
+    )
+  })
+  after(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('truncates read_file to maxReadChars', () => {
+    const tools = createToolRunner({
+      root,
+      caps: { maxReadChars: 80 },
+    })
+    const out = tools.handlers.read_file({ path: 'pkg/big.txt' })
+    assert.ok(out.length <= 80 + 80) // truncated notice may add a bit
+    assert.match(out, /truncated/)
+  })
+
+  it('caps grep matches', () => {
+    const tools = createToolRunner({
+      root,
+      caps: { maxGrepMatches: 5, maxGrepLineChars: 100 },
+    })
+    const out = tools.handlers.grep({ pattern: 'findme', path_glob: 'pkg' })
+    const lines = out.split('\n').filter((l) => l.includes('findme'))
+    assert.ok(lines.length <= 5)
+    assert.match(out, /match cap/)
+  })
+
+  it('get_diff returns only the requested file patch', () => {
+    const tools = createToolRunner({
+      root,
+      filePatches: {
+        'pkg/big.txt': '@@\n+hello\n',
+        'other.ts': '@@\n+nope\n',
+      },
+    })
+    const out = tools.handlers.get_diff({ file: 'pkg/big.txt' })
+    assert.match(out, /\+hello/)
+    assert.doesNotMatch(out, /\+nope/)
+  })
+
+  it('read_doc can load decisions', () => {
+    const tools = createToolRunner({ root })
+    const out = tools.handlers.read_doc({ section: 'decisions' })
+    assert.match(out, /Approve/)
+  })
+
+  it('exports DEFAULT_TOOL_CAPS', () => {
+    assert.ok(DEFAULT_TOOL_CAPS.maxReadChars > 0)
+  })
+})
+
+describe('diff exclusions', () => {
+  it('excludes lockfiles and images', () => {
+    assert.equal(shouldExcludePath('package-lock.json'), true)
+    assert.equal(shouldExcludePath('web/src/x.png'), true)
+    assert.equal(shouldExcludePath('web/src/ok.ts'), false)
+  })
+
+  it('buildDiffMap skips excluded paths', () => {
+    const { patches, skipped } = buildDiffMap(
+      [
+        { filename: 'package-lock.json', status: 'modified', additions: 1, deletions: 0, patch: '+a' },
+        { filename: 'src/a.ts', status: 'modified', additions: 1, deletions: 0, patch: '+b' },
+      ],
+      10_000,
+    )
+    assert.equal(patches.has('src/a.ts'), true)
+    assert.ok(skipped.some((s) => s.includes('package-lock')))
+  })
+})
+
+describe('confidence filter', () => {
+  it('confidenceMeetsThreshold', () => {
+    assert.equal(confidenceMeetsThreshold('high', 'medium'), true)
+    assert.equal(confidenceMeetsThreshold('medium', 'medium'), true)
+    assert.equal(confidenceMeetsThreshold('low', 'medium'), false)
+  })
+
+  it('filterFindings drops low confidence and duplicates', () => {
+    const kept = filterFindings(
+      [
+        {
+          severity: 'high',
+          confidence: 'low',
+          file: 'a.ts',
+          line: 1,
+          title: 'x',
+        },
+        {
+          severity: 'medium',
+          confidence: 'medium',
+          file: 'a.ts',
+          line: 2,
+          title: 'y',
+        },
+        {
+          severity: 'medium',
+          confidence: 'high',
+          file: 'a.ts',
+          line: 2,
+          title: 'y',
+        },
+      ],
+      'medium',
+    )
+    assert.equal(kept.length, 1)
+    assert.equal(kept[0].line, 2)
+  })
+})
+
+describe('agent loop with mocked OpenAI client', () => {
+  /** @type {string} */
+  let root
+  before(() => {
+    root = mkdtempSync(join(tmpdir(), 'mn-agent-'))
+    mkdirSync(join(root, 'src'), { recursive: true })
+    writeFileSync(join(root, 'src', 'bug.ts'), 'export const leak = process.env.SECRET\n')
+  })
+  after(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('invokes tools then returns draft text', async () => {
+    let calls = 0
+    const client = {
+      async createResponse(body) {
+        calls += 1
+        if (calls === 1) {
+          return {
+            id: 'resp_1',
+            status: 'completed',
+            usage: { total_tokens: 100, input_tokens: 80, output_tokens: 20 },
+            output: [
+              {
+                type: 'function_call',
+                name: 'read_file',
+                call_id: 'call_1',
+                arguments: JSON.stringify({
+                  path: 'src/bug.ts',
+                  start_line: null,
+                  end_line: null,
+                }),
+              },
+            ],
+          }
+        }
+        // After tool output (previous_response_id set) or wrap-up
+        assert.ok(body.previous_response_id === 'resp_1' || body.input)
+        return {
+          id: 'resp_2',
+          status: 'completed',
+          usage: { total_tokens: 50, input_tokens: 40, output_tokens: 10 },
+          output: [
+            {
+              type: 'message',
+              role: 'assistant',
+              content: [
+                {
+                  type: 'output_text',
+                  text: '## Summary\nFound a leak.\n\n## Draft findings\n### 1. [high] `src/bug.ts:1` — env leak\n- evidence from read_file\n- confidence: high',
+                },
+              ],
+            },
+          ],
+          output_text:
+            '## Summary\nFound a leak.\n\n## Draft findings\n### 1. [high] `src/bug.ts:1` — env leak\n- evidence from read_file\n- confidence: high',
+        }
+      },
+    }
+
+    const tools = createToolRunner({ root, filePatches: new Map() })
+    const result = await runAgentLoop({
+      client,
+      tools,
+      model: 'gpt-test',
+      input: 'review please',
+      maxSteps: 4,
+      maxWallMs: 10_000,
+      maxTotalTokens: 10_000,
+      reasoningEffort: 'medium',
+    })
+
+    assert.ok(result.toolCalls >= 1)
+    assert.ok(result.stepsUsed >= 2)
+    assert.match(result.draftText, /env leak|Found a leak/)
+    assert.ok(tools.evidence.some((e) => e.tool === 'read_file'))
+  })
+
+  it('stops when maxSteps would be exceeded and still publishes draft', async () => {
+    let calls = 0
+    const client = {
+      async createResponse() {
+        calls += 1
+        if (calls <= 2) {
+          return {
+            id: `resp_${calls}`,
+            status: 'completed',
+            usage: { total_tokens: 10 },
+            output: [
+              {
+                type: 'function_call',
+                name: 'list_dir',
+                call_id: `call_${calls}`,
+                arguments: JSON.stringify({ path: 'src' }),
+              },
+            ],
+          }
+        }
+        return {
+          id: `resp_${calls}`,
+          status: 'completed',
+          usage: { total_tokens: 10 },
+          output_text: '## Summary\nbudget wrap\n## Draft findings\n(none)',
+          output: [],
+        }
+      },
+    }
+    const tools = createToolRunner({ root })
+    const result = await runAgentLoop({
+      client,
+      tools,
+      model: 'gpt-test',
+      input: 'x',
+      maxSteps: 2,
+      maxWallMs: 10_000,
+      maxTotalTokens: 100_000,
+    })
+    assert.ok(result.stepsUsed >= 2)
+    assert.ok(
+      result.stoppedReason === 'max_steps' ||
+        result.stoppedReason === 'wrap_up' ||
+        result.stoppedReason === 'completed',
+    )
+    assert.match(result.draftText, /Summary|budget|none/i)
+  })
+})
