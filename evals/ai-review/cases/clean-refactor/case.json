@@ -1,0 +1,13 @@
+{
+  "id": "clean-refactor",
+  "title": "Behavior-preserving refactor",
+  "pr": {
+    "title": "Name the stillness threshold",
+    "body": "Extracts a constant and simplifies clamp01. No behavior change."
+  },
+  "changed": [
+    "web/src/engine/motion.ts"
+  ],
+  "expected": [],
+  "clean": true
+}
