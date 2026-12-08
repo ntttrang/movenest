@@ -1,5 +1,13 @@
 /** Lazy helpers for Dumpling Catch demo / pointer play (keeps entry slim). */
 
+export const DUMPLING_DEMO_BANNER =
+  'Preview: Kip is playing. Press Start camera to play yourself.'
+export const DUMPLING_POINTER_BANNER =
+  'Practice: move with mouse or arrow keys. Scores are not saved.'
+export const DUMPLING_DEMO_STATUS = 'Loading demo…'
+export const DUMPLING_POINTER_STATUS = 'Starting pointer play…'
+export const DUMPLING_WATCH_LABEL = 'Watch a demo'
+
 export async function openCatchBotFixture(seed = 7) {
   const { createCatchBotFixture } = await import('./dumplingPreview')
   return createCatchBotFixture(seed)

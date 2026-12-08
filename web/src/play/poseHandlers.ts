@@ -13,6 +13,7 @@ import { drawCountdownOverlay, drawFramingBanner } from '../engine/draw'
 import { checkFraming } from '../engine/landmarks'
 import { drawSkeletons } from '../pose/drawSkeleton'
 import { renderActivityHud } from '../ui/render'
+import { parseSlowDetectMs } from '../camera/slowDetect'
 
 export interface PoseHost {
   get: () => any
@@ -33,10 +34,10 @@ export interface PoseHost {
   perf: any
   debugPerf: boolean
   timeScale: number
-  slowDetectMs: number | null
 }
 
 export function createPoseHandlers(host: PoseHost) {
+  const slowDetectMs = parseSlowDetectMs()
   const applyPoses = (
     wallTs: number,
     screenPoses: Array<Array<{ x: number; y: number; visibility?: number }>>,
@@ -138,7 +139,7 @@ export function createPoseHandlers(host: PoseHost) {
       connections = h.tracker!.connections
     }
     const detectMs = performance.now() - detectStart
-    const delay = host.slowDetectMs && h.fixtureCamera ? host.slowDetectMs : 0
+    const delay = slowDetectMs && h.fixtureCamera ? slowDetectMs : 0
     if (delay > 0) {
       window.setTimeout(() => {
         applyPoses(wallTs, screenPoses, connections, detectMs + delay)
@@ -172,7 +173,7 @@ export function createPoseHandlers(host: PoseHost) {
       host.set({ detectBusy: true })
       const wallTs = Math.max(now, h0.lastTs + 1)
       host.set({ lastTs: wallTs })
-      const delay = host.slowDetectMs && h0.fixtureCamera ? host.slowDetectMs : 0
+      const delay = slowDetectMs && h0.fixtureCamera ? slowDetectMs : 0
       runDetect(wallTs, video)
       // Async slowDetect clears detectBusy itself when the timeout fires.
       if (!delay) host.set({ detectBusy: false })

@@ -1,6 +1,6 @@
 # Kenney art for Dumpling Catch (plan)
 
-Status: **plan only**. Nothing in `web/` changes in this PR.
+Status: **implemented for Dumpling Catch** (steps 1–2). See follow-up art PR.
 Goal: replace the hand-coded SVG art from PR #25 with Kenney (CC0) assets, starting with Dumpling Catch, and build loaders/FX/HUD/SFX that the other four arcade games (Jelly Bonk, Statue Stop, Dragon Paddle, Rooftop Rush) can reuse. The 55 kB gzip first-load budget stays as it is.
 
 ![Proposed Dumpling Catch scene built from Kenney assets](./kenney/dumpling-mockup.png)

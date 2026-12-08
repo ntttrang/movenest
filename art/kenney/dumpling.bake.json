@@ -1,0 +1,163 @@
+{
+  "game": "dumpling",
+  "cell": 256,
+  "outDir": "web/src/assets/kenney/dumpling",
+  "sharedDir": "web/src/assets/kenney/shared",
+  "sourceRoot": "art/kenney/source",
+  "frames": [
+    {
+      "id": "dumpling",
+      "model": "food-kit/Models/GLB format/dim-sum.glb",
+      "elev": 0.35,
+      "yaw": 0,
+      "pad": 1.15
+    },
+    {
+      "id": "dumpling-gold",
+      "model": "food-kit/Models/GLB format/dim-sum.glb",
+      "elev": 0.35,
+      "yaw": 0.2,
+      "pad": 1.15,
+      "tint": { "color": "#ffd34d", "emissive": "#a86b00", "ei": 0.35, "metal": 0.35, "rough": 0.45 }
+    },
+    {
+      "id": "chili",
+      "fallback": "chili",
+      "elev": 0.35,
+      "yaw": 0.4,
+      "pad": 1.0
+    },
+    {
+      "id": "chili-paprika",
+      "model": "food-kit/Models/GLB format/paprika.glb",
+      "elev": 0.35,
+      "yaw": 1.57,
+      "pad": 0.85,
+      "paletteSwap": "chili-red",
+      "previewOnly": true
+    },
+    {
+      "id": "chili-pepper",
+      "model": "food-kit/Models/GLB format/pepper.glb",
+      "elev": 0.35,
+      "yaw": 1.57,
+      "pad": 0.8,
+      "paletteSwap": "chili-red",
+      "previewOnly": true
+    },
+    {
+      "id": "basket-idle",
+      "model": "food-kit/Models/GLB format/steamer.glb",
+      "elev": 0.42,
+      "yaw": 0,
+      "pad": 1.0,
+      "hide": ["lid"]
+    },
+    {
+      "id": "basket-squash",
+      "model": "food-kit/Models/GLB format/steamer.glb",
+      "elev": 0.5,
+      "yaw": 0,
+      "pad": 0.95,
+      "hide": ["lid"]
+    },
+    {
+      "id": "bao-idle",
+      "fallback": "chefBao",
+      "mood": "idle",
+      "elev": 0.15,
+      "pad": 1.15
+    },
+    {
+      "id": "bao-throw",
+      "fallback": "chefBao",
+      "mood": "throw",
+      "elev": 0.15,
+      "pad": 1.15
+    },
+    {
+      "id": "bao-cheer",
+      "fallback": "chefBao",
+      "mood": "cheer",
+      "elev": 0.15,
+      "pad": 1.15
+    },
+    {
+      "id": "bao-oops",
+      "fallback": "chefBao",
+      "mood": "oops",
+      "elev": 0.15,
+      "pad": 1.15
+    },
+    {
+      "id": "lantern",
+      "fallback": "lantern",
+      "elev": 0.1,
+      "pad": 1.15,
+      "bakeOnly": true
+    },
+    {
+      "id": "lights",
+      "model": "holiday-kit/Models/GLB format/lights-colored.glb",
+      "elev": 0.15,
+      "pad": 0.8,
+      "bakeOnly": true
+    },
+    {
+      "id": "bowl",
+      "model": "food-kit/Models/GLB format/bowl-broth.glb",
+      "elev": 0.6,
+      "pad": 1.1,
+      "bakeOnly": true
+    },
+    {
+      "id": "mitt-kip",
+      "fallback": "mitt",
+      "color": "#3dd6c6",
+      "elev": 0.4,
+      "pad": 1.2
+    },
+    {
+      "id": "mitt-pia",
+      "fallback": "mitt",
+      "color": "#ff8c5a",
+      "elev": 0.4,
+      "pad": 1.2
+    }
+  ],
+  "aliases": {
+    "dumpling-surprised": "dumpling",
+    "dumpling-happy": "dumpling",
+    "chili-angry": "chili"
+  },
+  "particles": [
+    { "id": "steam", "file": "particle-pack/PNG/smoke_07.png" },
+    { "id": "sparkle", "file": "particle-pack/PNG/star_06.png" },
+    { "id": "chili-spark", "file": "particle-pack/PNG/flare_01.png" },
+    { "id": "star", "file": "particle-pack/PNG/star_04.png" },
+    { "id": "smoke", "file": "particle-pack/PNG/smoke_01.png" },
+    { "id": "circle", "file": "particle-pack/PNG/circle_03.png" },
+    { "id": "magic", "file": "particle-pack/PNG/magic_04.png" },
+    { "id": "light", "file": "particle-pack/PNG/light_02.png" }
+  ],
+  "ui": [
+    { "id": "panel", "file": "ui-pack/PNG/Yellow/Default/button_rectangle_depth_gloss.png" },
+    { "id": "star", "file": "ui-pack/PNG/Yellow/Default/star.png" },
+    { "id": "timer", "file": "ui-pack/PNG/Blue/Default/button_round_depth_gloss.png" },
+    { "id": "progress", "file": "ui-pack/PNG/Yellow/Default/slide_horizontal_color_section.png" },
+    { "id": "check", "file": "ui-pack/PNG/Green/Default/icon_checkmark.png" },
+    { "id": "cross", "file": "ui-pack/PNG/Red/Default/icon_cross.png" }
+  ],
+  "background": {
+    "width": 1280,
+    "height": 720,
+    "moon": "background-elements-redux/PNG/Default/moonFull.png",
+    "cloud": "background-elements-redux/PNG/Default/cloud3.png",
+    "house": "background-elements-redux/PNG/Default/houseSmallAlt1.png"
+  },
+  "font": {
+    "src": "ui-pack/Font/Kenney Future.ttf",
+    "subset": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+×:!",
+    "out": "kenney-future-subset.woff2"
+  }
+}

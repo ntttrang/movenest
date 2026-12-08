@@ -1,6 +1,7 @@
 import type { FixtureCamera } from '../camera/fixture'
 import { createSyntheticCamera } from '../camera/syntheticCamera'
 import { audioBus } from '../engine/audio'
+import { DUMPLING_SAMPLES } from './dumplingAudio'
 
 let audioReady = false
 
@@ -55,13 +56,5 @@ export async function createPointerFixture(
   })
 }
 
-export const DUMPLING_SAMPLES: Record<string, string> = {
-  pop: '/audio/dumpling/pop.ogg',
-  plop: '/audio/dumpling/plop.ogg',
-  hiss: '/audio/dumpling/hiss.ogg',
-  sparkle: '/audio/dumpling/sparkle.ogg',
-  tick: '/audio/dumpling/tick.ogg',
-  cheer: '/audio/dumpling/cheer.ogg',
-}
-
-export const DUMPLING_MUSIC = '/audio/dumpling/night-market.ogg'
+/** Kenney CC0 remap (Interface / Impact / Music Jingles / UI Pack). Keep night-market loop. */
+export { DUMPLING_SAMPLES, DUMPLING_MUSIC } from './dumplingAudio'
