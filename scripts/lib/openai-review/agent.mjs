@@ -1,4 +1,5 @@
 import { TOOL_DEFINITIONS } from './tools.mjs'
+import { evaluateObligations, formatObligationNudge } from './obligations.mjs'
 import {
   extractFunctionCalls,
   extractOutputText,
@@ -82,6 +83,7 @@ Protocol (mandatory):
 3. Verify before reporting: for EVERY hypothesis open the cited lines with read_file (not only the diff) and the code your claim depends on: grep the callers of changed exports, open the authorizer/validation for changed routes, open the matching __tests__ for engine math, read_doc for plan claims. Quote the exact lines you relied on.
 4. Verdict: CONFIRMED (quote the exact lines from a tool result), REFUTED (say which line disproves it), or INCONCLUSIVE (say what you could not check). Only CONFIRMED hypotheses become findings; never report from the diff alone when the bug depends on code you have not read.
 5. Report only problems introduced or exposed by this PR, with the line number on the RIGHT (new) side of the diff when one exists.
+6. Obligations: before you finish, empty any obligations ledger in the latest user message (callers of changed exports, the matching test, and the risk checklist for auth, IAM, workflows, engine math, or async UI state). Fixture and generated paths are exempt. If no ledger is present, there is nothing extra to clear.
 ${guidance}
 Severity rubric (use exactly these definitions):
 - critical: exploitable security hole, secret/credential exposure, or data loss/corruption on a production path (e.g. committed key, auth bypass, cross-family data access).
@@ -176,6 +178,7 @@ export async function runAgentLoop(opts) {
     maxTotalTokens = DEFAULT_MAX_TOKENS,
     maxOutputTokens = 24_000,
     now = () => Date.now(),
+    obligations = [],
   } = opts
 
   const started = now()
@@ -257,7 +260,15 @@ export async function runAgentLoop(opts) {
 
     const calls = extractFunctionCalls(lastResponse)
     if (calls.length === 0) {
-      stoppedReason = 'completed'
+      const ledger = evaluateObligations(obligations, tools.evidence)
+      const budgetLeft =
+        stepsUsed < maxSteps && now() - started <= loopWallMs && totalTokens < loopTokenBudget
+      if (ledger.open > 0 && budgetLeft) {
+        history.push({ role: 'user', content: formatObligationNudge(ledger) })
+        pendingOutputs = null
+        continue
+      }
+      stoppedReason = ledger.open > 0 ? 'obligations_open' : 'completed'
       pendingOutputs = null
       break
     }
@@ -324,6 +335,7 @@ export async function runAgentLoop(opts) {
     skippedFiles,
     stoppedReason,
   })
+  const obligationLedger = evaluateObligations(obligations, tools.evidence)
 
   return {
     draftText: redactSecrets(draftText),
@@ -337,6 +349,12 @@ export async function runAgentLoop(opts) {
     evidence: tools.evidence.slice(),
     reasoningSummaries,
     coverage,
+    obligations: {
+      total: obligationLedger.total,
+      open: obligationLedger.open,
+      satisfied: obligationLedger.satisfied,
+      items: obligationLedger.items,
+    },
     lastResponse,
   }
 }

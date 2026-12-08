@@ -7,6 +7,7 @@ import {
   fenceFor,
   escapePathForMarkdown,
 } from './paths.mjs'
+import { formatObligationLedger } from './obligations.mjs'
 
 export const COMMENT_MARKER = '<!-- openai-ai-review -->'
 export const COMMENT_MARKER_SUPERSEDED = '<!-- openai-ai-review-superseded -->'
@@ -94,6 +95,7 @@ export function renderHowThisReviewWasDone({
   verifyEvidence = [],
   reasoningSummaries = [],
   checksHeadline = '',
+  obligations = null,
 }) {
   const covered = coverage?.covered || []
   const missingDetail =
@@ -129,8 +131,9 @@ export function renderHowThisReviewWasDone({
   const trace = [...traceOf(evidence, 25), ...traceOf(verifyEvidence, 10, 'verify:')]
 
   const reasonText = sanitizeProse((reasoningSummaries || []).join(' ').trim(), 1200)
+  const obligationLine = sanitizeProse(formatObligationLedger(obligations), 1500)
 
-  if (!covLine && !hypLines.length && !trace.length && !reasonText && !checksHeadline) return ''
+  if (!covLine && !hypLines.length && !trace.length && !reasonText && !checksHeadline && !obligationLine) return ''
 
   const verifyBit =
     verifySteps != null ? ` · verifier ${verifySteps} steps/${verifyToolCalls ?? 0} tool calls` : ''
@@ -138,6 +141,7 @@ export function renderHowThisReviewWasDone({
     `<details><summary>How this review was done (${stepsUsed ?? '?'} steps · ${toolCalls ?? '?'} tool calls${verifyBit} · ${covered.length}/${changedCount || '?'} changed files inspected)</summary>`,
     '',
     covLine ? `**Coverage:** ${covLine}` : '',
+    obligationLine ? `**Obligations:** ${obligationLine}` : '',
     hypLines.length ? `**Suspicions:**\n${hypLines.map((l) => `- ${l}`).join('\n')}` : '',
     trace.length ? `**Tool trace:** ${trace.join(' → ')}` : '',
     checksHeadline ? `**CI evidence (untrusted):** ${sanitizeProse(oneLine(checksHeadline), 300)}` : '',
@@ -179,6 +183,7 @@ export function renderSummaryComment(opts) {
     verifySteps,
     verifyToolCalls,
     checksHeadline = '',
+    obligations = null,
     withheldFiles = [],
     stoppedReason,
     stoppedNote,
@@ -267,6 +272,7 @@ export function renderSummaryComment(opts) {
     verifyEvidence,
     reasoningSummaries,
     checksHeadline,
+    obligations,
   })
 
   const lines = [

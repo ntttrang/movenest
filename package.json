@@ -12,7 +12,7 @@
     "dev": "npm run dev -w @movenest/web -- --host 127.0.0.1 --port 5173",
     "build": "npm run build -w @movenest/shared && npm run build -w @movenest/web && npm run build -w @movenest/backend",
     "test": "npm run test -w @movenest/shared && npm run test -w @movenest/web && npm run test -w @movenest/backend && npm run test:openai-review && npm run test:openai-review-eval",
-    "test:openai-review": "node --test scripts/openai-pr-review.test.mjs scripts/openai-review-hardening.test.mjs scripts/openai-review-checks.test.mjs",
+    "test:openai-review": "node --test scripts/openai-pr-review.test.mjs scripts/openai-review-hardening.test.mjs scripts/openai-review-checks.test.mjs scripts/openai-review-roadmap.test.mjs",
     "synth": "npm run synth -w @movenest/backend",
     "eval:coach": "npm run eval:coach -w @movenest/backend",
     "eval:motion": "npm run eval:motion -w @movenest/web",
