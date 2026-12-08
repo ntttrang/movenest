@@ -9,7 +9,7 @@ Record against a local build with `?camera=fixture:` when a webcam is awkward. T
 5. **2:10 Coach.** A report that cites real sessions. If squats logged `knees_out`, the focus says so and points at Leg Day Lite. Plan Lab can keep a party night and a workout; a plan that invents the workout’s length is dropped.
 6. **2:35 Architecture.** Pose stays on the device. CDK, Cognito, HTTP API, Lambda, DynamoDB, S3, Bedrock, and CloudWatch (including the Bedrock token alarm). Cost of one report stays inside the 15k input budget.
 
-## Full parity beats
+## Extra beats
 
 Add these after the cut-line script. A single camera recording of a family was not produced in this environment. Fixture Playwright shots cover the same beats: home carousel, party podium, Mountain outline, Wake-Up Five, Rooftop Rush, Comet Patrol, Rain Maker, Moon Breath, and the Phone Cam code page.
 
