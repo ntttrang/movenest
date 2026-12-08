@@ -33,12 +33,21 @@ test('laptop and phone page exchange a camera offer over local signaling', async
       'Keep this page open. The laptop is using this phone as the camera.',
       { timeout: 30_000 },
     )
-    await expect(dialog.locator('.phone-status')).toHaveText('Connected. You can set the phone down.', {
-      timeout: 30_000,
-    })
+    // Auto-close QR when phone video arrives; peer stays up so play can continue.
+    await expect(dialog).toHaveCount(0, { timeout: 30_000 })
+    const video = laptop.locator('#video')
+    await expect
+      .poll(async () => laptop.evaluate((sel) => {
+        const el = document.querySelector(sel) as HTMLVideoElement | null
+        const stream = el?.srcObject as MediaStream | null
+        return !!(stream && stream.active && stream.getVideoTracks().some((t) => t.readyState === 'live'))
+      }, '#video'), { timeout: 15_000 })
+      .toBe(true)
+    await expect(video).toBeVisible()
+    await expect(laptop.locator('#stage')).toBeVisible()
 
     if (fs.existsSync(ARTIFACTS)) {
-      await laptop.screenshot({ path: `${ARTIFACTS}/phone-local-laptop.png`, fullPage: true })
+      await laptop.screenshot({ path: `${ARTIFACTS}/phone-local-laptop-after-connect.png`, fullPage: true })
       await phone.screenshot({ path: `${ARTIFACTS}/phone-local-phone.png`, fullPage: true })
     }
   } finally {

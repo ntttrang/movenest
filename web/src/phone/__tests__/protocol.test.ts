@@ -183,6 +183,131 @@ describe('phone cam screens', () => {
     handle.destroy()
   })
 
+  it('closes the QR dialog when the remote track arrives but keeps the peer open', async () => {
+    const host = document.createElement('div')
+    const streams: MediaStream[] = []
+    let closed = false
+    let peerClosed = false
+    let trackListener: ((event: { streams: MediaStream[] }) => void) | null = null
+    const remote = { id: 'phone-remote', getTracks: () => [{ stop() {} }] } as unknown as MediaStream
+
+    const Peer = class {
+      iceGatheringState: RTCIceGatheringState = 'complete'
+      localDescription: { sdp: string } | null = null
+      connectionState: RTCPeerConnectionState = 'connected'
+      addEventListener(type: string, listener: (event: { streams: MediaStream[] }) => void) {
+        if (type === 'track') trackListener = listener
+      }
+      removeEventListener() {}
+      async setRemoteDescription() {
+        queueMicrotask(() => trackListener?.({ streams: [remote] }))
+      }
+      async createAnswer() {
+        return { type: 'answer' as const, sdp: 'answer-sdp' }
+      }
+      async setLocalDescription() {
+        this.localDescription = { sdp: 'answer-sdp' }
+      }
+      close() {
+        peerClosed = true
+      }
+    }
+    vi.stubGlobal('RTCPeerConnection', Peer)
+
+    const handle = mountPhoneReceiver(host, {
+      baseUrl: '',
+      local: true,
+      pairTtlMs: 60_000,
+      getToken: async () => null,
+      onStream: (stream) => streams.push(stream),
+      onClose: () => {
+        closed = true
+      },
+      onLost: () => undefined,
+      transport: {
+        createPair: async () => ({ code: '424242', pairId: 'p' }),
+        putOffer: async () => undefined,
+        getOffer: async () => 'offer-sdp',
+        putAnswer: async () => undefined,
+        getAnswer: async () => null,
+      },
+    })
+
+    await vi.waitFor(() => {
+      expect(streams).toEqual([remote])
+    })
+    expect(host.querySelector('.phone-dialog')).toBeNull()
+    expect(host.querySelector('.phone-cancel')).toBeNull()
+    expect(peerClosed).toBe(false)
+    expect(closed).toBe(false)
+
+    handle.destroy()
+    expect(peerClosed).toBe(true)
+    vi.unstubAllGlobals()
+  })
+
+  it('Cancel before a remote track still aborts via onClose', async () => {
+    const host = document.createElement('div')
+    let closed = false
+    const handle = mountPhoneReceiver(host, {
+      baseUrl: '',
+      local: true,
+      pairTtlMs: 60_000,
+      getToken: async () => null,
+      onStream: () => undefined,
+      onClose: () => {
+        closed = true
+        handle.destroy()
+      },
+      onLost: () => undefined,
+      transport: {
+        createPair: async () => ({ code: '111111', pairId: 'p' }),
+        putOffer: async () => undefined,
+        getOffer: async () => null,
+        putAnswer: async () => undefined,
+        getAnswer: async () => null,
+      },
+    })
+    await vi.waitFor(() => {
+      expect(host.querySelector('.phone-cancel')).toBeTruthy()
+    })
+    host.querySelector('.phone-cancel')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(closed).toBe(true)
+    expect(host.querySelector('.phone-dialog')).toBeNull()
+  })
+
+  it('Escape while the QR is open aborts via onClose', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    let closed = false
+    const handle = mountPhoneReceiver(host, {
+      baseUrl: '',
+      local: true,
+      pairTtlMs: 60_000,
+      getToken: async () => null,
+      onStream: () => undefined,
+      onClose: () => {
+        closed = true
+        handle.destroy()
+        host.remove()
+      },
+      onLost: () => undefined,
+      transport: {
+        createPair: async () => ({ code: '555555', pairId: 'p' }),
+        putOffer: async () => undefined,
+        getOffer: async () => null,
+        putAnswer: async () => undefined,
+        getAnswer: async () => null,
+      },
+    })
+    await vi.waitFor(() => {
+      expect(host.querySelector('.phone-dialog')).toBeTruthy()
+    })
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(closed).toBe(true)
+    expect(document.querySelector('.phone-dialog')).toBeNull()
+  })
+
   it('shows a LAN QR in local mode without signing in', async () => {
     const host = document.createElement('div')
     const handle = mountPhoneReceiver(host, {

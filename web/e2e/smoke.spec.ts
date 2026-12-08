@@ -275,6 +275,17 @@ test.describe('MoveNest smoke', () => {
     await shot(page, 'phase13-phone-qr.png')
   })
 
+  test('Escape from the phone QR dialog does not leave it stuck on Home', async ({ page }) => {
+    await page.goto('/?camera=fixture:standing&timeScale=1&phoneQr=1#/play/exercise:squat')
+    const phone = page.getByRole('button', { name: 'Use phone camera' })
+    await expect(phone).toBeVisible({ timeout: 15_000 })
+    await phone.click()
+    await expect(page.getByRole('dialog', { name: 'Use phone camera' })).toBeVisible({ timeout: 15_000 })
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('listbox', { name: 'Games' })).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByRole('dialog', { name: 'Use phone camera' })).toHaveCount(0)
+  })
+
   test('a lost rooftop graphics context returns home', async ({ page }) => {
     await page.goto('/?camera=fixture:standing&timeScale=1#/play/game%3Arooftop-rush')
     const canvas = page.locator('#rooftop-canvas')
