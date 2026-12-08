@@ -75,6 +75,65 @@ export function planChecks(changedFiles) {
       timeoutMs: 3 * 60_000,
     })
   }
+
+  const sources = files.filter((f) => SOURCE_EXT.test(f) && !f.includes('node_modules/'))
+  if (sources.length) {
+    plan.push({
+      name: 'eslint',
+      command: 'npx',
+      args: ['eslint', '--no-error-on-unmatched-pattern', ...sources.slice(0, 40)],
+      timeoutMs: 3 * 60_000,
+    })
+    plan.push({
+      name: 'references',
+      command: 'node',
+      args: ['scripts/openai-review-evidence.mjs', 'references', ...sources.slice(0, 40)],
+      timeoutMs: 2 * 60_000,
+    })
+  }
+
+  for (const ws of WORKSPACES) {
+    const related = files
+      .filter((f) => f.startsWith(`${ws.dir}/`) && SOURCE_EXT.test(f) && !FULL_RUN_FILES.test(f))
+      .map((f) => f.slice(ws.dir.length + 1))
+      .slice(0, MAX_RELATED_FILES)
+    if (!related.length) continue
+    plan.push({
+      name: `coverage:${ws.dir}`,
+      command: 'npx',
+      args: ['vitest', 'related', '--run', '--passWithNoTests', '--coverage', ...related],
+      cwd: ws.dir,
+      timeoutMs: 8 * 60_000,
+    })
+  }
+
+  if (files.some((f) => f.startsWith('web/src/') || /vite\.config\./.test(f) || f === 'scripts/bundle-budget.mjs')) {
+    plan.push({
+      name: 'budget',
+      command: 'node',
+      args: ['scripts/openai-review-evidence.mjs', 'budget'],
+      timeoutMs: 5 * 60_000,
+    })
+  }
+
+  if (files.some((f) => f.startsWith('backend/lib/'))) {
+    plan.push({
+      name: 'iam',
+      command: 'node',
+      args: ['scripts/openai-review-evidence.mjs', 'iam'],
+      timeoutMs: 3 * 60_000,
+    })
+  }
+
+  if (files.some((f) => /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/.test(f))) {
+    plan.push({
+      name: 'audit',
+      command: 'npm',
+      args: ['audit', '--json'],
+      timeoutMs: 2 * 60_000,
+    })
+  }
+
   return plan
 }
 

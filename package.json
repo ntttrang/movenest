@@ -2,7 +2,7 @@
   "name": "movenest",
   "private": true,
   "version": "0.1.0",
-  "description": "MoveNest \u2014 family fitness in the browser with AWS + Bedrock AI coach",
+  "description": "MoveNest — family fitness in the browser with AWS + Bedrock AI coach",
   "workspaces": [
     "shared",
     "web",
@@ -35,5 +35,9 @@
   "engines": {
     "node": ">=20.19.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "eslint": "^10.16.0",
+    "typescript-eslint": "^8.75.0"
+  }
 }

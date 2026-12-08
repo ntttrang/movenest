@@ -23,13 +23,26 @@ describe('no-secret checks job', () => {
       'scripts/lib/openai-review/agent.mjs',
     ])
     const names = plan.map((p) => p.name)
-    assert.deepEqual(names, ['typecheck', 'tests:web (related)', 'tests:backend', 'tests:openai-review'])
+    assert.deepEqual(names, [
+      'typecheck',
+      'tests:web (related)',
+      'tests:backend',
+      'tests:openai-review',
+      'eslint',
+      'references',
+      'coverage:web',
+      'budget',
+    ])
     const web = plan.find((p) => p.name === 'tests:web (related)')
     assert.equal(web.cwd, 'web')
     assert.deepEqual(web.args.slice(0, 4), ['vitest', 'related', '--run', '--passWithNoTests'])
     assert.ok(web.args.includes('src/engine/motion.ts'))
     assert.ok(!web.args.some((a) => a.startsWith('web/')))
     assert.deepEqual(planChecks(['docs/x.md']).map((p) => p.name), ['typecheck'])
+    assert.deepEqual(
+      planChecks(['backend/lib/stack.ts', 'package-lock.json']).map((p) => p.name),
+      ['typecheck', 'tests:backend (related)', 'eslint', 'references', 'coverage:backend', 'iam', 'audit'],
+    )
   })
 
   it('runChecks never throws, records status, and redacts/truncates tails', () => {
@@ -42,7 +55,7 @@ describe('no-secret checks job', () => {
         return { status: 'failed', output: 'x', durationMs: 1 }
       },
     })
-    assert.deepEqual(out.checks.map((c) => c.status), ['passed', 'error'])
+    assert.deepEqual(out.checks.map((c) => c.status), ['passed', 'error', 'failed', 'failed', 'failed', 'failed'])
     assert.doesNotMatch(JSON.stringify(out), /sk-abcdefghijklmnopqrstuvwxyz/)
     const tail = tailOf(Array.from({ length: 500 }, (_, i) => `line ${i}`).join('\n'))
     assert.ok(tail.split('\n').length <= 40)

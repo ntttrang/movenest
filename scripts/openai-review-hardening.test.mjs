@@ -1006,7 +1006,7 @@ describe('Q5 verifier with real evidence and read-only tools', () => {
       first.tools.map((t) => t.name).sort(),
       VERIFY_TOOL_DEFINITIONS.map((t) => t.name).sort(),
     )
-    const readOnly = new Set(['read_file', 'grep', 'list_dir', 'get_diff', 'read_doc'])
+    const readOnly = new Set(['read_file', 'grep', 'list_dir', 'get_diff', 'read_doc', 'find_references'])
     assert.ok(first.tools.every((t) => readOnly.has(t.name)))
     assert.equal(first.store, false)
     assert.match(first.instructions, /confirm or reject|CONFIRM or REJECT/i)

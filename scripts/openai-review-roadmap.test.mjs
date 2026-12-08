@@ -15,6 +15,8 @@ import { filterFindings, mapSeverity } from './lib/openai-review/self-check.mjs'
 import { extractCandidates, verifyCandidates } from './lib/openai-review/candidates.mjs'
 import { classifyRiskTier, clampTier, tierProfile, resolveTier, dedupeCandidates } from './lib/openai-review/tiers.mjs'
 import { parseSourceryComments, suppressSourceryEcho } from './lib/openai-review/sourcery.mjs'
+import { diffIamStatements } from './lib/openai-review/iam-diff.mjs'
+import { buildReferenceIndex } from './openai-review-evidence.mjs'
 
 function msg(text) {
   return {
@@ -263,6 +265,36 @@ describe('Sourcery cross-check', () => {
     assert.equal(split.echoed.length, 1)
     assert.match(split.echoed[0].worthReason, /Sourcery/)
     assert.equal(split.inline[0].title, 'with trigger')
+  })
+})
+
+describe('checks evidence', () => {
+  it('diffs IAM statements and flags a new wildcard', () => {
+    const diff = diffIamStatements(
+      [{ Action: 's3:GetObject', Resource: 'arn:aws:s3:::bucket/*' }],
+      [
+        { Action: 's3:GetObject', Resource: 'arn:aws:s3:::bucket/*' },
+        { Action: '*', Resource: '*' },
+      ],
+    )
+    assert.equal(diff.added.length, 1)
+    assert.equal(diff.removed.length, 0)
+    assert.equal(diff.widened.length, 1)
+  })
+
+  it('builds a text reference index without executing it', () => {
+    const root = mkdtempSync(join(tmpdir(), 'mn-refs-'))
+    try {
+      mkdirSync(join(root, 'src'))
+      writeFileSync(join(root, 'src/a.ts'), 'export function totalReps() { return 1 }\n')
+      writeFileSync(join(root, 'src/b.ts'), 'import { totalReps } from "./a"\ntotalReps()\n')
+      const index = buildReferenceIndex(root, ['src/a.ts', 'src/b.ts'])
+      assert.equal(index.method, 'text')
+      assert.ok(index.symbols.totalReps.some((hit) => hit.kind === 'export' && hit.file === 'src/a.ts'))
+      assert.ok(index.symbols.totalReps.some((hit) => hit.kind === 'use' && hit.file === 'src/b.ts'))
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 
