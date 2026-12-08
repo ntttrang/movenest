@@ -121,6 +121,8 @@ export async function mountParty(host: PartyHost): Promise<PartyController> {
         timeScale: 1,
         skipIntro: host.skipIntro,
         durationMs: PARTY_ROUND_MS,
+        introMs: 2000,
+        practiceMs: 3000,
         config: { durationMs: PARTY_ROUND_MS },
         onEvent: (event) => {
           if (event.type === 'cue' && event.speak) {

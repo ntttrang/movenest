@@ -67,12 +67,20 @@ export class AudioBus {
     }
   }
 
-  play(name: SfxName): void {
+  play(name: SfxName | string, _opts?: { rate?: number }): void {
     if (this.muted) return
     const ctx = this.ensureCtx()
     if (ctx.state === 'suspended') void ctx.resume()
     const t0 = ctx.currentTime
-    switch (name) {
+    const mapped =
+      name === 'hiss' || name === 'plop'
+        ? 'hit'
+        : name === 'sparkle' || name === 'tick' || name === 'cheer'
+          ? name === 'cheer'
+            ? 'fanfare'
+            : 'pop'
+          : name
+    switch (mapped) {
       case 'countdown':
         this.beep(ctx, t0, 660, 0.12, 0.2)
         break
@@ -103,6 +111,13 @@ export class AudioBus {
     }
   }
 
+  /** Optional sample loader — replaced when dumpling audio attaches. */
+  async loadSamples(_map: Record<string, string>): Promise<void> {}
+
+  async music(_url: string): Promise<void> {}
+
+  stopMusic(): void {}
+
   /** Speak a short cue; coalesces identical phrases within 1.2s. */
   speak(phrase: string): void {
     if (this.muted || !phrase) return
@@ -119,7 +134,7 @@ export class AudioBus {
     speechSynthesis.speak(u)
   }
 
-  private ensureCtx(): AudioContext {
+  ensureCtx(): AudioContext {
     if (!this.ctx) {
       const AC =
         window.AudioContext ||

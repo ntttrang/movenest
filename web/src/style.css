@@ -104,11 +104,46 @@ body {
 .stage {
   position: relative;
   width: 100%;
+  min-height: 70vh;
   aspect-ratio: 16 / 9;
   background: #05060c;
   border-radius: var(--radius);
   overflow: hidden;
   border: 2px solid var(--panel-border);
+}
+
+.demo-banner {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 3;
+  margin: 0;
+  padding: 0.55rem 1rem;
+  text-align: center;
+  font-weight: 800;
+  font-size: 0.95rem;
+  color: #1d1838;
+  background: linear-gradient(90deg, #ffc857, #e5484d);
+}
+
+.auth-details {
+  max-width: 720px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius);
+  padding: 0.75rem 1.25rem 1rem;
+}
+
+.auth-details > summary {
+  cursor: pointer;
+  font-weight: 800;
+  font-size: 1.1rem;
+  list-style: none;
+}
+
+.auth-details > summary::-webkit-details-marker {
+  display: none;
 }
 
 .stage video,

@@ -1,4 +1,5 @@
 import type {
+  ImageDrawOpts,
   OutlineSeg,
   RendererLike,
   SpriteOpts,
@@ -22,6 +23,16 @@ export function createRenderer(
   h: number,
 ): RendererLike {
   const aspect = w / Math.max(1, h)
+  let shakeUntil = 0
+  let shakePx = 0
+
+  const applyShake = () => {
+    const now = performance.now()
+    if (now >= shakeUntil || shakePx <= 0) return
+    const mag = shakePx * ((shakeUntil - now) / 200)
+    ctx.translate((Math.random() - 0.5) * 2 * mag, (Math.random() - 0.5) * 2 * mag)
+  }
+
   const api: RendererLike = {
     w,
     h,
@@ -35,6 +46,7 @@ export function createRenderer(
     text(s, at, o) {
       const p = api.px(at)
       ctx.save()
+      applyShake()
       ctx.globalAlpha = 1
       ctx.fillStyle = o?.color ?? '#eef0ff'
       ctx.font = `${o?.size ?? 28}px system-ui, sans-serif`
@@ -47,6 +59,7 @@ export function createRenderer(
       const pa = api.px(a)
       const pb = api.px(b)
       ctx.save()
+      applyShake()
       ctx.strokeStyle = o?.color ?? '#eef0ff'
       ctx.lineWidth = o?.width ?? 3
       ctx.beginPath()
@@ -59,6 +72,7 @@ export function createRenderer(
       const p = api.px(at)
       const rad = api.len(r)
       ctx.save()
+      applyShake()
       ctx.strokeStyle = o?.color ?? '#3dd6c6'
       ctx.lineWidth = o?.width ?? 6
       ctx.beginPath()
@@ -67,7 +81,35 @@ export function createRenderer(
       ctx.restore()
     },
     sprite(id, at, o) {
-      drawSprite(ctx, id, api.px(at), o)
+      const p = api.px(at)
+      ctx.save()
+      applyShake()
+      drawSprite(ctx, id, p, withSquash(o))
+      ctx.restore()
+    },
+    image(bitmap, at, o) {
+      const p = api.px(at)
+      const scale = o?.scale ?? 1
+      const sx = (o?.sx ?? 1) * scale
+      const sy = (o?.sy ?? 1) * scale
+      const bw =
+        o?.w ??
+        (typeof (bitmap as ImageBitmap).width === 'number'
+          ? (bitmap as ImageBitmap).width
+          : 64)
+      const bh =
+        o?.h ??
+        (typeof (bitmap as ImageBitmap).height === 'number'
+          ? (bitmap as ImageBitmap).height
+          : 64)
+      ctx.save()
+      applyShake()
+      ctx.translate(p.x, p.y)
+      ctx.rotate(o?.rot ?? 0)
+      ctx.globalAlpha = o?.alpha ?? 1
+      ctx.scale(sx, sy)
+      ctx.drawImage(bitmap, -bw / 2, -bh / 2, bw, bh)
+      ctx.restore()
     },
     attach(id, body, anchor) {
       const aspectNow = w / Math.max(1, h)
@@ -89,6 +131,7 @@ export function createRenderer(
     burst(at, kind) {
       const p = api.px(at)
       ctx.save()
+      applyShake()
       ctx.fillStyle = kind === 'chili' ? '#ff6b7a' : '#f5d76e'
       ctx.globalAlpha = 0.85
       ctx.beginPath()
@@ -96,8 +139,17 @@ export function createRenderer(
       ctx.fill()
       ctx.restore()
     },
+    shake(px, ms) {
+      shakePx = px
+      shakeUntil = performance.now() + ms
+    },
   }
   return api
+}
+
+function withSquash(o?: SpriteOpts): SpriteOpts {
+  if (!o?.sx && !o?.sy) return o ?? {}
+  return { ...o, scale: (o.scale ?? 1) * ((o.sx ?? 1) + (o.sy ?? 1)) / 2 }
 }
 
 function clamp01(n: number): number {
@@ -106,4 +158,4 @@ function clamp01(n: number): number {
   return n
 }
 
-export type { TextOpts, StrokeOpts, SpriteOpts, OutlineSeg }
+export type { TextOpts, StrokeOpts, SpriteOpts, OutlineSeg, ImageDrawOpts }

@@ -14,6 +14,19 @@ export const DEFAULT_ONE_EURO: Readonly<OneEuroParams> = {
   dCutoff: 1.0,
 }
 
+/** Faster tracking for wrists / hands so the basket keeps up. */
+export const WRIST_ONE_EURO: Readonly<OneEuroParams> = {
+  minCutoff: 1.5,
+  beta: 0.08,
+  dCutoff: 1.0,
+}
+
+/** MediaPipe pose indices that drive the steamer basket. */
+export const FAST_JOINT_INDICES: ReadonlySet<number> = new Set([
+  15, 16, // wrists
+  17, 18, 19, 20, 21, 22, // hands
+])
+
 function smoothingFactor(te: number, cutoff: number): number {
   const r = 2 * Math.PI * cutoff * te
   return r / (r + 1)
@@ -57,19 +70,36 @@ export class OneEuroFilter1D {
   }
 }
 
+export type JointParamsMap = ReadonlyMap<number, OneEuroParams> | Readonly<Record<number, OneEuroParams>>
+
+function paramsFor(
+  map: JointParamsMap | undefined,
+  index: number,
+  fallback: OneEuroParams,
+): OneEuroParams {
+  if (!map) return fallback
+  if (map instanceof Map) return map.get(index) ?? fallback
+  return (map as Record<number, OneEuroParams>)[index] ?? fallback
+}
+
 export class LandmarkSmoother {
   private filters: Array<{ x: OneEuroFilter1D; y: OneEuroFilter1D }> = []
 
-  constructor(private readonly params: OneEuroParams = DEFAULT_ONE_EURO) {}
+  constructor(
+    private readonly params: OneEuroParams = DEFAULT_ONE_EURO,
+    private readonly perJoint?: JointParamsMap,
+  ) {}
 
   smooth(
     tMs: number,
     joints: ReadonlyArray<{ x: number; y: number; v?: number }>,
   ): Array<{ x: number; y: number; v: number }> {
     while (this.filters.length < joints.length) {
+      const i = this.filters.length
+      const p = paramsFor(this.perJoint, i, this.params)
       this.filters.push({
-        x: new OneEuroFilter1D(this.params),
-        y: new OneEuroFilter1D(this.params),
+        x: new OneEuroFilter1D(p),
+        y: new OneEuroFilter1D(p),
       })
     }
     return joints.map((j, i) => {
@@ -88,4 +118,11 @@ export class LandmarkSmoother {
       f.y.reset()
     }
   }
+}
+
+/** Default per-joint map: wrists/hands use WRIST_ONE_EURO. */
+export function defaultJointParams(): Map<number, OneEuroParams> {
+  const map = new Map<number, OneEuroParams>()
+  for (const i of FAST_JOINT_INDICES) map.set(i, WRIST_ONE_EURO)
+  return map
 }

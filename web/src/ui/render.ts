@@ -65,40 +65,6 @@ export function mountShell(root: HTMLElement): void {
         </div>
       </header>
 
-      <section id="auth-panel" class="auth-panel" hidden>
-        <p class="auth-title">Family sign-in</p>
-        <p id="auth-hint" class="auth-hint"></p>
-        <form id="auth-form" class="auth-form">
-          <label>Email <input id="auth-email" type="email" autocomplete="username" required /></label>
-          <label>Password <input id="auth-password" type="password" autocomplete="current-password" required minlength="8" /></label>
-          <label id="confirm-code-label" hidden>Confirmation code
-            <input id="auth-confirm-code" type="text" inputmode="numeric" autocomplete="one-time-code" />
-          </label>
-          <div class="auth-actions">
-            <button type="submit" class="btn primary" id="btn-signin">Sign in</button>
-            <button type="button" class="btn ghost" id="btn-signup">Sign up</button>
-            <button type="button" class="btn ghost" id="btn-confirm" hidden>Confirm code</button>
-            <button type="button" class="btn ghost" id="btn-demo-login">Demo family</button>
-            <button type="button" class="btn ghost" id="btn-signout" hidden>Sign out</button>
-          </div>
-        </form>
-        <p id="auth-status" class="auth-status" role="status"></p>
-      </section>
-
-      <section id="players-panel" class="players-panel" hidden>
-        <p class="auth-title">Family players</p>
-        <div class="players-row">
-          <label>Active player
-            <select id="player-select" class="activity-select" aria-label="Active player"></select>
-          </label>
-          <form id="player-create-form" class="player-create-form">
-            <input id="player-name" type="text" maxlength="40" placeholder="New player name" required />
-            <button type="submit" class="btn ghost compact">Add</button>
-          </form>
-        </div>
-        <p id="players-status" class="auth-status" role="status"></p>
-      </section>
-
       <nav class="activity-bar" aria-label="Activity">
         <label class="activity-label">
           Activity
@@ -118,12 +84,14 @@ export function mountShell(root: HTMLElement): void {
           <div id="stage" class="stage mirrored" aria-label="Webcam stage">
             <video id="video" playsinline muted></video>
             <canvas id="overlay"></canvas>
+            <p id="demo-banner" class="demo-banner" hidden role="status">Preview: Kip is playing. Press Start camera to play yourself.</p>
           </div>
           <p id="status" class="status" role="status"></p>
           <div class="actions">
             <button type="button" id="btn-start" class="btn primary">Start camera</button>
             <button type="button" id="btn-phone" class="btn ghost">Use phone camera</button>
-            <button type="button" id="btn-demo" class="btn ghost">Try demo pose</button>
+            <button type="button" id="btn-demo" class="btn ghost compact">Try demo pose</button>
+            <button type="button" id="btn-pointer" class="btn ghost compact" hidden>Play without camera</button>
             <button type="button" id="btn-reset" class="btn ghost" disabled>Save &amp; reset</button>
             <button type="button" id="btn-download-landmarks" class="btn ghost" hidden>Download landmarks</button>
           </div>
@@ -134,6 +102,43 @@ export function mountShell(root: HTMLElement): void {
           <p class="hint">Up to 2 people. Left-of-screen is Player 1. Sessions save locally until you sign in.</p>
         </aside>
       </main>
+
+      <details id="auth-details" class="auth-details">
+        <summary>Family sign-in</summary>
+        <section id="auth-panel" class="auth-panel">
+          <p class="auth-title">Family sign-in</p>
+          <p id="auth-hint" class="auth-hint"></p>
+          <form id="auth-form" class="auth-form">
+            <label>Email <input id="auth-email" type="email" autocomplete="username" required /></label>
+            <label>Password <input id="auth-password" type="password" autocomplete="current-password" required minlength="8" /></label>
+            <label id="confirm-code-label" hidden>Confirmation code
+              <input id="auth-confirm-code" type="text" inputmode="numeric" autocomplete="one-time-code" />
+            </label>
+            <div class="auth-actions">
+              <button type="submit" class="btn primary" id="btn-signin">Sign in</button>
+              <button type="button" class="btn ghost" id="btn-signup">Sign up</button>
+              <button type="button" class="btn ghost" id="btn-confirm" hidden>Confirm code</button>
+              <button type="button" class="btn ghost" id="btn-demo-login">Demo family</button>
+              <button type="button" class="btn ghost" id="btn-signout" hidden>Sign out</button>
+            </div>
+          </form>
+          <p id="auth-status" class="auth-status" role="status"></p>
+        </section>
+
+        <section id="players-panel" class="players-panel" hidden>
+          <p class="auth-title">Family players</p>
+          <div class="players-row">
+            <label>Active player
+              <select id="player-select" class="activity-select" aria-label="Active player"></select>
+            </label>
+            <form id="player-create-form" class="player-create-form">
+              <input id="player-name" type="text" maxlength="40" placeholder="New player name" required />
+              <button type="submit" class="btn ghost compact">Add</button>
+            </form>
+          </div>
+          <p id="players-status" class="auth-status" role="status"></p>
+        </section>
+      </details>
 
       <section class="panels" aria-label="History and coach" id="panels">
         <div class="panel">

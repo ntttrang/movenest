@@ -1,6 +1,6 @@
 import { mulberry32 } from '../../../engine/rng'
 
-export type DropKind = 'good' | 'bad'
+export type DropKind = 'good' | 'bad' | 'gold'
 
 export interface ScheduledDrop {
   id: number
@@ -14,6 +14,8 @@ export interface ScheduleOpts {
   durationMs: number
   count: number
   badRatio?: number
+  /** Chance a non-bad drop becomes a golden dumpling (default 0). */
+  goldRatio?: number
   marginMs?: number
 }
 
@@ -21,6 +23,7 @@ export interface ScheduleOpts {
 export function buildSchedule(seed: number, opts: ScheduleOpts): ScheduledDrop[] {
   const rng = mulberry32(seed >>> 0)
   const badRatio = opts.badRatio ?? 0.25
+  const goldRatio = opts.goldRatio ?? 0
   const margin = opts.marginMs ?? 900
   const span = Math.max(1, opts.durationMs - margin * 2)
   const drops: ScheduledDrop[] = []
@@ -29,7 +32,8 @@ export function buildSchedule(seed: number, opts: ScheduleOpts): ScheduledDrop[]
     const jitter = (rng() - 0.5) * 0.08
     const tMs = Math.round(margin + clamp01(slot + jitter) * span)
     const localX = clamp01(0.18 + rng() * 0.64)
-    const kind: DropKind = rng() < badRatio ? 'bad' : 'good'
+    let kind: DropKind = rng() < badRatio ? 'bad' : 'good'
+    if (kind === 'good' && goldRatio > 0 && rng() < goldRatio) kind = 'gold'
     drops.push({ id: i, tMs, localX, kind })
   }
   drops.sort((a, b) => a.tMs - b.tMs)
