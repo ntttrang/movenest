@@ -27,4 +27,20 @@ describe('activity manifest', () => {
     const again = await loadActivity({ id: 'targets' })
     expect(again).toBe(targets)
   })
+
+  it('prefetches catalog games without rejecting (home carousel focus)', async () => {
+    const rejections: unknown[] = []
+    const onReject = (reason: unknown) => {
+      rejections.push(reason)
+    }
+    process.on('unhandledRejection', onReject)
+    try {
+      prefetchActivity({ id: 'catalog', key: 'game:jelly-bonk' })
+      // Allow the dynamic import microtask to settle.
+      await new Promise((r) => setTimeout(r, 50))
+      expect(rejections).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onReject)
+    }
+  })
 })

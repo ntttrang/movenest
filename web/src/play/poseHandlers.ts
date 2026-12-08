@@ -2,7 +2,11 @@
  * Decoupled detect/render loop — lazy-loaded so the entry stays under budget.
  */
 import { POSE_CONNECTIONS } from '@movenest/shared'
-import { shouldProcessFrame } from '../camera/frameGate'
+import {
+  DEMO_STREAM_INTERVAL_MS,
+  FIXTURE_STREAM_INTERVAL_MS,
+  shouldProcessFrame,
+} from '../camera/frameGate'
 import { mirrorLandmarksToScreen } from '../engine/body'
 import { countdownLabel, idleCountdown, tickCountdown } from '../engine/countdown'
 import { drawCountdownOverlay, drawFramingBanner } from '../engine/draw'
@@ -148,12 +152,16 @@ export function createPoseHandlers(host: PoseHost) {
     if (!ctx || video.readyState < 2) return
     if (!h0.fixtureCamera && !h0.tracker) return
     host.resizeOverlay()
+    // Demo/fixture canvas.captureStream often leaves currentTime stuck (Safari).
+    // Gate those on rAF; live webcam/phone still dedupes on currentTime.
+    // Use host.syntheticStream — never infer from stopDemo (phone relay has cleanup too).
     const gate = shouldProcessFrame({
-      syntheticStream: !!(h0.fixtureCamera || h0.stopDemo),
+      syntheticStream: !!h0.syntheticStream,
       videoCurrentTime: video.currentTime,
       lastVideoTime: h0.lastVideoTime,
       nowMs: now,
       lastTsMs: h0.lastTs,
+      minIntervalMs: h0.fixtureCamera ? FIXTURE_STREAM_INTERVAL_MS : DEMO_STREAM_INTERVAL_MS,
     })
     host.set({ lastVideoTime: gate.nextLastVideoTime })
     if (gate.process && !h0.detectBusy) {
