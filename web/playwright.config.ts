@@ -3,8 +3,8 @@ import { defineConfig, devices } from '@playwright/test'
 const port = Number(process.env.E2E_PORT ?? 4173)
 
 /**
- * Playwright smoke config. Browsers are only needed when RUN_E2E=1 —
- * CI skips this by default so the Playwright browser download stays optional.
+ * Playwright smoke config. CI always runs e2e for Phase 3 UI regressions
+ * (carousel / Ready Check / fixture flows; no AWS required).
  */
 export default defineConfig({
   testDir: './e2e',

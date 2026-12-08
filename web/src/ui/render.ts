@@ -62,13 +62,19 @@ function leaderboardActivityOptions(): string {
   }).join('')
 }
 
+/** Static play chrome. Uses a fragment so we never assign to Element.innerHTML. */
 export function mountShell(root: HTMLElement): void {
-  root.innerHTML = `
+  const html = `
     <div class="app" id="app-shell">
       <header class="top">
         <div class="brand-block">
           <p class="brand">MoveNest</p>
           <p class="tagline">Your body is the controller</p>
+          <nav class="play-top-nav" aria-label="Primary">
+            <a href="#/" class="home-nav-link">Home</a>
+            <a href="#/family" class="home-nav-link">Family</a>
+            <a href="#/coach" class="home-nav-link">Coach</a>
+          </nav>
         </div>
         <div class="top-meta">
           <span id="mode-badge" class="mode-badge">Guest · local only</span>
@@ -197,6 +203,8 @@ export function mountShell(root: HTMLElement): void {
       </div>
     </div>
   `
+  root.replaceChildren()
+  root.append(document.createRange().createContextualFragment(html))
 }
 
 export function renderStatus(
@@ -210,6 +218,20 @@ export function renderStatus(
   el.hidden = !msg
 }
 
+function para(cls: string, text: string): HTMLParagraphElement {
+  const p = document.createElement('p')
+  p.className = cls
+  p.textContent = text
+  return p
+}
+
+function fillCard(
+  card: HTMLElement,
+  rows: Array<readonly [string, string]>,
+): void {
+  for (const [cls, text] of rows) card.append(para(cls, text))
+}
+
 export function renderActivityHud(
   container: HTMLElement,
   players: ActivityHud[],
@@ -220,29 +242,31 @@ export function renderActivityHud(
   if (container.dataset.hudSig === signature) return
   container.dataset.hudSig = signature
 
+  container.replaceChildren()
   if (players.length === 0) {
-    container.innerHTML = `
-      <article class="player-card empty">
-        <p class="player-label">Players</p>
-        <p class="player-reps">—</p>
-        <p class="player-cue">Start the camera to begin</p>
-      </article>
-    `
+    const card = document.createElement('article')
+    card.className = 'player-card empty'
+    fillCard(card, [
+      ['player-label', 'Players'],
+      ['player-reps', '—'],
+      ['player-cue', 'Start the camera to begin'],
+    ])
+    container.append(card)
     return
   }
 
-  container.innerHTML = players
-    .map(
-      (p) => `
-      <article class="player-card" style="--player-color: ${p.color}">
-        <p class="player-label">${p.label}</p>
-        <p class="player-reps">${p.primary}</p>
-        <p class="player-cue">${p.cue}</p>
-        <p class="player-angle">${p.detail ?? ''}</p>
-      </article>
-    `,
-    )
-    .join('')
+  for (const p of players) {
+    const card = document.createElement('article')
+    card.className = 'player-card'
+    card.style.setProperty('--player-color', p.color)
+    fillCard(card, [
+      ['player-label', p.label],
+      ['player-reps', p.primary],
+      ['player-cue', p.cue],
+      ['player-angle', p.detail ?? ''],
+    ])
+    container.append(card)
+  }
 }
 
 export function activityHint(choice: ActivityChoice): string {
@@ -263,12 +287,14 @@ export function renderPlayerSelect(
   players: Player[],
   activeId: string | null,
 ): void {
-  select.innerHTML = players
-    .map(
-      (p) =>
-        `<option value="${p.id}" ${p.id === activeId ? 'selected' : ''}>${p.name}</option>`,
-    )
-    .join('')
+  select.replaceChildren()
+  for (const p of players) {
+    const opt = document.createElement('option')
+    opt.value = p.id
+    opt.textContent = p.name
+    if (p.id === activeId) opt.selected = true
+    select.append(opt)
+  }
 }
 
 export function showRoundSummary(
@@ -280,16 +306,18 @@ export function showRoundSummary(
   const body = root.querySelector('#round-summary-body') as HTMLElement
   const titleEl = root.querySelector('#round-summary-title') as HTMLElement
   titleEl.textContent = title
-  body.innerHTML = rows
-    .map(
-      (r) => `
-      <article class="summary-row" style="--player-color: ${r.color}">
-        <p class="player-label">${r.label}</p>
-        <p class="player-reps">${r.primary}</p>
-        <p class="player-angle">${r.detail ?? ''}</p>
-      </article>`,
-    )
-    .join('')
+  body.replaceChildren()
+  for (const r of rows) {
+    const article = document.createElement('article')
+    article.className = 'summary-row'
+    article.style.setProperty('--player-color', r.color)
+    fillCard(article, [
+      ['player-label', r.label],
+      ['player-reps', r.primary],
+      ['player-angle', r.detail ?? ''],
+    ])
+    body.append(article)
+  }
   overlay.hidden = false
 }
 
