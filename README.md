@@ -2,7 +2,7 @@
 
 **Your body is the controller.**
 
-MoveNest is a browser app where a family plays games and works out by moving in front of a laptop webcam. There's nothing to install and no controller. Pose tracking runs entirely in the browser with MediaPipe, so camera frames never leave the device.
+MoveNest is a browser app where a family plays games and works out by moving in front of a laptop webcam. There's nothing to install and no controller. Pose tracking runs entirely in the browser with MediaPipe. Laptop camera frames stay on the laptop; optional Phone Cam streams phone video over the local network to the laptop for inference and does **not** send video to AWS.
 
 It is a portfolio take on the idea behind Fire Motion: a real-time computer-vision front end plus hands-on **AWS serverless** and **Amazon Bedrock GenAI** engineering. Original names and art only (Kip, Pia, Tock, Chef Bao). Fire TV, Vega, Unity, and an Android companion are out of scope.
 
@@ -28,8 +28,8 @@ Every inventory row and the PR that landed it: **[docs/ROADMAP-PARITY.md](./docs
 | **Breathe & Bend** | 28 poses and 9 sessions (including Moon Breath and Starlight Rest). Ghost outline turns green limb by limb; holds need match + stillness |
 | **Nest Gym** | 10 exercises (floor push-up / plank / glute bridge → standing wall push-up, standing plank, standing hip hinge). Workouts: Wake-Up Five, Leg Day Lite, Cardio Burst, Core Builder, Family Circuit (2P). One cue at a time |
 | **Arcade** | Rooftop Rush (Tock runs the empty lane; Three.js lazy) and Comet Patrol (step to aim, auto-fire, jog to recharge) |
-| **Coach** | Async Bedrock Converse tool loop over sessions, catalog, programs, and match history. Plans that misstate catalog minutes are dropped. Plan Lab ranks alternatives offline |
-| **Phone Cam** | Signed-in laptop shows a scannable QR + 6-digit code; phone streams over STUN on the LAN. Inference stays on the laptop |
+| **Coach** | Async Bedrock Converse tool loop over sessions, catalog, programs, and match history. Plans that misstate catalog minutes are dropped. Plan Lab ranks alternatives via the deployed Bedrock coach (sign-in required) |
+| **Phone Cam** | Signed-in laptop shows a scannable QR + 6-digit code; phone sends video to the laptop over WebRTC (STUN for ICE; no TURN). Inference stays on the laptop |
 
 ## Architecture
 
@@ -55,12 +55,12 @@ flowchart LR
   GH[GitHub Actions] -->|OIDC| CDK[AWS CDK deploy]
 ```
 
-Phone video does not go to AWS — pairing is a few HTTP polls. Key decisions and rejected alternatives: [PLAN.md](./PLAN.md). ADRs: [docs/adr](./docs/adr).
+Phone video stays on the LAN peer connection — it is not uploaded. Pairing is a few HTTP polls that exchange SDP (which can include ICE/network-address metadata) with a short TTL. Key decisions and rejected alternatives: [PLAN.md](./PLAN.md). ADRs: [docs/adr](./docs/adr).
 
-- **Pose stays in the browser.** Only sessions, scores, landmark recordings, and coach requests reach AWS.
+- **Pose stays in the browser.** Cloud sync (when signed in) stores sessions, scores, player names, match records, landmark recordings, coach jobs, and short-lived Phone Cam pairing payloads — never video frames.
 - **CDK (TypeScript)** owns Cognito, the HTTP API, Lambdas, DynamoDB, S3 (web + recordings), CloudFront, Bedrock IAM, Budgets, and CloudWatch.
 - **Bedrock AI coach** is an async job with schema / groundedness / safety evals (`npm run eval:coach`).
-- **Guardrails:** Cognito JWT, API throttling, per-family coach quota, Lambda reserved concurrency, $10/month Budgets alert, least-privilege IAM, Bedrock token alarm.
+- **Guardrails:** Cognito JWT, API throttling, per-family coach quota, Lambda reserved concurrency, $10/month Budgets **email** alerts, least-privilege IAM, Bedrock token **alarm** (notify; they do not hard-stop spend by themselves).
 
 ## Tech stack
 
@@ -90,6 +90,7 @@ Requires Node.js 20.19+ or 22.12+ and a desktop browser with a webcam (Chrome or
 ```bash
 npm install
 npm run build -w @movenest/shared
+npm run vendor:mediapipe # optional; web prebuild also vendors WASM for offline/CDN-free loads
 npm run dev              # http://127.0.0.1:5173 (guest / localStorage)
 npm test                 # shared + web + backend + OpenAI reviewer unit tests
 npm run build            # shared, web, backend
@@ -97,6 +98,7 @@ npm run budget           # first-load gzip gate (needs web build)
 npm run synth            # CDK synth (no AWS credentials)
 npm run eval:coach       # coach harness vs mocked Bedrock
 npm run eval:motion      # motion primitive evals
+npx playwright install chromium
 npm run test:e2e         # Playwright fixture smokes (CI sets RUN_E2E=1)
 ```
 
@@ -122,7 +124,7 @@ Local setup copies [`.env.example`](./.env.example) → `.env.local` (gitignored
 
 | Name | Where | Purpose |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | GitHub **repository secret** (owner adds) | OpenAI PR reviewer + optional eval harness. Jobs skip green if unset — see [docs/AI-REVIEW.md](./docs/AI-REVIEW.md) |
+| `OPENAI_API_KEY` | GitHub **repository secret** (owner adds) | OpenAI PR reviewer (skips green if unset) and the **manual** `openai-review-eval` / `eval:ai-review` harness (requires the key; fails if missing). See [docs/AI-REVIEW.md](./docs/AI-REVIEW.md) |
 | `CODERABBIT_TRIGGER_TOKEN` | Optional repo secret | Human-authored `@coderabbitai review` trigger |
 | `AWS_DEPLOY_ENABLED` | Repo **variable** | Must be `true` before the deploy workflow touches AWS |
 | Deploy role / account IDs | Secrets/vars from SETUP-AWS | OIDC deploy only; no long-lived AWS access keys |
@@ -135,7 +137,7 @@ Local setup copies [`.env.example`](./.env.example) → `.env.local` (gitignored
 | [`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml) | OIDC `cdk deploy` on `main`, gated by `AWS_DEPLOY_ENABLED` |
 | **CodeRabbit** | GitHub App + [`.coderabbit.yaml`](./.coderabbit.yaml); [coderabbit-trigger.yml](./.github/workflows/coderabbit-trigger.yml) posts `@coderabbitai review` |
 | **Sourcery** | Free GitHub App on public PRs (inline findings; no config in this repo) |
-| **OpenAI PR reviewer** ([PR #17](https://github.com/ntttrang/movenest/pull/17)) | Agentic Responses loop → self-check → COMMENT-only review. Needs owner secret `OPENAI_API_KEY`. Manual eval: `openai-review-eval.yml` / `npm run eval:ai-review` |
+| **OpenAI PR reviewer** ([PR #17](https://github.com/ntttrang/movenest/pull/17)) | Agentic Responses loop → self-check → COMMENT-only review on **same-repo, non-draft** PRs to `main` when `OPENAI_API_KEY` is set (forks/drafts skipped). Manual eval: `openai-review-eval.yml` / `npm run eval:ai-review` (key required) |
 
 Details, risk notes, and key setup: [docs/AI-REVIEW.md](./docs/AI-REVIEW.md). Roadmap toward a stronger reviewer: [docs/reviews/ai-review-10-of-10.md](./docs/reviews/ai-review-10-of-10.md).
 
@@ -149,11 +151,17 @@ Measured in this checkout (build shared first, same order as CI):
 | First-load JS | `npm run build -w @movenest/web && npm run budget` | **53.86 kB** gzip (entry 27.28 + zod 26.58); gate **≤ 55 kB** |
 | Coach eval | `npm run eval:coach` | **8/8** offline fixtures PASS; p95 latency 5 ms (budget 25 000 ms) |
 
-Chunk history: [docs/PERF.md](./docs/PERF.md). Live Bedrock is opt-in: `npm run eval:coach -- --live` after SETUP-AWS.
+Chunk history: [docs/PERF.md](./docs/PERF.md). Live Bedrock is opt-in after SETUP-AWS — forward the flag into the workspace script:
+
+```bash
+npm run eval:coach -w @movenest/backend -- --live
+```
+
+(`npm run eval:coach -- --live` from the root does **not** pass `--live` through today.)
 
 ## Cost
 
-Estimate for light demo use (details in [PLAN.md](./PLAN.md#6-cost-estimate-estimate-not-a-quote)): **≈ $3–7 / month**, mostly Bedrock tokens, covered by sign-up credits when present. Phone Cam adds no TURN and no WebSocket API. A $10 Budgets alarm and a daily Bedrock input-token alarm bound surprise spend.
+Estimate for light demo use (details in [PLAN.md](./PLAN.md#6-cost-estimate-estimate-not-a-quote)): **≈ $3–7 / month**, mostly Bedrock tokens, covered by sign-up credits when present. Phone Cam adds no TURN and no WebSocket API. A $10 Budgets alert and a daily Bedrock input-token alarm **notify** (email/SNS); quotas and throttling are the hard spend bounds.
 
 ## Docs
 
