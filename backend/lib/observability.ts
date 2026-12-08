@@ -188,6 +188,56 @@ export class MoveNestObservability extends Construct {
       }),
     )
 
+    const inputTokens = new cloudwatch.Metric({
+      namespace: METRIC_NAMESPACE,
+      metricName: 'BedrockInputTokens',
+      dimensionsMap: { service: 'coachWorker' },
+      statistic: 'Sum',
+      period: cdk.Duration.days(1),
+    })
+    const tokenAlarm = new cloudwatch.Alarm(this, 'BedrockInputTokensDaily', {
+      alarmDescription: 'MoveNest Bedrock input tokens over 1 million in a day',
+      metric: inputTokens,
+      threshold: 1_000_000,
+      evaluationPeriods: 1,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    })
+    tokenAlarm.addAlarmAction(alarmAction)
+
+    this.dashboard.addWidgets(
+      new cloudwatch.GraphWidget({
+        title: 'Play mix',
+        left: ['party', 'arcade', 'exercise', 'workout', 'pose', 'flow'].map(
+          (family) =>
+            new cloudwatch.Metric({
+              namespace: METRIC_NAMESPACE,
+              metricName: 'PlayMix',
+              dimensionsMap: { service: 'api', family },
+              statistic: 'Sum',
+              period: cdk.Duration.hours(1),
+            }),
+        ),
+        width: 12,
+      }),
+    )
+
+    this.dashboard.addWidgets(
+      new cloudwatch.GraphWidget({
+        title: 'Phone Cam',
+        left: ['PairingStarted', 'PairingConnected'].map(
+          (metricName) =>
+            new cloudwatch.Metric({
+              namespace: METRIC_NAMESPACE,
+              metricName,
+              dimensionsMap: { service: 'api' },
+              statistic: 'Sum',
+              period: cdk.Duration.hours(1),
+            }),
+        ),
+        width: 12,
+      }),
+    )
+
     this.dashboard.addWidgets(
       new cloudwatch.GraphWidget({
         title: 'Bedrock token usage',

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { ACTIVITY_CATALOG, ACTIVITY_KEYS } from './catalogData.js'
 import {
-  ACTIVITY_CATALOG,
   CATALOG_VERSION,
   activityFromKey,
   activityKey,
+  activityRankRules,
   isActivityKey,
 } from './catalog.js'
 
@@ -51,5 +52,13 @@ describe('ACTIVITY_CATALOG', () => {
     expect(ACTIVITY_CATALOG['party:nest-party'].scoreKind).toBe('match')
     expect(ACTIVITY_CATALOG['game:rooftop-rush'].better).toBe('lower')
     expect(ACTIVITY_CATALOG['game:rooftop-rush'].combine).toBe('min')
+    for (const key of ACTIVITY_KEYS) {
+      expect(isActivityKey(key)).toBe(true)
+      expect(activityRankRules(key)).toEqual({
+        combine: ACTIVITY_CATALOG[key].combine,
+        better: ACTIVITY_CATALOG[key].better,
+      })
+    }
+    expect(isActivityKey('exercise:push-up')).toBe(false)
   })
 })

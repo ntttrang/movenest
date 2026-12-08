@@ -104,23 +104,4 @@ export function createFixtureCamera(name: string): FixtureCamera {
   }
 }
 
-/** Parse `?camera=fixture:<name>` from a search string. */
-export function parseFixtureCameraParam(
-  search: string = typeof location !== 'undefined' ? location.search : '',
-): string | null {
-  const raw = new URLSearchParams(search).get('camera')
-  if (!raw?.startsWith('fixture:')) return null
-  const name = raw.slice('fixture:'.length).trim()
-  return name || null
-}
-
-/** Parse `?timeScale=` (default 1). */
-export function parseTimeScale(
-  search: string = typeof location !== 'undefined' ? location.search : '',
-): number {
-  const raw = new URLSearchParams(search).get('timeScale')
-  if (raw == null || raw === '') return 1
-  const n = Number(raw)
-  if (!Number.isFinite(n) || n <= 0) return 1
-  return Math.min(32, n)
-}
+export { parseFixtureBlockMs, parseFixtureCameraParam, parseTimeScale } from './fixtureQuery'

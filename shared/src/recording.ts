@@ -119,9 +119,151 @@ export function encodeRecording(recording: SkeletonRecording): string {
   return JSON.stringify(parsed)
 }
 
+export function decodeAnyRecording(raw: string): SkeletonRecording | SlotRecording {
+  const value: unknown = JSON.parse(raw)
+  if (value && typeof value === 'object' && (value as { v?: number }).v === 2) {
+    return SlotRecordingSchema.parse(value)
+  }
+  return SkeletonRecordingSchema.parse(value)
+}
+
 export function decodeRecording(raw: string | SkeletonRecording): SkeletonRecording {
   const value = typeof raw === 'string' ? JSON.parse(raw) : raw
   return SkeletonRecordingSchema.parse(value)
+}
+
+/** 17 joints used by v2 recordings. Order is the packed order. */
+export const CORE17_INDICES = [
+  0, 7, 8, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24, 25, 26, 27, 28,
+] as const
+
+export interface RecordingEvent {
+  t: number
+  type: string
+  data?: string
+}
+
+export interface SlotRecording {
+  v: 2
+  slot: number
+  activityKey: string
+  landmarkSet: 'mp33' | 'core17'
+  landmarkCount: number
+  joints: number[]
+  frames: Array<{ t: number; poses: number[][] }>
+  events: RecordingEvent[]
+}
+
+export const SlotRecordingSchema = z.object({
+  v: z.literal(2),
+  slot: z.number().int().nonnegative(),
+  activityKey: z.string().min(1),
+  landmarkSet: z.enum(['mp33', 'core17']),
+  landmarkCount: z.number().int().positive(),
+  joints: z.array(z.number().int().nonnegative()),
+  frames: z.array(
+    z.object({
+      t: z.number().nonnegative(),
+      poses: z.array(z.array(z.number())),
+    }),
+  ),
+  events: z.array(
+    z.object({
+      t: z.number().nonnegative(),
+      type: z.string(),
+      data: z.string().optional(),
+    }),
+  ),
+})
+
+export function createSlotRecording(
+  slot: number,
+  activityKey: string,
+  landmarkSet: 'mp33' | 'core17' = 'core17',
+): SlotRecording {
+  const joints = landmarkSet === 'core17' ? [...CORE17_INDICES] : Array.from({ length: LANDMARK_COUNT }, (_, i) => i)
+  return {
+    v: 2,
+    slot,
+    activityKey,
+    landmarkSet,
+    landmarkCount: joints.length,
+    joints,
+    frames: [],
+    events: [],
+  }
+}
+
+function packJoints(landmarks: LandmarkPoint[], joints: readonly number[]): number[] {
+  const out: number[] = []
+  for (const index of joints) {
+    const lm = landmarks[index]
+    out.push(quantize(lm?.x ?? 0), quantize(lm?.y ?? 0), quantize(lm?.visibility ?? 0, 2))
+  }
+  return out
+}
+
+/** Expand a packed v2 pose back to a 33-landmark list (missing joints stay at 0). */
+export function expandSlotPose(recording: SlotRecording, flat: number[]): LandmarkPoint[] {
+  const out: LandmarkPoint[] = Array.from({ length: LANDMARK_COUNT }, () => ({ x: 0, y: 0, visibility: 0 }))
+  recording.joints.forEach((index, i) => {
+    const base = i * 3
+    out[index] = {
+      x: flat[base] ?? 0,
+      y: flat[base + 1] ?? 0,
+      visibility: flat[base + 2] ?? 0,
+    }
+  })
+  return out
+}
+
+/**
+ * Keep one player's pose. `poses[slot]` is the only body stored.
+ * A missing slot drops the frame.
+ */
+export function appendSlotFrame(
+  recording: SlotRecording,
+  tMs: number,
+  poses: LandmarkPoint[][],
+  events: RecordingEvent[] = [],
+): SlotRecording {
+  const pose = poses[recording.slot]
+  const minInterval = 1000 / RECORDING_SAMPLE_HZ
+  const last = recording.frames[recording.frames.length - 1]
+  const frames = !pose || (last && tMs - last.t < minInterval)
+    ? recording.frames
+    : [...recording.frames, { t: Math.round(tMs), poses: [packJoints(pose, recording.joints)] }]
+  return {
+    ...recording,
+    frames,
+    events: events.length === 0 ? recording.events : [...recording.events, ...events],
+  }
+}
+
+/** Split a v1 multi-pose recording into one v2 recording per slot. */
+export function perSlotRecordings(
+  recording: SkeletonRecording,
+  activityKey: string,
+  landmarkSet: 'mp33' | 'core17' = 'core17',
+): SlotRecording[] {
+  const slots = recording.frames.reduce((n, frame) => Math.max(n, frame.poses.length), 0)
+  return Array.from({ length: slots }, (_, slot) => {
+    let next = createSlotRecording(slot, activityKey, landmarkSet)
+    for (const frame of recording.frames) {
+      const packed = frame.poses[slot]
+      if (!packed) continue
+      const poses: LandmarkPoint[][] = []
+      poses[slot] = unpackPose(packed, recording.landmarkCount)
+      next = appendSlotFrame(next, frame.t, poses)
+    }
+    return next
+  })
+}
+
+/** Games and party rounds upload only when the family opts in. */
+export function shouldUploadRecording(activityKey: string, gamesOptIn: boolean): boolean {
+  if (activityKey.startsWith('game:') || activityKey.startsWith('party:')) return gamesOptIn
+  return true
 }
 
 /** MediaPipe Pose connections used for offline replay (no MediaPipe dependency). */

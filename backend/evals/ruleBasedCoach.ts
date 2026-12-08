@@ -1,4 +1,4 @@
-import type { Activity, CoachReport, Player, SessionResult } from '@movenest/shared'
+import { ACTIVITY_CATALOG, activityKey, type Activity, type CoachReport, type Player, type SessionResult } from '@movenest/shared'
 import type { BedrockClient, ConversationMessage, ConverseRequest } from '../src/coach/bedrock.js'
 import { WEEK_DAYS } from '../src/coach/checks.js'
 
@@ -78,17 +78,35 @@ function writeReport(name: string, sessions: SessionResult[], days: number): Coa
   const favorite = sessions.find((s) => s.activity.kind === favoriteKind)!.activity
   const squatSets = sessions.flatMap((s) => (s.score.kind === 'reps' ? [{ id: s.id, reps: s.score.reps }] : []))
   const best = squatSets.sort((a, b) => b.reps - a.reps)[0]
+  const cueHit = sessions
+    .flatMap((s) => {
+      const top = (s.metrics as { topCues?: Array<{ id: string; count: number }> } | undefined)?.topCues ?? []
+      return top.map((cue) => ({ ...cue, sessionId: s.id }))
+    })
+    .sort((a, b) => b.count - a.count)[0]
 
   return {
     summary: `${name} played ${sessions.length} games in the last ${days} days. ${favoriteKind} is the favorite!`,
     wins: [`${sessions.length} games in ${days} days`, ...(best ? [`Best squat set: ${best.reps} reps`] : [])],
-    focus: [{ area: 'Variety', why: 'Mixing games works the whole body', cue: 'Try one new game this week' }],
+    focus: [
+      cueHit
+        ? { area: 'Form', why: `${cueHit.id.replace(/_/g, ' ')} showed up ${cueHit.count} times`, cue: cueHit.id.replace(/_/g, ' ') }
+        : { area: 'Variety', why: 'Mixing games works the whole body', cue: 'Try one new game this week' },
+    ],
     weeklyPlan: plan([favorite, { kind: 'squat' }, { kind: 'rest' }, favorite, { kind: 'squat' }, favorite, { kind: 'rest' }]),
     evidence: [
       { claim: `${sessions.length} games in the last ${days} days`, sessionIds: sessions.slice(0, 5).map((s) => s.id) },
       ...(best ? [{ claim: `Best squat set: ${best.reps} reps`, sessionIds: [best.id] }] : []),
+      ...(cueHit ? [{ claim: `${cueHit.id.replace(/_/g, ' ')} showed up ${cueHit.count} times`, sessionIds: [cueHit.sessionId] }] : []),
     ],
   }
+}
+
+function minutesFor(activity: PlanActivity): number {
+  if (activity.kind === 'rest') return 10
+  const entry = ACTIVITY_CATALOG[activityKey(activity)]
+  if (entry && (entry.family === 'workout' || entry.family === 'flow')) return entry.minutes
+  return 15
 }
 
 function plan(activities: PlanActivity[]): CoachReport['weeklyPlan'] {
@@ -96,6 +114,6 @@ function plan(activities: PlanActivity[]): CoachReport['weeklyPlan'] {
     const activity = activities[i]!
     return activity.kind === 'rest'
       ? { day, activity, target: 'Rest and stretch', minutes: 10 }
-      : { day, activity, target: `Play ${activity.kind}`, minutes: 15 }
+      : { day, activity, target: `Play ${activity.kind}`, minutes: minutesFor(activity) }
   })
 }

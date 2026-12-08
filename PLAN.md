@@ -360,6 +360,10 @@ Assumed demo traffic per month: 10 families, 500 sessions, 20k API requests, 60 
 
 Worst case if the URL leaks: throttling, the per-family quota (5 reports/day) and reserved concurrency 2 bound Bedrock spend. The $10 budget emails before it matters.
 
+### Full parity (phases 4–14)
+
+The extra games, Rooftop Rush, and Phone Cam do not add a priced line. Pose still runs in the browser. The Three.js chunk and the MediaPipe model are static files on CloudFront, inside the 1 TB free tier already in the table. Phone Cam reuses this HTTP API: four unauthenticated routes at 2 requests per second, a 10-minute `PAIR#` item, and no TURN server and no WebSocket API. Game and party recordings stay off unless the family opts in. A daily alarm fires when Bedrock input tokens pass 1,000,000, about $1 at the Haiku 4.5 input price above. The monthly estimate stays **≈ $3–7**.
+
 ---
 
 ## 7. Portfolio deliverables

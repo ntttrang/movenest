@@ -64,7 +64,8 @@ function generatorSystem(unlocked: ReadonlySet<string>): string {
   return `You are MoveNest Plan Lab. Use get_player_profile and get_sessions, then write one 7-day plan per strategy:
 ${STRATEGIES.map((s) => `- ${s}: ${STRATEGY_BRIEFS[s]}`).join('\n')}
 
-Every plan has each day Mon to Sun once, at least one {"kind":"rest"} day, ${WEEKLY_MINUTES_BAND.min}-${WEEKLY_MINUTES_BAND.max} total minutes, and only these activity kinds: ${[...unlocked].join(', ')}.
+Every plan has each day Mon to Sun once, at least one {"kind":"rest"} day, ${WEEKLY_MINUTES_BAND.min}-${WEEKLY_MINUTES_BAND.max} total minutes, and only these activity keys: ${[...unlocked].join(', ')}.
+Use get_catalog and get_program so a workout or flow day uses the catalog minutes (within 20%). play-first may schedule a party night. challenge may schedule a workout. consistency may schedule a flow. Do not schedule an activity before its unlockAfter entries have been completed twice.
 Never give medical advice. Reply with only a JSON object that matches this JSON Schema:
 ${jsonSchemaPrompt(GenerationSchema)}`
 }
@@ -104,6 +105,7 @@ export async function runPlanLab(
       nowMs: input.nowMs,
       movementStats: input.movementStats,
       seenSessionIds: new Set(),
+      seenSessions: [],
     }),
     parse: (text) => {
       const parsed = parseJsonReply(GenerationSchema, text)
@@ -118,7 +120,7 @@ export async function runPlanLab(
   const kept: typeof generated.value.candidates = []
   const dropped: DroppedPlan[] = []
   for (const candidate of generated.value.candidates) {
-    const issues = planIssues(candidate.plan, unlocked)
+    const issues = planIssues(candidate.plan, unlocked, history)
     if (issues.length) dropped.push({ strategy: candidate.strategy, issues })
     else kept.push(candidate)
   }

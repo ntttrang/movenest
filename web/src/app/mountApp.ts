@@ -1,7 +1,7 @@
 import { listenHash, navigate, parseHash, type AppRoute } from '../router/hash'
-import { choiceFromPlayKey, playKeyFromChoice } from '../home/catalogCards'
+import { choiceFromPlayKey, playKeyFromChoice } from '../home/playRoute'
 import type { ActivityChoice } from '../activities/manifest'
-import { parseFixtureCameraParam } from '../camera/fixture'
+import { parseFixtureCameraParam } from '../camera/fixtureQuery'
 
 export type ViewKind = 'home' | 'family' | 'coach' | 'play'
 
@@ -71,10 +71,9 @@ export function initialRoute(
 export function viewKindForRoute(route: AppRoute): ViewKind {
   if (route.name === 'family') return 'family'
   if (route.name === 'coach') return 'coach'
-  if (route.name === 'play') return 'play'
-  // party/gym/yoga sessions land in later phases — keep the shell on home
-  // with a hash the carousel can explain as Coming soon.
-  if (route.name === 'party' || route.name === 'gym' || route.name === 'yoga') {
+  if (route.name === 'play' || route.name === 'party') return 'play'
+  // gym/yoga sessions land in later phases — keep the shell on home.
+  if (route.name === 'gym' || route.name === 'yoga') {
     return 'home'
   }
   return 'home'

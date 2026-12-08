@@ -1,4 +1,4 @@
-import { ACTIVITY_CATALOG, activityKey, type ActivityKey } from './catalog.js'
+import { activityKey, activityRankRules, type ActivityKey } from './catalog.js'
 import type { Activity, Score, SessionResult } from './domain.js'
 import type { PlayerId } from './ids.js'
 import { saigonWeekStartMs } from './time.js'
@@ -53,9 +53,9 @@ export function rankPlayers(
   nowMs: number,
 ): LeaderboardEntry[] {
   const key = resolveKey(activity)
-  const catalog = ACTIVITY_CATALOG[key]
-  const combine = COMBINE_FNS[catalog?.combine ?? 'sum']
-  const lowerBetter = (catalog?.better ?? 'higher') === 'lower'
+  const rules = activityRankRules(key)
+  const combine = COMBINE_FNS[rules.combine]
+  const lowerBetter = rules.better === 'lower'
   const fromMs = period === 'week' ? saigonWeekStartMs(nowMs) : -Infinity
   const totals = new Map<PlayerId, { value: number; sessions: number }>()
   for (const s of sessions) {

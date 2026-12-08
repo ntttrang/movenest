@@ -88,38 +88,38 @@ Devpost names **four** minigame mechanics: catch eggs in a held basket, pop bubb
 
 | Fire Motion feature | MoveNest equivalent (original name) | Mechanic / primitive | MoveNest today | Lands in |
 | --- | --- | --- | --- | --- |
-| Party Match (2P random 9-game run with scoreboard) | **Nest Party**: seeded random run of 3 / 5 / 9 rounds, stars per round, podium | Party sequencer | missing | PR 4.3 |
-| Mini Games (any one) | **Party Picks**: play any single minigame, 1P practice or 2P | Same modules | partial (dropdown) | PR 4.3 |
-| Egg Drop (catch in held basket) | **Dumpling Catch**: hold a steamer basket between your hands and catch falling dumplings from Chef Bao; dodge the chili peppers | `handsSpan` collider | missing | PR 4.1 |
-| Bubble Trouble (beak pops bubbles) | **Jelly Bonk**: a diver helmet is drawn on your head; bonk drifting jellyfish to pop them | `headCollider` | missing | PR 4.2 |
-| Dance and Freeze (owl looks) | **Statue Stop**: dance while the music plays; freeze when Tock spins around | `motionEnergy` + `stillness` | missing | PR 4.2 |
-| Pigeon Poo (squat to drop on traffic) | **Rain Maker**: you are a cloud over a garden; squat to rain on thirsty flowers, not on picnics | `hipDrop` / `shoulderDrop` timing | missing | PR 10.1 |
-| Dog Tower (duck to drop puppies on a tower) | **Pancake Stack**: a pancake swings above your head; duck to drop it onto your plate; tallest stack wins | `duckJump` (duck edge) timing | missing | PR 10.1 |
-| Flap Race (flap arms to race) | **Dragon Paddle**: pump your arms to paddle a dragon boat to the finish | `armPump` cadence | missing | PR 10.1 |
-| Bee Off (keep honey away from bees) * | **Lantern Keeper**: carry a paper lantern between your hands and keep it away from curious moths | `handsSpan` + homing spawner | missing | PR 10.2 |
-| Mad Scientist (grab what is shown) * | **Chef's Order**: Chef Bao calls an ingredient; grab the matching one before your opponent | `reach` + reaction timer | partial (Touch Targets) | PR 10.2 |
-| Dodge It (balloon head dodges junk) * | **UFO Weave**: your head pilots a tiny UFO; lean and duck to weave through asteroids | `headCollider` + `lateral` + `duckJump` | partial (Duck & Jump) | PR 10.2 |
-| (MoveNest originals kept) | **Touch Targets**, **Duck & Jump** join the party pool as bonus rounds | existing, re-based on primitives | done (Phase 1 fixes) | PR 2.1 port |
-| Blaster Bash (1P step to aim/dodge, jog to reload) | **Comet Patrol**: step left/right to steer a little patrol ship; it auto-fires at comets; jog on the spot to recharge | `lateral` + `jogInPlace` | missing | PR 9.1 |
-| Dash Duel (2P 3D race, AI fills the empty lane) | **Rooftop Rush**: 3D two-lane rooftop run; hop hurdles and crates, duck under spinning fans, collect lantern gems; Tock's robot runs the empty lane solo | `duckJump`, optional `jogInPlace` boost; Three.js lazy | missing | PR 8.1–8.3 |
-| Fit Coach: 10 exercises | **Nest Gym**: squat, reverse lunge, jumping jack, high knees, cross-body knee tap, side leg raise, squat hold, push-up, plank, glute bridge | per-exercise counter + form rules | 1 (squat) | PR 6.1, 11.1 |
-| Fit Coach: 5 workouts | **Wake-Up Five**, **Leg Day Lite**, **Cardio Burst**, **Core Builder**, **Family Circuit** (2P co-op) | workout runner | missing | PR 6.2, 11.1 |
-| One cue at a time | **Cue arbiter**: highest-priority violated form rule, debounced, spoken and drawn | `CueArbiter` | partial | PR 6.1 |
-| Hold timing | Holds count only while matched **and** still | `stillness` | partial | PR 5.1, 6.1 |
-| Yoga Flow: 28 poses, 9 sessions | **Breathe & Bend**: 28 poses, 9 sessions (section 2.5) | `segmentMatch` | 3 poses, 0 sessions | PR 5.1, 11.2, 11.3 |
-| Pose outline, green part by part | **Ghost outline** anchored to the player, each segment green / amber / red | renderer `outline()` | missing | PR 5.1 |
-| Mirror / side invariance | Evaluate the pose and its left-right mirror; per-pose front or side target | `segmentMatch` | missing | PR 5.1 |
-| Difficulty tolerance τ | Beginner 28°, intermediate 20°, advanced 14° | `segmentMatch` | missing | PR 5.1 |
-| Breathing / meditation with breathing circle | **Moon Breath** (a waxing/waning moon guide) and **Starlight Rest** (body scan with a stillness meter) | timer + optional stillness | missing | PR 11.2 |
-| Home with GAMES / WORKOUTS carousels, remote-driven | **Carousel home**, keyboard + Gamepad API + optional "hand hover" dwell select | `InputRouter` | missing (dropdown) | PR 3.1 |
-| Every rule drawn on screen | Rule overlays for every activity; intro card with a one-line rule + demo animation | renderer | partial (Phase 1) | PR 2.1 and every activity PR |
-| (implicit) framing / onboarding | **Ready Check**: framing silhouette, lighting check, calibration, "raise a hand to start" | `framing` | partial (dodge calibration) | PR 3.2 |
-| Torso-length normalization + shoulder fallback | Everything measured in `L` (torso length); squat and lunge fall back to shoulders when hips are cropped | `BodyFrame`, `hipDrop` / `shoulderDrop` | missing | PR 2.2 |
-| Left player is P1 | Left-to-right at round start, then a temporal identity lock | `identity.ts` | Phase 1 (sort) | PR 2.1 |
-| Phone as camera | **Phone Cam**: optional WebRTC page; the phone streams video to the laptop tab, and inference stays on the laptop | WebRTC + signaling via existing HTTP API | missing | PR 13.1–13.2 |
-| 500+ automated tests | Golden fixture tests per primitive and activity; target ≥ 500 tests | test harness | 113 | throughout |
-| Fire TV / Vega / Unity / Android app | **Out of scope** by owner decision | — | — | — |
-| Local-only, no account | MoveNest keeps guest mode local-only; signed-in families add the AWS features (MoveNest goes further here) | — | done | — |
+| Party Match (2P random 9-game run with scoreboard) | **Nest Party**: seeded random run of 3 / 5 / 9 rounds, stars per round, podium | Party sequencer | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`08d295b`, `a4f7ba1`) |
+| Mini Games (any one) | **Party Picks**: play any single minigame, 1P practice or 2P | Same modules | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`08d295b`, `a4f7ba1`) |
+| Egg Drop (catch in held basket) | **Dumpling Catch**: hold a steamer basket between your hands and catch falling dumplings from Chef Bao; dodge the chili peppers | `handsSpan` collider | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`08d295b`) |
+| Bubble Trouble (beak pops bubbles) | **Jelly Bonk**: a diver helmet is drawn on your head; bonk drifting jellyfish to pop them | `headCollider` | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`08d295b`) |
+| Dance and Freeze (owl looks) | **Statue Stop**: dance while the music plays; freeze when Tock spins around | `motionEnergy` + `stillness` | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`08d295b`) |
+| Pigeon Poo (squat to drop on traffic) | **Rain Maker**: you are a cloud over a garden; squat to rain on thirsty flowers, not on picnics | `hipDrop` / `shoulderDrop` timing | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`a4f7ba1`) |
+| Dog Tower (duck to drop puppies on a tower) | **Pancake Stack**: a pancake swings above your head; duck to drop it onto your plate; tallest stack wins | `duckJump` (duck edge) timing | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`a4f7ba1`) |
+| Flap Race (flap arms to race) | **Dragon Paddle**: pump your arms to paddle a dragon boat to the finish | `armPump` cadence | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`a4f7ba1`) |
+| Bee Off (keep honey away from bees) * | **Lantern Keeper**: carry a paper lantern between your hands and keep it away from curious moths | `handsSpan` + homing spawner | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`a4f7ba1`) |
+| Mad Scientist (grab what is shown) * | **Chef's Order**: Chef Bao calls an ingredient; grab the matching one before your opponent | `reach` + reaction timer | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`a4f7ba1`) |
+| Dodge It (balloon head dodges junk) * | **UFO Weave**: your head pilots a tiny UFO; lean and duck to weave through asteroids | `headCollider` + `lateral` + `duckJump` | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`a4f7ba1`) |
+| (MoveNest originals kept) | **Touch Targets**, **Duck & Jump** join the party pool as bonus rounds | existing, re-based on primitives | done | [PR #6](https://github.com/ntttrang/movenest/pull/6) and [PR #18](https://github.com/ntttrang/movenest/pull/18) (`08d295b`) |
+| Blaster Bash (1P step to aim/dodge, jog to reload) | **Comet Patrol**: step left/right to steer a little patrol ship; it auto-fires at comets; jog on the spot to recharge | `lateral` + `jogInPlace` | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`484297b`) |
+| Dash Duel (2P 3D race, AI fills the empty lane) | **Rooftop Rush**: 3D two-lane rooftop run; hop hurdles and crates, duck under spinning fans, collect lantern gems; Tock's robot runs the empty lane solo | `duckJump`, optional `jogInPlace` boost; Three.js lazy | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`7444d90`) |
+| Fit Coach: 10 exercises | **Nest Gym**: squat, reverse lunge, jumping jack, high knees, cross-body knee tap, side leg raise, squat hold, wall push-up, standing plank, standing hip hinge | per-exercise counter + form rules | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`58c9f8a`, `13280b6`) |
+| Fit Coach: 5 workouts | **Wake-Up Five**, **Leg Day Lite**, **Cardio Burst**, **Core Builder**, **Family Circuit** (2P co-op) | workout runner | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`58c9f8a`, `13280b6`) |
+| One cue at a time | **Cue arbiter**: highest-priority violated form rule, debounced, spoken and drawn | `CueArbiter` | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`58c9f8a`) |
+| Hold timing | Holds count only while matched **and** still | `stillness` | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`ed7ce63`, `58c9f8a`) |
+| Yoga Flow: 28 poses, 9 sessions | **Breathe & Bend**: 28 poses, 9 sessions (section 2.5) | `segmentMatch` | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`ed7ce63`, `13280b6`) |
+| Pose outline, green part by part | **Ghost outline** anchored to the player, each segment green / amber / red | renderer `outline()` | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`ed7ce63`) |
+| Mirror / side invariance | Evaluate the pose and its left-right mirror; per-pose front or side target | `segmentMatch` | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`ed7ce63`) |
+| Difficulty tolerance τ | Beginner 28°, intermediate 20°, advanced 14° | `segmentMatch` | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`ed7ce63`) |
+| Breathing / meditation with breathing circle | **Moon Breath** (a waxing/waning moon guide) and **Starlight Rest** (body scan with a stillness meter) | timer + optional stillness | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`13280b6`) |
+| Home with GAMES / WORKOUTS carousels, remote-driven | **Carousel home**, keyboard + Gamepad API + optional "hand hover" dwell select | `InputRouter` | done | [PR #14](https://github.com/ntttrang/movenest/pull/14) |
+| Every rule drawn on screen | Rule overlays for every activity; intro card with a one-line rule + demo animation | renderer | done | [PR #3](https://github.com/ntttrang/movenest/pull/3), [PR #6](https://github.com/ntttrang/movenest/pull/6), and [PR #18](https://github.com/ntttrang/movenest/pull/18) |
+| (implicit) framing / onboarding | **Ready Check**: framing silhouette, lighting check, calibration, "raise a hand to start" | `framing` | done | [PR #15](https://github.com/ntttrang/movenest/pull/15) |
+| Torso-length normalization + shoulder fallback | Everything measured in `L` (torso length); squat and lunge fall back to shoulders when hips are cropped | `BodyFrame`, `hipDrop` / `shoulderDrop` | done | [PR #8](https://github.com/ntttrang/movenest/pull/8) |
+| Left player is P1 | Left-to-right at round start, then a temporal identity lock | `identity.ts` | done | [PR #6](https://github.com/ntttrang/movenest/pull/6) |
+| Phone as camera | **Phone Cam**: optional WebRTC page; the phone streams video to the laptop tab, and inference stays on the laptop | WebRTC + signaling via existing HTTP API | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`2372112`) |
+| 500+ automated tests | Golden fixture tests per primitive and activity; target ≥ 500 tests | test harness | 515 unit tests | [PR #18](https://github.com/ntttrang/movenest/pull/18) |
+| Fire TV / Vega / Unity / Android app | **Out of scope** by owner decision | — | out of scope | [PR #5](https://github.com/ntttrang/movenest/pull/5) |
+| Local-only, no account | MoveNest keeps guest mode local-only; signed-in families add the AWS features (MoveNest goes further here) | — | done | [PR #3](https://github.com/ntttrang/movenest/pull/3) |
 
 \* mechanic reported by the Gemini video review only; see open question 2.
 

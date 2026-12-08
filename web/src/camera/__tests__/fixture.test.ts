@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   createFixturePlayer,
+  parseFixtureBlockMs,
   parseFixtureCameraParam,
   parseTimeScale,
 } from '../fixture'
@@ -12,6 +13,14 @@ describe('fixture camera query params', () => {
     expect(parseFixtureCameraParam('?camera=fixture:standing')).toBe('standing')
     expect(parseFixtureCameraParam('?camera=webcam')).toBeNull()
     expect(parseFixtureCameraParam('')).toBeNull()
+  })
+
+  it('shortens workout blocks only for fixture cameras', () => {
+    expect(parseFixtureBlockMs('?camera=fixture:squat&blockMs=2000')).toBe(2000)
+    expect(parseFixtureBlockMs('?camera=webcam&blockMs=2000')).toBeNull()
+    expect(parseFixtureBlockMs('?blockMs=2000')).toBeNull()
+    expect(parseFixtureBlockMs('?camera=fixture:squat')).toBeNull()
+    expect(parseFixtureBlockMs('?camera=fixture:squat&blockMs=50')).toBeNull()
   })
 
   it('parses timeScale with sane defaults', () => {

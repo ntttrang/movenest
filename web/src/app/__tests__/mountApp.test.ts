@@ -27,7 +27,7 @@ describe('mountApp routing helpers', () => {
   it('keeps home without camera query', () => {
     expect(initialRoute('#/', '')).toEqual({ name: 'home' })
     expect(viewKindForRoute({ name: 'family' })).toBe('family')
-    expect(viewKindForRoute({ name: 'party' })).toBe('home')
+    expect(viewKindForRoute({ name: 'party' })).toBe('play')
   })
 
   it('maps play routes to activity choices', () => {
@@ -35,8 +35,8 @@ describe('mountApp routing helpers', () => {
       id: 'dodge',
     })
     expect(activityFromRoute({ name: 'play', key: 'pose:tree' })).toEqual({
-      id: 'yoga',
-      pose: 'tree',
+      id: 'catalog',
+      key: 'pose:tree',
     })
   })
 

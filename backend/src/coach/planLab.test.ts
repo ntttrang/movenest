@@ -34,6 +34,44 @@ describe('planIssues', () => {
     ])
     expect(planIssues(plan, played)).toEqual([])
   })
+
+  it('drops a workout day that misstates the catalog minutes', () => {
+    const unlocked = unlockedActivities([])
+    unlocked.add('workout:wake-up-five')
+    const plan = weekPlan().map((d) =>
+      d.day === 'Mon'
+        ? { ...d, activity: { kind: 'workout' as const, workout: 'wake-up-five' as const }, minutes: 15 }
+        : d,
+    )
+    expect(planIssues(plan, unlocked).join()).toMatch(/Wake-Up Five is 15 min; catalog is 5 min/)
+  })
+
+  it('requires a flow to be completed twice before its unlock', () => {
+    const unlocked = unlockedActivities([
+      session('p', NOW, { kind: 'flow', posesHeld: 1, posesTotal: 5, holdMs: 1000, avgMatch: 0.5, minutes: 10 }, {
+        kind: 'flow',
+        session: 'warrior-path',
+      }),
+    ])
+    unlocked.add('flow:balance-builders')
+    const plan = weekPlan().map((d) =>
+      d.day === 'Mon'
+        ? { ...d, activity: { kind: 'flow' as const, session: 'balance-builders' as const }, minutes: 8 }
+        : d,
+    )
+    expect(planIssues(plan, unlocked, []).join()).toMatch(/flow:warrior-path/)
+    const twice = [
+      session('p', NOW, { kind: 'flow', posesHeld: 5, posesTotal: 5, holdMs: 1000, avgMatch: 0.8, minutes: 10 }, {
+        kind: 'flow',
+        session: 'warrior-path',
+      }),
+      session('p', NOW - 86_400_000, { kind: 'flow', posesHeld: 5, posesTotal: 5, holdMs: 1000, avgMatch: 0.8, minutes: 10 }, {
+        kind: 'flow',
+        session: 'warrior-path',
+      }),
+    ]
+    expect(planIssues(plan, unlocked, twice).join()).not.toMatch(/warrior-path/)
+  })
 })
 
 describe('runPlanLab', () => {

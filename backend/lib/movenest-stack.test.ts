@@ -195,6 +195,23 @@ describe('MoveNestStack', () => {
     expect(descriptions.some((d) => /throttles/i.test(d))).toBe(true)
     expect(descriptions.some((d) => /DLQ/i.test(d))).toBe(true)
     expect(descriptions.some((d) => /coach job failures/i.test(d))).toBe(true)
+    expect(descriptions.some((d) => /input tokens over 1 million/i.test(d))).toBe(true)
+    const dashboards = resources('AWS::CloudWatch::Dashboard')
+    const body = JSON.stringify(dashboards[0]?.Properties.DashboardBody ?? '')
+    expect(body).toMatch(/Play mix/)
+    expect(body).toMatch(/Phone Cam/)
+    template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
+      RouteSettings: Match.objectLike({
+        'POST /pair/{code}/offer': Match.objectLike({
+          ThrottlingRateLimit: 2,
+          ThrottlingBurstLimit: 5,
+        }),
+        'GET /pair/{code}/answer': Match.objectLike({
+          ThrottlingRateLimit: 2,
+          ThrottlingBurstLimit: 5,
+        }),
+      }),
+    })
   })
 
   it('caps recording uploads by content-type and size via IAM', () => {

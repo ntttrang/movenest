@@ -1,6 +1,7 @@
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import {
-  decodeRecording,
+  analyzeMovement,
+  decodeAnyRecording,
   repStats,
   type FamilyId,
   type SessionId,
@@ -35,9 +36,17 @@ export function createS3MovementStats(
       const obj = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }))
       const gz = await bodyToBuffer(obj.Body)
       const json = gunzipSync(gz).toString('utf8')
-      const recording = decodeRecording(json)
-      const { reps } = repStats(recording)
-      return { sessionId, recording: 'present', reps }
+      const recording = decodeAnyRecording(json)
+      const reps = recording.v === 1 ? repStats(recording).reps : []
+      const analysis = analyzeMovement(recording)
+      return {
+        sessionId,
+        recording: 'present',
+        reps,
+        activityKey: analysis.activityKey,
+        analyzer: analysis.analyzer,
+        summary: analysis.summary,
+      }
     } catch (err) {
       const name = err instanceof Error ? err.name : ''
       const httpStatus = (err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode

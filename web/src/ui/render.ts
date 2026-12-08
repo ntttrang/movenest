@@ -1,12 +1,7 @@
 import type { CameraStatus } from '../camera/webcam'
 import type { ActivityHud } from '../activities/types'
 import { ACTIVITY_OPTIONS, type ActivityChoice } from '../activities/manifest'
-import {
-  ACTIVITY_CATALOG,
-  ACTIVITY_KEYS,
-  type ActivityKey,
-  type Player,
-} from '@movenest/shared'
+import type { ActivityKey, Player } from '@movenest/shared'
 
 function statusMessage(status: CameraStatus, detail?: string): string {
   switch (status) {
@@ -29,6 +24,7 @@ function statusMessage(status: CameraStatus, detail?: string): string {
 
 function choiceValue(choice: ActivityChoice): string {
   if (choice.id === 'yoga') return `yoga:${choice.pose}`
+  if (choice.id === 'catalog') return choice.key
   return choice.id
 }
 
@@ -46,21 +42,6 @@ export function parseActivityChoice(value: string): ActivityChoice {
 }
 
 export type LeaderboardActivityValue = ActivityKey
-
-/** Currently playable activities + every yoga pose (catalog-driven picker). */
-const PLAYABLE_LEADERBOARD_KEYS: ActivityKey[] = [
-  'exercise:squat',
-  'game:touch-targets',
-  'game:duck-jump',
-  ...ACTIVITY_KEYS.filter((k) => k.startsWith('pose:')),
-]
-
-function leaderboardActivityOptions(): string {
-  return PLAYABLE_LEADERBOARD_KEYS.map((key) => {
-    const title = ACTIVITY_CATALOG[key]?.title ?? key
-    return `<option value="${key}">${title}</option>`
-  }).join('')
-}
 
 /** Static play chrome. Uses a fragment so we never assign to Element.innerHTML. */
 export function mountShell(root: HTMLElement): void {
@@ -141,6 +122,7 @@ export function mountShell(root: HTMLElement): void {
           <p id="status" class="status" role="status"></p>
           <div class="actions">
             <button type="button" id="btn-start" class="btn primary">Start camera</button>
+            <button type="button" id="btn-phone" class="btn ghost">Use phone camera</button>
             <button type="button" id="btn-demo" class="btn ghost">Try demo pose</button>
             <button type="button" id="btn-reset" class="btn ghost" disabled>Save &amp; reset</button>
             <button type="button" id="btn-download-landmarks" class="btn ghost" hidden>Download landmarks</button>
@@ -163,7 +145,7 @@ export function mountShell(root: HTMLElement): void {
                 <option value="all">All time</option>
               </select>
               <select id="lb-activity" aria-label="Leaderboard activity">
-                ${leaderboardActivityOptions()}
+                <option value="exercise:squat">Squats</option>
               </select>
             </div>
           </div>
@@ -279,6 +261,8 @@ export function activityHint(choice: ActivityChoice): string {
       return 'Duck & Jump · duck under high bars, jump over low ones.'
     case 'yoga':
       return `Yoga · ${choice.pose === 'warrior2' ? 'Warrior II' : choice.pose[0]!.toUpperCase() + choice.pose.slice(1)} · hold the pose; accuracy ≥ 80% counts hold time.`
+    case 'catalog':
+      return choice.key
   }
 }
 

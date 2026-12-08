@@ -1,22 +1,23 @@
 import {
   MAX_RECORDING_BYTES,
-  decodeRecording,
+  decodeAnyRecording,
   type SkeletonRecording,
+  type SlotRecording,
 } from '@movenest/shared'
 import type { TokenProvider } from './ApiSessionStore'
 import { gunzipToString, gzipString } from './gzip'
 
 export interface RecordingStore {
   /** Persist a recording for later replay (local) and/or S3 upload (cloud). */
-  save(sessionId: string, recording: SkeletonRecording): Promise<void>
-  get(sessionId: string): Promise<SkeletonRecording | null>
+  save(sessionId: string, recording: SkeletonRecording | SlotRecording): Promise<void>
+  get(sessionId: string): Promise<SkeletonRecording | SlotRecording | null>
 }
 
 const LOCAL_PREFIX = 'movenest.recording.'
 
 /** Guest mode: keep compact JSON in localStorage; replay works offline. */
 export class LocalRecordingStore implements RecordingStore {
-  async save(sessionId: string, recording: SkeletonRecording): Promise<void> {
+  async save(sessionId: string, recording: SkeletonRecording | SlotRecording): Promise<void> {
     try {
       localStorage.setItem(`${LOCAL_PREFIX}${sessionId}`, JSON.stringify(recording))
     } catch {
@@ -24,11 +25,11 @@ export class LocalRecordingStore implements RecordingStore {
     }
   }
 
-  async get(sessionId: string): Promise<SkeletonRecording | null> {
+  async get(sessionId: string): Promise<SkeletonRecording | SlotRecording | null> {
     try {
       const raw = localStorage.getItem(`${LOCAL_PREFIX}${sessionId}`)
       if (!raw) return null
-      return decodeRecording(raw)
+      return decodeAnyRecording(raw)
     } catch {
       return null
     }
@@ -68,7 +69,7 @@ export class ApiRecordingStore implements RecordingStore {
     }
   }
 
-  async save(sessionId: string, recording: SkeletonRecording): Promise<void> {
+  async save(sessionId: string, recording: SkeletonRecording | SlotRecording): Promise<void> {
     // Keep a local copy so replay works in this browser even before S3 round-trip.
     await this.local.save(sessionId, recording)
 
@@ -98,7 +99,7 @@ export class ApiRecordingStore implements RecordingStore {
     }
   }
 
-  async get(sessionId: string): Promise<SkeletonRecording | null> {
+  async get(sessionId: string): Promise<SkeletonRecording | SlotRecording | null> {
     const cached = await this.local.get(sessionId)
     if (cached) return cached
 
@@ -112,7 +113,7 @@ export class ApiRecordingStore implements RecordingStore {
     if (!file.ok) return null
     const bytes = new Uint8Array(await file.arrayBuffer())
     const json = await gunzipToString(bytes)
-    const recording = decodeRecording(json)
+    const recording = decodeAnyRecording(json)
     await this.local.save(sessionId, recording)
     return recording
   }

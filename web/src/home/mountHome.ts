@@ -117,6 +117,10 @@ export function mountHome(
       if (hint) hint.textContent = `${card.title} lands in a later phase — pick a highlighted card.`
       return
     }
+    if (card.key === 'party:nest-party') {
+      navigate({ name: 'party' })
+      return
+    }
     opts.onPlay?.(card.key)
     navigate({ name: 'play', key: card.key })
   }

@@ -13,6 +13,38 @@ It is a slim take on the idea behind Fire Motion, built as a portfolio project t
 | 1 | Webcam + MediaPipe pose (2 people), skeleton overlay, FPS, squat counter with smoothing + hysteresis, local session storage, unit tests | Done |
 | 2–5 | AWS backend (CDK, Cognito, API Gateway, Lambda, DynamoDB, S3, CloudFront), Bedrock AI coach, minigames, yoga, leaderboard, history, coach/Plan Lab UI, Amplify Auth wiring, CI/CD via OIDC | Product UI + offline backend green. **P9** skeleton recordings (presigned S3 upload + History replay) and **P10** CloudWatch dashboard/alarms/Powertools logs are in code — see [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md). Deploy waits on your AWS steps in [docs/SETUP-AWS.md](./docs/SETUP-AWS.md). How it was built with AI: [docs/AI-WORKFLOW.md](./docs/AI-WORKFLOW.md). |
 
+## Parity
+
+Original names and art only (Kip, Pia, Tock, Chef Bao). Fire TV, Vega, Unity, and an Android app are out of scope. Every row in [the roadmap inventory](./docs/ROADMAP-PARITY.md#23-inventory-table) links to the pull request that landed it. Phases 4–14 are [PR #18](https://github.com/ntttrang/movenest/pull/18).
+
+**Tests:** 515 unit tests (`shared` 40, `web` 392, `backend` 83), plus Playwright fixture smokes. The target was at least 500.
+
+| Kind | What you can play | Commit |
+| --- | --- | --- |
+| Party | Nest Party, 3, 5, or 9 rounds. Dumpling Catch, Jelly Bonk, Statue Stop, Rain Maker, Pancake Stack, Dragon Paddle, Lantern Keeper, Chef's Order, UFO Weave. Touch Targets and Duck & Jump stay in the 3- and 5-round mix | `08d295b`, `a4f7ba1` |
+| Yoga | 28 poses and 9 sessions, including Moon Breath and Starlight Rest. The outline turns green limb by limb | `ed7ce63`, `13280b6` |
+| Gym | Ten exercises. Floor push-up, plank, and glute bridge are the standing wall push-up, standing plank, and standing hip hinge. Wake-Up Five, Leg Day Lite, Cardio Burst, Core Builder, and a two-player Family Circuit. Blocks use the catalog minutes | `58c9f8a`, `13280b6` |
+| Arcade | Rooftop Rush (Tock fills the empty lane) and Comet Patrol | `7444d90`, `484297b` |
+| Coach | Catalog, program, and match-history tools. A plan that misstates a workout’s minutes is dropped | `172cc71` |
+| Phone | Phone Cam. The laptop shows a scannable QR plus a 6-digit code and URL; the phone sends video over STUN. Inference stays on the laptop | `2372112` |
+
+```mermaid
+flowchart LR
+  phone[Phone camera] -->|STUN on the LAN| cam[Laptop webcam or phone stream]
+  cam --> pose[MediaPipe on the laptop]
+  pose --> runtime[Activity runtime]
+  runtime --> party[Nest Party]
+  runtime --> yoga[Breathe and Bend]
+  runtime --> gym[Nest Gym]
+  runtime --> rush[Rooftop Rush]
+  runtime --> comet[Comet Patrol]
+  runtime --> api[HTTP API]
+  api --> db[(DynamoDB)]
+  api --> coach[Bedrock coach]
+```
+
+Phone video does not go to AWS. Pairing is a few HTTP polls. Decisions: [docs/adr](./docs/adr). Demo beats: [docs/DEMO-SCRIPT.md](./docs/DEMO-SCRIPT.md). Sizes: [docs/PERF.md](./docs/PERF.md). Notes: [docs/reviews/phases-4-14-notes.md](./docs/reviews/phases-4-14-notes.md).
+
 ## Run it locally
 
 Requires Node.js 20.19+ or 22.12+ and a desktop browser with a webcam (Chrome or Edge recommended).
@@ -57,8 +89,9 @@ src/
 ```mermaid
 flowchart LR
   subgraph Browser
-    Cam[Webcam] --> MP["MediaPipe Pose<br/>on-device"]
-    MP --> Acts["Activities<br/>squat · targets · yoga"]
+    Phone[Phone Cam STUN] --> Cam[Webcam or phone stream]
+    Cam --> MP["MediaPipe Pose<br/>on-device"]
+    MP --> Acts["Activities<br/>party · gym · yoga · rooftop"]
     Acts --> Store[SessionStore]
   end
   Browser -->|HTTPS| CF[CloudFront] --> Web[(S3 web bucket)]

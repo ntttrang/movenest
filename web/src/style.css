@@ -960,3 +960,171 @@ body.play-compact .panels {
   color: #8b97ad;
   font-size: 0.85rem;
 }
+
+.party-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: 0.75rem;
+}
+
+.party-card,
+.party-podium {
+  pointer-events: auto;
+  align-self: center;
+  max-width: 36rem;
+  background: rgba(15, 18, 32, 0.88);
+  border: 1px solid #2a3050;
+  border-radius: 16px;
+  padding: 0.9rem 1rem;
+}
+
+.party-kicker {
+  margin: 0;
+  color: #3dd6c6;
+  font-size: 0.85rem;
+}
+
+.party-rule,
+.cue-caption {
+  color: #d5dcf2;
+}
+
+#yoga-outline {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  z-index: 3;
+  max-width: 70%;
+}
+#yoga-outline li {
+  font-size: 0.65rem;
+  padding: 2px 6px;
+  border-radius: 999px;
+  color: #14202b;
+  background: #ffb020;
+}
+#yoga-outline li[data-match='1'] {
+  background: #3dd6c6;
+}
+.rooftop-canvas {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 72%;
+  height: 100%;
+  z-index: 1;
+}
+.minigame-chip,
+#comet-battery {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 3;
+  margin: 0;
+  color: #14202b;
+  background: #ffe08a;
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+#rooftop-loading {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 2;
+  margin: 0;
+  color: #14202b;
+  background: #3dd6c6;
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+#gym-cue,
+#workout-summary {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  margin: 0;
+  z-index: 3;
+  color: #14202b;
+  background: #ffb020;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.85rem;
+}
+
+.party-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.6rem;
+}
+
+.party-podium ol {
+  margin: 0.4rem 0 0;
+  padding-left: 1.2rem;
+}
+
+.cue-caption:empty {
+  display: none;
+}
+
+.phone-cam {
+  max-width: 28rem;
+  margin: 1.5rem auto;
+  padding: 1rem;
+}
+
+.phone-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 1.5rem;
+  background: rgba(8, 16, 28, 0.88);
+  text-align: center;
+}
+
+.phone-qr {
+  display: flex;
+  justify-content: center;
+  margin: 0.5rem 0;
+}
+
+.phone-qr[hidden] {
+  display: none;
+}
+
+.phone-qr-svg {
+  width: min(12rem, 70vw);
+  height: auto;
+  padding: 0.75rem;
+  background: #fff;
+  border-radius: 0.5rem;
+}
+
+.phone-code {
+  font-size: 2.5rem;
+  letter-spacing: 0.3rem;
+  font-weight: 700;
+}
+
+.phone-code-input {
+  font-size: 1.5rem;
+  letter-spacing: 0.2rem;
+  width: 8rem;
+}

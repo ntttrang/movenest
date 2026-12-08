@@ -28,9 +28,9 @@ const BUDGET = {
   // Roadmap §3.7 / PR 2.4 acceptance: entry ≤ 55 kB gzip.
   // Lazy activities + dynamic vision + zod/amplify manualChunks land ~25 kB.
   entryGzipKb: 55,
-  // Phase 3 shell (hash router + XSS-safe DOM HUD + Ready Check) sits just over
-  // the Phase 2 55 kB first-load line (~55.1). Home / art / Ready Check stay lazy.
-  firstLoadGzipKb: 56,
+  // Owner budget: first load (entry + static imports) stays at 55 kB gzip.
+  // Catalog descriptions live in a lazy chunk so the shell does not carry them.
+  firstLoadGzipKb: 55,
   requireAuthChunk: true,
 }
 
@@ -50,6 +50,21 @@ const LAZY_ONLY = [
   /privacy-/,
   /silhouette-/,
   /luma-/,
+  /minigame-kit/,
+  /dumplingCatch/,
+  /jellyBonk/,
+  /statueStop/,
+  /bootParty/,
+  /catalogSession/,
+  /catalogManifest/,
+  /^gym-/,
+  /^yoga-/,
+  /rooftop/,
+  /^catalog-/,
+  /mountPhone/,
+  /mountReceiver/,
+  /protocol-/,
+  /^uqr/,
 ]
 
 /** Files the browser fetches before first paint: entry plus its static import closure. */
@@ -162,6 +177,31 @@ function main() {
     console.log(
       `[bundle-budget] auth chunk OK: ${auth.name} (${auth.gzipKb.toFixed(2)} kB gzip)`,
     )
+  }
+
+  const extra = [
+    { re: /minigame-kit/, limit: 15, label: 'minigame-kit' },
+    { re: /dumplingCatch|jellyBonk|statueStop|cometPatrol|rainMaker|pancakeStack|dragonPaddle|lanternKeeper|chefsOrder|ufoWeave/, limit: 12, label: 'minigame' },
+    { re: /^gym-/, limit: 20, label: 'gym' },
+    { re: /^yoga-/, limit: 25, label: 'yoga' },
+  ]
+  for (const rule of extra) {
+    const hits = rows.filter((r) => rule.re.test(r.name))
+    if (!hits.length) continue
+    for (const hit of hits) {
+      console.log(
+        `[bundle-budget] ${rule.label} ${hit.name}: ${hit.gzipKb.toFixed(2)} kB gzip (budget ≤ ${rule.limit} kB)`,
+      )
+      if (hit.gzipKb > rule.limit) {
+        fail(`${rule.label} ${hit.name} gzip ${hit.gzipKb.toFixed(2)} kB exceeds ${rule.limit} kB`)
+      }
+    }
+  }
+  const rooftop = rows.filter((r) => /rooftop/.test(r.name))
+  if (rooftop.length) {
+    const total = rooftop.reduce((sum, r) => sum + r.gzipKb, 0)
+    console.log(`[bundle-budget] rooftop: ${total.toFixed(2)} kB gzip (budget ≤ 160 kB)`)
+    if (total > 160) fail(`rooftop gzip ${total.toFixed(2)} kB exceeds 160 kB`)
   }
 
   console.log('[bundle-budget] OK')

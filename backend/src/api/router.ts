@@ -7,13 +7,16 @@ import {
   MAX_RECORDING_BYTES,
   activityFromKey,
   activityKey,
+  activityRankRules,
   asFamilyId,
   asJobId,
   asMatchId,
   asPlayerId,
   asSessionId,
   isActivityKey,
+  MatchRecordSchema,
   ulid,
+  type MatchRecord,
   type Activity,
   type ActivityKey,
   type FamilyId,
@@ -37,12 +40,16 @@ import {
   RECORDING_URL_TTL_SECONDS,
   recordingKey,
 } from '../lib/recordings.js'
-import type { FamilyRepository } from '../lib/repository.js'
+import type { FamilyRepository, PairFailure } from '../lib/repository.js'
 import { saigonDay, saigonWeekStartMs } from '../lib/time.js'
-import { isFamilyRoute, type FamilyRouteKey } from './routes.js'
+import { isFamilyRoute, isPairRoute, type FamilyRouteKey } from './routes.js'
 
 export interface ApiMetricsSink {
   sessionsSaved?(count: number): void
+  playMix?(family: string): void
+  clientFps?(tier: 'gpu' | 'cpu', fps: number): void
+  pairingStarted?(): void
+  pairingConnected?(): void
   quotaRejected?(): void
 }
 
@@ -84,6 +91,15 @@ const LeaderboardQuerySchema = z.object({
 })
 
 /** Resolve legacy kind+pose or a catalog ActivityKey into an Activity for ranking. */
+function playFamily(key: string): string {
+  if (key.startsWith('game:')) return 'arcade'
+  if (key.startsWith('party:')) return 'party'
+  if (key.startsWith('workout:')) return 'workout'
+  if (key.startsWith('pose:')) return 'pose'
+  if (key.startsWith('flow:')) return 'flow'
+  return 'exercise'
+}
+
 function resolveLeaderboardActivity(q: {
   activity: string
   pose?: string
@@ -148,7 +164,10 @@ const handlers: Record<FamilyRouteKey, FamilyHandler> = {
         : undefined,
     }
     const saved = await deps.repo.saveSession(familyId, session)
-    if (saved.created) deps.metrics?.sessionsSaved?.(1)
+    if (saved.created) {
+      deps.metrics?.sessionsSaved?.(1)
+      deps.metrics?.playMix?.(playFamily(activityKey(session.activity)))
+    }
     return json(saved.created ? 201 : 200, { session: saved.session })
   },
 
@@ -185,6 +204,34 @@ const handlers: Record<FamilyRouteKey, FamilyHandler> = {
     const q = parseWith(LeaderboardQuerySchema, query)
     const activity = resolveLeaderboardActivity(q)
     const key = activityKey(activity)
+    if (q.period === 'all') {
+      const [stats, players] = await Promise.all([
+        deps.repo.listActivityStats(familyId, key),
+        deps.repo.listPlayers(familyId),
+      ])
+      const byId = new Map(players.map((p) => [p.id, p]))
+      const rules = activityRankRules(key)
+      const sorted = [...stats].sort((a, b) => {
+        const byValue = rules.better === 'lower' ? a.value - b.value : b.value - a.value
+        return byValue || a.playerId.localeCompare(b.playerId)
+      })
+      let lastValue: number | null = null
+      let lastRank = 0
+      const entries = sorted.map((entry, index) => {
+        const rank = lastValue !== null && entry.value === lastValue ? lastRank : index + 1
+        lastValue = entry.value
+        lastRank = rank
+        return {
+          rank,
+          playerId: entry.playerId,
+          value: entry.value,
+          sessions: entry.sessions,
+          name: byId.get(entry.playerId)?.name ?? 'Player',
+          color: byId.get(entry.playerId)?.color ?? PLAYER_COLORS[0],
+        }
+      })
+      return json(200, { activity, activityKey: key, period: q.period, entries })
+    }
     const [sessions, players] = await Promise.all([
       deps.repo.listSessions(familyId, {
         sinceMs: q.period === 'week' ? saigonWeekStartMs(nowMs) : undefined,
@@ -198,6 +245,65 @@ const handlers: Record<FamilyRouteKey, FamilyHandler> = {
       color: byId.get(e.playerId)?.color ?? PLAYER_COLORS[0],
     }))
     return json(200, { activity, activityKey: key, period: q.period, entries })
+  },
+
+  'POST /telemetry': async ({ familyId, body }, deps) => {
+    const input = parseWith(
+      z.object({
+        sessionId: z.string().min(1).max(64),
+        fps: z.number().positive().max(240),
+        tier: z.enum(['gpu', 'cpu']),
+      }),
+      body,
+    )
+    const ok = await deps.repo.tryConsumeBeacon(familyId, input.sessionId)
+    if (!ok) return json(429, { error: 'beacon_sent' })
+    deps.metrics?.clientFps?.(input.tier, input.fps)
+    return json(200, { ok: true })
+  },
+
+  'POST /matches': async ({ familyId, body }, deps) => {
+    const input = parseWith(MatchRecordSchema, body)
+    const match: MatchRecord = {
+      id: asMatchId(input.id),
+      players: input.players.map((id) => asPlayerId(id)),
+      rounds: input.rounds.map((round) => ({
+        key: round.key as MatchRecord['rounds'][number]['key'],
+        winner: round.winner,
+        scores: round.scores,
+      })),
+      winner: input.winner,
+      seed: input.seed,
+      createdAt: input.createdAt,
+    }
+    for (const playerId of match.players) {
+      if (!(await deps.repo.getPlayer(familyId, playerId))) {
+        return json(404, { error: 'player_not_found' })
+      }
+    }
+    const saved = await deps.repo.saveMatch(familyId, match)
+    return json(saved.created ? 201 : 200, { match: saved.match })
+  },
+
+  'GET /matches': async ({ familyId, query }, deps) => {
+    const q = parseWith(
+      z.object({
+        playerId: z.string().min(1).optional(),
+        limit: z.coerce.number().int().min(1).max(50).default(20),
+      }),
+      query,
+    )
+    const matches = await deps.repo.listMatches(familyId, {
+      playerId: q.playerId === undefined ? undefined : asPlayerId(q.playerId),
+      limit: q.limit,
+    })
+    return json(200, { matches })
+  },
+
+  'POST /pair': async ({ familyId, nowMs }, deps) => {
+    const created = await deps.repo.createPair(familyId, nowMs)
+    deps.metrics?.pairingStarted?.()
+    return json(201, created)
   },
 
   'POST /coach/reports': (req, deps) => startCoachJob('report', req, deps),
@@ -250,10 +356,51 @@ async function readCoachJob(
   return json(200, publicJob(job, nowMs))
 }
 
+const SdpBodySchema = z.object({ sdp: z.string().min(1).max(20_000) })
+
+function pairResult(reason: 'ok' | PairFailure | { sdp: string | null }): ApiResult {
+  if (reason === 'ok') return json(200, { ok: true })
+  if (typeof reason === 'object') return json(200, reason)
+  if (reason === 'used') return json(409, { error: 'pair_used' })
+  if (reason === 'expired') return json(404, { error: 'pair_expired' })
+  if (reason === 'no_offer') return json(409, { error: 'offer_missing' })
+  return json(404, { error: 'pair_not_found' })
+}
+
+const pairRouteHandlers = {
+  'POST /pair/{code}/offer': async ({ params, body, nowMs }, deps) => {
+    const input = parseWith(SdpBodySchema, body)
+    return pairResult(await deps.repo.putPairOffer(params.code ?? '', input.sdp, nowMs))
+  },
+  'GET /pair/{code}/offer': async ({ params, nowMs }, deps) =>
+    pairResult(await deps.repo.getPairOffer(params.code ?? '', nowMs)),
+  'POST /pair/{code}/answer': async ({ params, body, nowMs }, deps) => {
+    const input = parseWith(SdpBodySchema, body)
+    const wrote = await deps.repo.putPairAnswer(params.code ?? '', input.sdp, nowMs)
+    if (wrote === 'ok') deps.metrics?.pairingConnected?.()
+    return pairResult(wrote)
+  },
+  'GET /pair/{code}/answer': async ({ params, nowMs }, deps) =>
+    pairResult(await deps.repo.getPairAnswer(params.code ?? '', nowMs)),
+} satisfies Record<
+  string,
+  (req: { params: Record<string, string | undefined>; body: unknown; nowMs: number }, deps: ApiDeps) => Promise<ApiResult>
+>
+
 export function createApiHandler(deps: ApiDeps) {
   return async (event: APIGatewayProxyEventV2): Promise<ApiResult> => {
     try {
       if (event.routeKey === 'GET /health') return json(200, { ok: true })
+      if (isPairRoute(event.routeKey)) {
+        return await pairRouteHandlers[event.routeKey](
+          {
+            body: parseJsonBody(event.body, event.isBase64Encoded),
+            params: event.pathParameters ?? {},
+            nowMs: deps.now(),
+          },
+          deps,
+        )
+      }
       if (!isFamilyRoute(event.routeKey)) return json(404, { error: 'not_found' })
       const familyId = getFamilyId(event)
       if (!familyId) return json(401, { error: 'unauthorized' })

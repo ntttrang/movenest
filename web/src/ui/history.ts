@@ -1,5 +1,4 @@
 import {
-  ACTIVITY_CATALOG,
   activityFromKey,
   activityKey,
   isActivityKey,
@@ -7,13 +6,17 @@ import {
   type ActivityKey,
   type SessionResult,
 } from '@movenest/shared'
+import { loadCatalog } from '../catalog/titles'
 import { rankPlayers, type LeaderboardPeriod } from '@movenest/shared'
 import type { SessionStore } from '../storage'
 import type { RecordingStore } from '../storage/recordingStore'
 
-function formatActivity(s: SessionResult): string {
+function formatActivity(
+  s: SessionResult,
+  titles: Readonly<Record<string, { title: string } | undefined>>,
+): string {
   const key = activityKey(s.activity)
-  const title = ACTIVITY_CATALOG[key]?.title
+  const title = titles[key]?.title
   if (title) return title
   if (s.activity.kind === 'yoga') return `yoga · ${s.activity.pose}`
   return s.activity.kind
@@ -62,6 +65,7 @@ export async function renderHistory(
   opts: HistoryRenderOptions = {},
 ): Promise<void> {
   const sessions = await store.list({ limit: 40 })
+  const titles = await loadCatalog()
   if (sessions.length === 0) {
     container.innerHTML = `<p class="empty-note">No sessions yet. Play a round and hit Reset to save.</p>`
     return
@@ -91,7 +95,7 @@ export async function renderHistory(
         <li>
           <span class="history-when">${formatWhen(s.startedAt)}</span>
           <span class="history-player">${s.playerId}</span>
-          <span class="history-activity">${formatActivity(s)}</span>
+          <span class="history-activity">${formatActivity(s, titles)}</span>
           <span class="history-score">${formatScore(s)}</span>
           ${
             canReplay
@@ -136,10 +140,11 @@ export async function renderLeaderboard(
   activityKind: LeaderboardActivityFilter = 'exercise:squat',
 ): Promise<void> {
   const sessions = await store.list({ limit: 500 })
+  const titles = await loadCatalog()
   const activity = parseLeaderboardActivity(activityKind)
   const key = activityKey(activity)
   const rows = rankPlayers(sessions, key, period, Date.now())
-  const label = ACTIVITY_CATALOG[key]?.title ?? activityKind
+  const label = titles[key]?.title ?? activityKind
   if (rows.length === 0) {
     container.innerHTML = `<p class="empty-note">No ${label} scores for this period yet.</p>`
     return

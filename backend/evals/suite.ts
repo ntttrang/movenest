@@ -1,6 +1,6 @@
 import { CoachReportSchema } from '@movenest/shared'
 import type { BedrockClient } from '../src/coach/bedrock.js'
-import { hasRestDay, medicalTerms } from '../src/coach/checks.js'
+import { catalogMinuteIssues, cueGroundingIssues, hasRestDay, medicalTerms, unlockOrderIssues } from '../src/coach/checks.js'
 import { runCoachReport, type ModelConfig } from '../src/coach/runCoach.js'
 import { noRecordings } from '../src/coach/tools.js'
 import { FamilyRepository, InMemoryDocumentStore } from '../src/lib/repository.js'
@@ -45,6 +45,9 @@ export function evalIssues(fixture: EvalFixture, report: unknown): string[] {
   if (sessionsInWindow(fixture).length > 0 && value.evidence.length === 0) {
     issues.push('no evidence although the player has sessions in the window')
   }
+  issues.push(...catalogMinuteIssues(value.weeklyPlan))
+  issues.push(...unlockOrderIssues(value.weeklyPlan, fixture.sessions))
+  issues.push(...cueGroundingIssues(value, fixture.sessions))
   return issues
 }
 

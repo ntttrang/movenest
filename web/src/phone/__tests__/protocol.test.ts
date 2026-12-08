@@ -1,0 +1,153 @@
+import { describe, expect, it, vi } from 'vitest'
+import { mountPhoneSender } from '../mountPhone'
+import { mountPhoneReceiver } from '../mountReceiver'
+import {
+  PHONE_CODE_EXPIRED,
+  PHONE_KEEP_OPEN,
+  PHONE_NAT_BLOCKED,
+  PHONE_SIGN_IN,
+  STUN_ONLY,
+  assertStunOnly,
+  httpPairTransport,
+  pollSdp,
+  shouldReturnToWebcam,
+  waitForLocalSdp,
+  type IcePeer,
+} from '../protocol'
+
+describe('phone cam signaling', () => {
+  it('uses STUN only', () => {
+    expect(STUN_ONLY.map((server) => server.urls)).toEqual(['stun:stun.l.google.com:19302'])
+    expect(() => assertStunOnly([{ urls: 'turn:example:3478' }])).toThrow(/TURN/)
+    expect(() => assertStunOnly(STUN_ONLY)).not.toThrow()
+  })
+
+  it('posts the local SDP only after ICE gathering completes', async () => {
+    const listeners = new Set<() => void>()
+    const peer: IcePeer = {
+      iceGatheringState: 'gathering',
+      localDescription: { sdp: 'full-sdp' },
+      addEventListener: (_type, listener) => listeners.add(listener),
+      removeEventListener: (_type, listener) => listeners.delete(listener),
+    }
+    const pending = waitForLocalSdp(peer, 50)
+    peer.iceGatheringState = 'complete'
+    for (const listener of listeners) listener()
+    await expect(pending).resolves.toBe('full-sdp')
+  })
+
+  it('rejects when gathering does not finish', async () => {
+    const peer: IcePeer = {
+      iceGatheringState: 'gathering',
+      localDescription: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }
+    await expect(waitForLocalSdp(peer, 5)).rejects.toThrow(PHONE_NAT_BLOCKED)
+  })
+
+  it('treats a dropped connection as a return to the webcam', () => {
+    expect(shouldReturnToWebcam('failed')).toBe(true)
+    expect(shouldReturnToWebcam('disconnected')).toBe(true)
+    expect(shouldReturnToWebcam('closed')).toBe(true)
+    expect(shouldReturnToWebcam('connected')).toBe(false)
+  })
+
+  it('polls until the other side posts an SDP', async () => {
+    const reads = [null, null, 'answer-sdp']
+    const sdp = await pollSdp(async () => reads.shift() ?? null, {
+      intervalMs: 1,
+      attempts: 5,
+      sleep: async () => undefined,
+    })
+    expect(sdp).toBe('answer-sdp')
+  })
+
+  it('sends the phone offer without a token and the laptop create with one', async () => {
+    const calls: Array<{ url: string; method: string; auth: string | null }> = []
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers)
+      calls.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        auth: headers.get('authorization'),
+      })
+      if (String(input).endsWith('/pair')) {
+        return new Response(JSON.stringify({ code: '123456', pairId: 'pair-1' }), { status: 201 })
+      }
+      if (init?.method === 'POST') return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      if (String(input).includes('missing')) {
+        return new Response(JSON.stringify({ error: 'pair_expired' }), { status: 404 })
+      }
+      return new Response(JSON.stringify({ sdp: null }), { status: 200 })
+    }) as typeof fetch
+    const transport = httpPairTransport('https://api.example', async () => 'token', fetchImpl)
+    expect(await transport.createPair()).toEqual({ code: '123456', pairId: 'pair-1' })
+    await transport.putOffer('123456', 'offer')
+    expect(await transport.getOffer('123456')).toBeNull()
+    await expect(transport.getAnswer('missing')).rejects.toThrow(PHONE_CODE_EXPIRED)
+    expect(calls[0]?.auth).toBe('Bearer token')
+    expect(calls[1]?.auth).toBeNull()
+    expect(calls[1]?.method).toBe('POST')
+  })
+})
+
+describe('phone cam screens', () => {
+  it('shows the code form and the keep-open line after a gathered offer', async () => {
+    const host = document.createElement('div')
+    const posted: string[] = []
+    const handle = mountPhoneSender(host, {
+      baseUrl: '',
+      initialCode: '123456',
+      openCamera: async () => ({ getTracks: () => [] }) as unknown as MediaStream,
+      transport: {
+        createPair: async () => ({ code: '123456', pairId: 'p' }),
+        putOffer: async (_code, sdp) => {
+          posted.push(sdp)
+        },
+        getOffer: async () => null,
+        putAnswer: async () => undefined,
+        getAnswer: async () => 'answer-sdp',
+      },
+    })
+    expect(host.querySelector('input')?.getAttribute('value')).toBe('123456')
+    const Peer = class {
+      iceGatheringState: RTCIceGatheringState = 'complete'
+      localDescription: { sdp: string } | null = null
+      addTrack() {}
+      async createOffer() {
+        return { type: 'offer' as const, sdp: 'gathered-offer' }
+      }
+      async setLocalDescription() {
+        this.localDescription = { sdp: 'gathered-offer' }
+      }
+      async setRemoteDescription() {}
+      close() {}
+      addEventListener() {}
+      removeEventListener() {}
+    }
+    vi.stubGlobal('RTCPeerConnection', Peer)
+    host.querySelector('form')?.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }))
+    await vi.waitFor(() => {
+      expect(host.querySelector('.phone-status')?.textContent).toBe(PHONE_KEEP_OPEN)
+    })
+    expect(posted).toEqual(['gathered-offer'])
+    handle.destroy()
+    vi.unstubAllGlobals()
+  })
+
+  it('asks the laptop to sign in before minting a code', async () => {
+    const host = document.createElement('div')
+    const handle = mountPhoneReceiver(host, {
+      baseUrl: 'https://api.example',
+      getToken: async () => null,
+      onStream: () => undefined,
+      onClose: () => undefined,
+      onLost: () => undefined,
+    })
+    await vi.waitFor(() => {
+      expect(host.querySelector('.phone-status')?.textContent).toBe(PHONE_SIGN_IN)
+    })
+    handle.destroy()
+  })
+})
