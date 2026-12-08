@@ -14,6 +14,7 @@ import { renderHowThisReviewWasDone, renderSummaryComment } from './lib/openai-r
 import { filterFindings, mapSeverity } from './lib/openai-review/self-check.mjs'
 import { extractCandidates, verifyCandidates } from './lib/openai-review/candidates.mjs'
 import { classifyRiskTier, clampTier, tierProfile, resolveTier, dedupeCandidates } from './lib/openai-review/tiers.mjs'
+import { parseSourceryComments, suppressSourceryEcho } from './lib/openai-review/sourcery.mjs'
 
 function msg(text) {
   return {
@@ -221,6 +222,47 @@ describe('risk tiers', () => {
     assert.equal(merged[0].votes, 2)
     assert.equal(merged[0].severity, 'high')
     assert.equal(merged[1].file, 'b.ts')
+  })
+})
+
+describe('Sourcery cross-check', () => {
+  it('parses root sourcery-ai comments and drops replies and other bots', () => {
+    const notes = parseSourceryComments([
+      {
+        user: { login: 'sourcery-ai[bot]' },
+        path: 'web/src/ui/mountReadyCheck.ts',
+        line: 39,
+        body: '**🔴 Critical · Untrusted PR code gets credentials**\nThe checkout runs the PR script.',
+      },
+      {
+        user: { login: 'sourcery-ai[bot]' },
+        path: 'web/src/ui/mountReadyCheck.ts',
+        line: 40,
+        in_reply_to_id: 9,
+        body: 'reply',
+      },
+      { user: { login: 'cursor[bot]' }, path: 'a.ts', line: 1, body: 'not sourcery' },
+      { path: 'web/src/main.ts', line: 353, body: '**🟠 High · Camera stays active after leaving play**' },
+    ])
+    assert.equal(notes.length, 2)
+    assert.equal(notes[0].path, 'web/src/ui/mountReadyCheck.ts')
+    assert.equal(notes[1].line, 353)
+  })
+
+  it('does not inline a confirmed overlap that adds no trigger or caller', () => {
+    const notes = [{ path: 'src/a.ts', line: 10, body: 'existing note' }]
+    const split = suppressSourceryEcho(
+      [
+        { file: 'src/a.ts', line: 12, title: 'same bug', why: 'this is wrong', evidence: 'x' },
+        { file: 'src/a.ts', line: 12, title: 'with trigger', why: 'callers pass 0', trigger: 'n === 0' },
+        { file: 'src/b.ts', line: 1, title: 'other', why: 'distinct' },
+      ],
+      notes,
+    )
+    assert.equal(split.inline.length, 2)
+    assert.equal(split.echoed.length, 1)
+    assert.match(split.echoed[0].worthReason, /Sourcery/)
+    assert.equal(split.inline[0].title, 'with trigger')
   })
 })
 

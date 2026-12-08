@@ -54,6 +54,7 @@ import {
   tierProfile,
   dedupeCandidates,
 } from './lib/openai-review/tiers.mjs'
+import { sourceryCandidates, parseSourceryComments, suppressSourceryEcho } from './lib/openai-review/sourcery.mjs'
 import {
   publishReviewArtifacts,
   upsertSummaryComment,
@@ -147,6 +148,23 @@ export async function gh(pathname, { method = 'GET', body, token, apiUrl } = {})
     throw err
   }
   return data
+}
+
+async function paginateReviewComments(owner, repo, pullNumber, token, apiUrl) {
+  const comments = []
+  let page = 1
+  for (;;) {
+    const data = await gh(
+      `/repos/${owner}/${repo}/pulls/${pullNumber}/comments?per_page=100&page=${page}`,
+      { token, apiUrl },
+    )
+    if (!Array.isArray(data) || data.length === 0) break
+    comments.push(...data)
+    if (data.length < 100) break
+    page += 1
+    if (page > 20) break
+  }
+  return comments
 }
 
 async function paginateFiles(owner, repo, pullNumber, token, apiUrl) {
@@ -268,6 +286,7 @@ export async function runReview(opts) {
     tiering = false,
     modelTriage = false,
     tierHint = '',
+    sourceryComments = [],
     guidanceConfigPath,
     checksSummaryFile,
   } = opts
@@ -438,10 +457,20 @@ export async function runReview(opts) {
     inlineMinSeverity: 'medium',
     mapSeverity: true,
   }
-  const candidates = dedupeCandidates(extractCandidates(agent.draftText))
+  const sourceryNotes = parseSourceryComments(sourceryComments)
+  const candidates = dedupeCandidates([
+    ...extractCandidates(agent.draftText),
+    ...sourceryCandidates(sourceryComments),
+  ])
   const checked = candidates.length
     ? await verifyCandidates({ ...verifyOpts, candidates, maxCandidates })
     : await runSelfCheck(verifyOpts)
+
+  if (sourceryNotes.length) {
+    const split = suppressSourceryEcho(checked.findings, sourceryNotes)
+    checked.findings = split.inline
+    checked.worthALook = [...(checked.worthALook || []), ...split.echoed]
+  }
 
   const inputTokens =
     Number(agent.inputTokens || 0) + Number(checked.usage?.input_tokens || 0)
@@ -582,6 +611,12 @@ export async function main(deps = {}) {
 
   try {
     const files = await paginateFiles(owner, repo, prNumber, token, apiUrl)
+    let reviewComments = []
+    try {
+      reviewComments = await paginateReviewComments(owner, repo, prNumber, token, apiUrl)
+    } catch (err) {
+      notice(`Could not load review comments (${err.message}); continuing without Sourcery notes.`)
+    }
     const client = createOpenAIClient({ apiKey, ...(deps.clientOptions || {}) })
 
     const result = await runReview({
@@ -601,6 +636,7 @@ export async function main(deps = {}) {
       tiering: true,
       modelTriage: process.env.OPENAI_REVIEW_MODEL_TRIAGE === '1',
       tierHint: process.env.REVIEW_TIER?.trim() || '',
+      sourceryComments: reviewComments,
       guidanceConfigPath: process.env.REVIEW_GUIDANCE_FILE?.trim() || undefined,
       checksSummaryFile: process.env.CHECKS_SUMMARY_FILE?.trim() || undefined,
     })

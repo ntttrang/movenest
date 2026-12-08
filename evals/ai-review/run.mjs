@@ -147,6 +147,7 @@ export async function runOneCase(opts) {
       maxTotalTokens,
       minConfidence: 'medium',
       reasoningEffort,
+      sourceryComments: c.sourcery_comments || [],
       verifyReasoningEffort,
       guidanceConfigPath: join(REPO_ROOT, '.coderabbit.yaml'),
     })
