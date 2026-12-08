@@ -33,3 +33,5 @@ This table is a design notebook — how MoveNest named and shipped each idea —
 | Phone as camera | **Phone Cam** | WebRTC + HTTP pairing | shipped |
 
 Cast and art direction (original): Kip / Pia player blobs, Tock the referee, Chef Bao, Mid-Autumn / lantern flavor, all procedural canvas vectors — see [ROADMAP-PARITY.md §2.2](./ROADMAP-PARITY.md#22-movenest-cast-and-art-direction-original).
+
+**Sourcing note.** Four party mechanics (Dumpling Catch, Jelly Bonk, Statue Stop, Pancake Stack) are named on the Fire Motion Devpost page. Five others (Rain Maker, Dragon Paddle, Lantern Keeper, Chef's Order, UFO Weave) were inferred from a demo-video review and were not independently verified from this environment — the MoveNest designs depend only on the generic mechanic, so a correction would rename a row, not the architecture. Details: [ROADMAP-PARITY.md §2.1](./ROADMAP-PARITY.md#21-source-of-truth-for-the-inventory).
