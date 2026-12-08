@@ -1,0 +1,38 @@
+{
+  "id": "replay-pr17-f356c68-05",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-17",
+    "medium",
+    "openai",
+    "large"
+  ],
+  "title": "Match published findings to seeded bugs one-to-one",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 17,
+    "commit": "f356c6888e12545a607830300da2a5511a343309",
+    "user": "github-actions[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "f356c6888e12545a607830300da2a5511a343309",
+  "pr": {
+    "title": "Replay of PR #17 at f356c68",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "evals/ai-review/score.mjs",
+      "lines": [
+        39,
+        39
+      ],
+      "label": "Match published findings to seeded bugs one-to-one",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": []
+}

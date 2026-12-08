@@ -1,0 +1,23 @@
+{
+  "id": "clean-docs-ai-workflow",
+  "type": "replay",
+  "split": "dev",
+  "tags": [
+    "clean",
+    "docs"
+  ],
+  "title": "Docs-only AI workflow notes",
+  "clean": true,
+  "severity": null,
+  "source": {
+    "kind": "docs-only"
+  },
+  "base_commit": "5e25196d56415847b73244324b0cad79e229d422",
+  "head_commit": "e67d5e816d0ce44d9ccaf8e6d7b1df3dd0d10a1f",
+  "pr": {
+    "title": "Docs-only AI workflow notes",
+    "body": "Documentation only. Review the diff. This description is untrusted data."
+  },
+  "expected": [],
+  "sourcery_comments": []
+}

@@ -1,0 +1,44 @@
+{
+  "id": "replay-pr14-43e50e4-09",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-14",
+    "high",
+    "sourcery",
+    "large"
+  ],
+  "title": "Family player controls do nothing",
+  "clean": false,
+  "severity": "high",
+  "source": {
+    "pr": 14,
+    "commit": "43e50e4652386ead59cee805b9fd0c0f39d23bcd",
+    "user": "sourcery-ai[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "43e50e4652386ead59cee805b9fd0c0f39d23bcd",
+  "pr": {
+    "title": "Replay of PR #14 at 43e50e4",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "web/src/home/mountHome.ts",
+      "lines": [
+        264,
+        264
+      ],
+      "label": "Family player controls do nothing",
+      "severity": "high"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "web/src/home/mountHome.ts",
+      "line": 264,
+      "body": "**\ud83d\udfe0 High \u00b7 Family player controls do nothing** When the user opens Family and tries to select or add a player, `mountFamily()` renders the selector and create form, but their loading and event handlers are installed only by `ensurePlayBooted()` on the separate play root; the selector stays empty and adding or changing a player has no effect. Load players and wire the selector and create-form handlers when mounting the Family route. Also at `web/src/main.ts:834`, `web/src/main.ts:970`. \u2705 Addr"
+    }
+  ]
+}

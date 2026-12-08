@@ -1,0 +1,43 @@
+{
+  "id": "replay-pr17-0169121-05",
+  "type": "replay",
+  "split": "dev",
+  "tags": [
+    "real",
+    "pr-17",
+    "medium",
+    "sourcery"
+  ],
+  "title": "Partial reviews appear complete",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 17,
+    "commit": "01691214c9bb8424cc859211802554f05ae40118",
+    "user": "sourcery-ai[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "01691214c9bb8424cc859211802554f05ae40118",
+  "pr": {
+    "title": "Replay of PR #17 at 0169121",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "scripts/openai-pr-review.mjs",
+      "lines": [
+        232,
+        232
+      ],
+      "label": "Partial reviews appear complete",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "scripts/openai-pr-review.mjs",
+      "line": 232,
+      "body": "**\ud83d\udfe1 Medium \u00b7 Partial reviews appear complete** When a review uses all 2500 output tokens, the Responses API can return HTTP 200 with `status: incomplete` when generation reaches `max_output_tokens`. `callOpenAI` checks only HTTP success and whether any text was returned, so it posts the truncated report as a complete review and can omit findings or leave malformed Markdown. Check the Responses A"
+    }
+  ]
+}

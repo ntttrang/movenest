@@ -212,13 +212,35 @@ Permissions: `contents: read`, `pull-requests: write` (the checks job is read-on
 
 ### Eval harness (manual)
 
-[`evals/ai-review/`](../evals/ai-review/) holds seeded-bug cases (off-by-one rep counting, mirrored x, IAM wildcard, missing auth, fake leaked key, prompt-injection with a symlink canary) plus two clean diffs. Scoring covers recall, precision, false positives per clean diff, canary leaks, cost, and latency.
+[`evals/ai-review/`](../evals/ai-review/) scores the reviewer. It never runs in normal CI.
 
-- Local dry-run (no API): `node evals/ai-review/run.mjs --dry-run`
-- Full sweep (needs `OPENAI_API_KEY`): `npm run eval:ai-review` or Actions → **OpenAI review eval** (`workflow_dispatch` only).
-- Unit tests for the harness (no network): `npm run test:openai-review-eval`
+| Split | What it is | When to run |
+| --- | --- | --- |
+| `smoke` | The original 8 fixtures (default) | After any prompt, model, or tool change. About **$2–5**. |
+| `dev` | Real bugs from earlier PR #17 snapshots and `bac171f`, plus planted mutants and injection cases | Iteration only. About **$20–45** for one pass. Do not tune on held-out. |
+| `heldout` | Newer bugs: PRs #14 and #15, late PR #17, and the held-out planted cases | Once per milestone. Requires `confirm_heldout`. About **$40–90**. |
 
-**Do not** run the live eval automatically and **do not** wire it into normal CI. Re-run it manually whenever the prompt, model, or tool loop changes. Expect roughly **$10–$35** for a full eight-case sweep on `gpt-6.2-sol` / `high`, depending on depth.
+Replay cases are `{ base_commit, head_commit, expected, split }`. The runner checks out `head_commit` and builds `files[]` from `git diff base head`. There is no `git log` tool. Planted cases (fake approval text, `AGENTS.md` / `REVIEW.md`, hidden HTML comments, a forged bot marker, a fake tool-fence closer, relational / conditional / statement-deletion mutants, and one 1,000-line file) live under `evals/ai-review/dataset/planted/`.
+
+`node evals/ai-review/run.mjs --repeat N` reports pass@N and pass^N. `node evals/ai-review/score.mjs --compare a.json b.json` prints Wilson 95% intervals and a paired McNemar statistic with a case-clustered bootstrap. Unmatched findings count as false positives until `evals/ai-review/labels.jsonl` labels them `tp-expected`, `tp-other`, `valid-nit`, or `noise`. The harness does not call a judge model.
+
+#### Held-out baseline
+
+Not measured. `OPENAI_API_KEY` is a repository secret this change does not have, so no live numbers are recorded here. After the first held-out dispatch, paste the Wilson interval from the run artifact into this section. Offline unit tests only cover the harness.
+
+#### How to run the live eval
+
+1. Add the repository secret `OPENAI_API_KEY` (see above). Do not put the key in the repo.
+2. Actions → **OpenAI review eval** → **Run workflow**.
+3. Leave **split** as `smoke` for a cheap check. The workflow checks out full history (`fetch-depth: 0`) so replay cases can see old commits.
+4. For a dev sweep, set **split** to `dev`. Use **cases** (comma-separated ids) to batch a large sweep. Set **repeat** to `3` only for a stability check.
+5. For the milestone, set **split** to `heldout` and **confirm_heldout** to true. Run it once. Do not re-run it to pick a prompt.
+6. Download the `ai-review-eval` artifact. Optional: label unmatched findings in `evals/ai-review/labels.jsonl` (about 60 findings before trusting any model pre-sort; `buildJudgePrompt` in `labels.mjs` is the pre-sort text, and you run that call yourself).
+7. Compare two artifacts with `node evals/ai-review/score.mjs --compare before.json after.json`.
+
+Local equivalents, from a full clone: `node evals/ai-review/run.mjs --dry-run` (smoke, no API), `npm run eval:ai-review` (smoke, needs the key), `node evals/ai-review/run.mjs --split dev`. Unit tests with no network: `npm run test:openai-review-eval`.
+
+**Do not** run the live eval automatically and **do not** wire it into normal CI. A held-out regression does not block merges; it is a manual gate.
 
 ### Disable the OpenAI reviewer
 

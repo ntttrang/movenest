@@ -1,0 +1,44 @@
+{
+  "id": "replay-pr14-43e50e4-02",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-14",
+    "medium",
+    "sourcery",
+    "large"
+  ],
+  "title": "New round is never saved",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 14,
+    "commit": "43e50e4652386ead59cee805b9fd0c0f39d23bcd",
+    "user": "sourcery-ai[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "43e50e4652386ead59cee805b9fd0c0f39d23bcd",
+  "pr": {
+    "title": "Replay of PR #14 at 43e50e4",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "web/src/main.ts",
+      "lines": [
+        1139,
+        1139
+      ],
+      "label": "New round is never saved",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "web/src/main.ts",
+      "line": 1139,
+      "body": "**\ud83d\udfe1 Medium \u00b7 New round is never saved** When the user returns to Play and starts another round before the route-exit save completes, `persistSessionSnapshot()` leaves `saving` true while the exit save is pending, so `resetActivity(true)` skips waiting for it; when the older save finishes, it clears the new round's `sessionStartedAt` and recording buffer, and the new session is never saved. Ensure an in-flight snapshot cannot clear or reset state belonging to a newer round. Also at `web/src/ma"
+    }
+  ]
+}

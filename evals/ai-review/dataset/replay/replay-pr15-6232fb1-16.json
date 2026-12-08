@@ -1,0 +1,45 @@
+{
+  "id": "replay-pr15-6232fb1-16",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-15",
+    "high",
+    "sourcery",
+    "large"
+  ],
+  "title": "security (javascript.browser.security.insecure-document-method): User controlled data in methods like `innerHTML`, `outerHTML` or `document.",
+  "clean": false,
+  "severity": "high",
+  "source": {
+    "pr": 15,
+    "commit": "6232fb1c8a3996bfa006e15d0f89586aeb01cfd2",
+    "user": "sourcery-ai[bot]",
+    "note": "mapped from pre-rewrite review commits onto 6232fb1"
+  },
+  "base_commit": "566c7aa13bfa59b50e0c67b5b0cb7efa6ef99844",
+  "head_commit": "6232fb1c8a3996bfa006e15d0f89586aeb01cfd2",
+  "pr": {
+    "title": "Replay of PR #15 at 6232fb1",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "web/src/onboarding/mountReadyCheck.ts",
+      "lines": [
+        94,
+        94
+      ],
+      "label": "security (javascript.browser.security.insecure-document-method): User controlled data in methods like `innerHTML`, `outerHTML` or `document.",
+      "severity": "high"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "web/src/onboarding/mountReadyCheck.ts",
+      "line": 94,
+      "body": "**security (javascript.browser.security.insecure-document-method):** User controlled data in methods like `innerHTML`, `outerHTML` or `document.write` is an anti-pattern that can lead to XSS vulnerabilities *Source: opengrep* \u2705 Addressed in b49185577301091bccd7de3aed39eb957b4b383f"
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "id": "replay-pr15-6232fb1-13",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-15",
+    "medium",
+    "sourcery",
+    "large"
+  ],
+  "title": "Fixture links keep skipping onboarding",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 15,
+    "commit": "6232fb1c8a3996bfa006e15d0f89586aeb01cfd2",
+    "user": "sourcery-ai[bot]",
+    "note": "mapped from pre-rewrite review commits onto 6232fb1"
+  },
+  "base_commit": "566c7aa13bfa59b50e0c67b5b0cb7efa6ef99844",
+  "head_commit": "6232fb1c8a3996bfa006e15d0f89586aeb01cfd2",
+  "pr": {
+    "title": "Replay of PR #15 at 6232fb1",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "web/src/main.ts",
+      "lines": [
+        184,
+        184
+      ],
+      "label": "Fixture links keep skipping onboarding",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "web/src/main.ts",
+      "line": 184,
+      "body": "**\ud83d\udfe1 Medium \u00b7 Fixture links keep skipping onboarding** When a user starts a real camera after opening a fixture deep-link without `ready=1`, `fixtureName` is parsed once from the URL and stays truthy after the fixture stream is replaced. Starting a real camera from a fixture deep-link therefore still takes the skip branch, so that camera never gets Ready Check. Base the skip decision on the currently active stream, not the original URL parameter. \u2705 Addressed in b49185577301091bccd7de3aed39eb95"
+    }
+  ]
+}

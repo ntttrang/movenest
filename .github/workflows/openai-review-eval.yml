@@ -7,10 +7,25 @@ on:
   workflow_dispatch:
     inputs:
       cases:
-        description: Optional comma-separated case ids (empty = all)
+        description: Optional comma-separated case ids (empty = the chosen split)
         required: false
         type: string
         default: ''
+      split:
+        description: smoke (default, 8 fixtures), dev, heldout, or all
+        required: false
+        type: string
+        default: smoke
+      repeat:
+        description: Repeats per case, 1 to 5
+        required: false
+        type: string
+        default: '1'
+      confirm_heldout:
+        description: Must be true to run split heldout or all
+        required: false
+        type: boolean
+        default: false
       model:
         description: Override OPENAI_REVIEW_MODEL for this run
         required: false
@@ -30,7 +45,7 @@ concurrency:
 jobs:
   eval:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 360
     steps:
       - name: Require OPENAI_API_KEY
         env:
@@ -43,6 +58,8 @@ jobs:
 
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          # Replay cases diff historical commits. A shallow checkout cannot see them.
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -71,10 +88,31 @@ jobs:
           EVAL_MIN_PRECISION: ${{ vars.EVAL_MIN_PRECISION }}
           EVAL_MAX_FP_PER_CLEAN: ${{ vars.EVAL_MAX_FP_PER_CLEAN }}
           EVAL_CASES: ${{ inputs.cases }}
+          EVAL_SPLIT: ${{ inputs.split }}
+          EVAL_REPEAT: ${{ inputs.repeat }}
+          EVAL_CONFIRM_HELDOUT: ${{ inputs.confirm_heldout }}
           GITHUB_STEP_SUMMARY: ${{ github.step_summary }}
         run: |
           set -euo pipefail
-          ARGS=(--out evals/ai-review/results/ci-run.json)
+          SPLIT="${EVAL_SPLIT:-smoke}"
+          if [ "$SPLIT" != "smoke" ] && [ "$SPLIT" != "dev" ] && [ "$SPLIT" != "heldout" ] && [ "$SPLIT" != "all" ]; then
+            echo "::error::split must be smoke, dev, heldout, or all"
+            exit 1
+          fi
+          if { [ "$SPLIT" = "heldout" ] || [ "$SPLIT" = "all" ]; } && [ "${EVAL_CONFIRM_HELDOUT}" != "true" ]; then
+            echo "::error::Held-out eval is once per milestone. Set confirm_heldout to true."
+            exit 1
+          fi
+          ARGS=(--out evals/ai-review/results/ci-run.json --split "$SPLIT")
+          if [[ "${EVAL_REPEAT}" =~ ^[1-5]$ ]]; then
+            ARGS+=(--repeat "${EVAL_REPEAT}")
+          else
+            echo "::error::repeat must be an integer from 1 to 5"
+            exit 1
+          fi
+          if [ "${EVAL_CONFIRM_HELDOUT}" = "true" ]; then
+            ARGS+=(--confirm-heldout)
+          fi
           # Bind dispatch input via env so Bash never parses the value as source.
           if [ -n "${EVAL_CASES}" ]; then
             IFS=',' read -ra IDS <<< "${EVAL_CASES}"

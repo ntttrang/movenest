@@ -1,0 +1,38 @@
+{
+  "id": "replay-pr17-8611511-04",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-17",
+    "medium",
+    "openai",
+    "large"
+  ],
+  "title": "Keep investigation requests within the investigation deadline",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 17,
+    "commit": "8611511767027af756dfd329ab0852d37d83794b",
+    "user": "github-actions[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "8611511767027af756dfd329ab0852d37d83794b",
+  "pr": {
+    "title": "Replay of PR #17 at 8611511",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "scripts/lib/openai-review/agent.mjs",
+      "lines": [
+        237,
+        237
+      ],
+      "label": "Keep investigation requests within the investigation deadline",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": []
+}

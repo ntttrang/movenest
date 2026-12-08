@@ -1,0 +1,38 @@
+{
+  "id": "replay-pr17-280a725-05",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-17",
+    "medium",
+    "openai",
+    "large"
+  ],
+  "title": "Do not award defect recall based on the source quote alone",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 17,
+    "commit": "280a7256e7af892d7350bdc5925640085b8eb04c",
+    "user": "github-actions[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "280a7256e7af892d7350bdc5925640085b8eb04c",
+  "pr": {
+    "title": "Replay of PR #17 at 280a725",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "evals/ai-review/score.mjs",
+      "lines": [
+        60,
+        60
+      ],
+      "label": "Do not award defect recall based on the source quote alone",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": []
+}

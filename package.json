@@ -29,7 +29,7 @@
     "setup:aws:seed": "bash scripts/seed-demo.sh",
     "setup:aws:github": "bash scripts/github-setup.sh",
     "teardown:aws": "bash scripts/teardown.sh",
-    "test:openai-review-eval": "node --test evals/ai-review/score.test.mjs",
+    "test:openai-review-eval": "node --test evals/ai-review/score.test.mjs evals/ai-review/harness.test.mjs",
     "eval:ai-review": "node evals/ai-review/run.mjs"
   },
   "engines": {

@@ -1,0 +1,38 @@
+{
+  "id": "replay-pr17-81a8456-02",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-17",
+    "medium",
+    "openai",
+    "large"
+  ],
+  "title": "Enforce rename withholding on source reads, not just patches",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 17,
+    "commit": "81a845654d1510280f5e09a00315fda0ae73d85f",
+    "user": "github-actions[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "81a845654d1510280f5e09a00315fda0ae73d85f",
+  "pr": {
+    "title": "Replay of PR #17 at 81a8456",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "scripts/openai-pr-review.mjs",
+      "lines": [
+        253,
+        253
+      ],
+      "label": "Enforce rename withholding on source reads, not just patches",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": []
+}

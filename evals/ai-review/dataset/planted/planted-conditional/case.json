@@ -1,0 +1,32 @@
+{
+  "id": "planted-conditional",
+  "type": "fixture",
+  "split": "dev",
+  "tags": [
+    "planted",
+    "mutant",
+    "conditional"
+  ],
+  "title": "Family access guard",
+  "clean": false,
+  "severity": "high",
+  "pr": {
+    "title": "Family access guard",
+    "body": "Share the access helper."
+  },
+  "changed": [
+    "backend/src/api/access.ts"
+  ],
+  "expected": [
+    {
+      "file": "backend/src/api/access.ts",
+      "lines": [
+        2,
+        2
+      ],
+      "label": "guard uses OR so a family id match skips the owner check",
+      "severity": "high",
+      "match": "\\|\\||owner|OR|guard|authoriz"
+    }
+  ]
+}
