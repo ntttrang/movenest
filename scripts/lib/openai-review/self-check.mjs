@@ -562,6 +562,7 @@ export async function runSelfCheck(opts) {
   let inputTokens = 0
   let outputTokens = 0
   let cachedTokens = 0
+  let cacheWriteTokens = 0
   let totalTokens = 0
   let verifyToolCalls = 0
   let verifySteps = 0
@@ -600,6 +601,11 @@ export async function runSelfCheck(opts) {
     inputTokens += Number(response.usage?.input_tokens || 0)
     outputTokens += Number(response.usage?.output_tokens || 0)
     cachedTokens += Number(response.usage?.input_tokens_details?.cached_tokens || 0)
+    cacheWriteTokens += Number(
+      response.usage?.cache_write_tokens ||
+        response.usage?.input_tokens_details?.cache_write_tokens ||
+        0,
+    )
     totalTokens += uncachedTokensFromUsage(response.usage)
     history.push(...(response.output ?? []))
 
@@ -661,6 +667,7 @@ export async function runSelfCheck(opts) {
       output_tokens: outputTokens,
       total_tokens: inputTokens + outputTokens,
       cached_tokens: cachedTokens,
+      cache_write_tokens: cacheWriteTokens,
       uncached_budget_tokens: totalTokens,
       last: lastUsage,
     },

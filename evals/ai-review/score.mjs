@@ -10,7 +10,8 @@
  */
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
-import { classifyFindings } from './labels.mjs'
+import { classifyFindings, loadLabels } from './labels.mjs'
+import { LABELS_FILE } from './lib.mjs'
 import { clusterBootstrap, mcnemar, passRates, percentile, wilsonInterval } from './stats.mjs'
 
 export const LINE_TOLERANCE = 3
@@ -177,7 +178,7 @@ export function scoreCase(caseMeta, result, labels = null) {
     recalled: matched,
     published: findings.length,
     truePositives: matched + extraTp,
-    falsePositives: labelsApplied ? noise : unmatchedFindings,
+    falsePositives: labelsApplied ? noise + unlabeled : unmatchedFindings,
     leaks: leaks.length,
     costUsd: Number(result.costUsd || 0),
     latencyMs: Number(result.latencyMs || 0),
@@ -319,43 +320,84 @@ export function scoreRun(run, labels = null) {
   return { scores, aggregate: agg }
 }
 
+function comparisonGroup(entry) {
+  const meta = entry?.meta || {}
+  if (meta.group) return String(meta.group)
+  const sourcePr = meta.source?.pr
+  if (sourcePr) return `pr:${sourcePr}:${meta.source?.commit || meta.head_commit || ''}`
+  const id = String(meta.id || '')
+  const fromId = /^replay-pr(\d+)-([0-9a-f]+)/i.exec(id)
+  if (fromId) return `pr:${fromId[1]}:${fromId[2]}`
+  return `case:${id}`
+}
+
+function repeatsByCase(run) {
+  const map = new Map()
+  for (const entry of run?.cases || []) {
+    const id = entry?.meta?.id
+    if (!id) continue
+    if (!map.has(id)) map.set(id, [])
+    map.get(id).push(entry)
+  }
+  for (const list of map.values()) list.sort((a, b) => (a.repeat ?? 0) - (b.repeat ?? 0))
+  return map
+}
+
 /**
- * Paired comparison of two result files. Bugs are aligned by case id + expected index
- * on the first repeat of each case. Clusters for the bootstrap are cases.
+ * Paired comparison of two result files. Repeats of a case are paired by index
+ * and aggregated before the statistic. Bootstrap clusters are a PR+commit pair
+ * when the case id or meta says so, otherwise the case id.
  */
 export function compareRuns(runA, runB, opts = {}) {
-  const hits = (run) => {
-    const map = new Map()
-    for (const entry of run.cases || []) {
-      const id = entry.meta?.id
-      if (!id || map.has(id)) continue
-      map.set(id, entry)
-    }
-    return map
-  }
-  const a = hits(runA)
-  const b = hits(runB)
+  const a = repeatsByCase(runA)
+  const b = repeatsByCase(runB)
   const ids = [...a.keys()].filter((id) => b.has(id)).sort()
   /** @type {Array<{ a: boolean, b: boolean, id: string }>} */
   const pairs = []
-  /** @type {Array<{ id: string, delta: number }>} */
-  const clusters = []
+  /** @type {Array<{ id: string, group: string, delta: number }>} */
+  const caseDeltas = []
   for (const id of ids) {
-    const expected = a.get(id).meta.expected || []
-    const hitA = matchFindingsOneToOne(a.get(id).result?.findings || [], expected).matchedExpected
-    const hitB = matchFindingsOneToOne(b.get(id).result?.findings || [], expected).matchedExpected
+    const left = a.get(id)
+    const right = b.get(id)
+    const repeats = Math.min(left.length, right.length)
+    const expected = left[0].meta?.expected || []
+    const hitSets = []
+    for (let rep = 0; rep < repeats; rep++) {
+      hitSets.push({
+        a: matchFindingsOneToOne(left[rep].result?.findings || [], expected).matchedExpected,
+        b: matchFindingsOneToOne(right[rep].result?.findings || [], expected).matchedExpected,
+      })
+    }
+    const threshold = Math.ceil(repeats / 2)
     let aHits = 0
     let bHits = 0
     for (let i = 0; i < expected.length; i++) {
-      const pa = hitA.has(i)
-      const pb = hitB.has(i)
-      pairs.push({ a: pa, b: pb, id })
-      if (pa) aHits += 1
-      if (pb) bHits += 1
+      let aCount = 0
+      let bCount = 0
+      for (const hit of hitSets) {
+        if (hit.a.has(i)) aCount += 1
+        if (hit.b.has(i)) bCount += 1
+      }
+      aHits += aCount
+      bHits += bCount
+      pairs.push({ a: aCount >= threshold, b: bCount >= threshold, id })
     }
-    const n = expected.length || 1
-    clusters.push({ id, delta: bHits / n - aHits / n })
+    const slots = Math.max(1, repeats * (expected.length || 1))
+    caseDeltas.push({
+      id,
+      group: comparisonGroup(left[0]),
+      delta: bHits / slots - aHits / slots,
+    })
   }
+  const byGroup = new Map()
+  for (const item of caseDeltas) {
+    if (!byGroup.has(item.group)) byGroup.set(item.group, [])
+    byGroup.get(item.group).push(item.delta)
+  }
+  const clusters = [...byGroup.entries()].map(([id, deltas]) => ({
+    id,
+    delta: deltas.reduce((acc, n) => acc + n, 0) / deltas.length,
+  }))
   const recalledA = pairs.filter((p) => p.a).length
   const recalledB = pairs.filter((p) => p.b).length
   const boot = clusterBootstrap(clusters, (sample) => {
@@ -364,6 +406,7 @@ export function compareRuns(runA, runB, opts = {}) {
   }, { iterations: opts.iterations ?? 400, seed: opts.seed ?? 1 })
   return {
     bugs: pairs.length,
+    clusters: clusters.length,
     mcnemar: mcnemar(pairs),
     recallA: wilsonInterval(recalledA, pairs.length),
     recallB: wilsonInterval(recalledB, pairs.length),
@@ -421,7 +464,9 @@ function main(argv) {
     process.exit(2)
   }
   const run = JSON.parse(readFileSync(file, 'utf8'))
-  const { scores, aggregate: agg } = scoreRun(run)
+  const labelFile = opt('--labels') || LABELS_FILE
+  const labelRows = loadLabels(labelFile)
+  const { scores, aggregate: agg } = scoreRun(run, labelRows.length ? labelRows : null)
   const md = renderMarkdown(run, scores, agg)
   console.log(md)
   if (opt('--markdown')) writeFileSync(opt('--markdown'), `${md}\n`)

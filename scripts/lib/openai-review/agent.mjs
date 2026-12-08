@@ -200,6 +200,7 @@ export async function runAgentLoop(opts) {
   let inputTokens = 0
   let outputTokens = 0
   let cachedTokens = 0
+  let cacheWriteTokens = 0
   let stoppedReason = 'completed'
   /** @type {any} */
   let lastResponse
@@ -222,6 +223,11 @@ export async function runAgentLoop(opts) {
     inputTokens += Number(response?.usage?.input_tokens || 0)
     outputTokens += Number(response?.usage?.output_tokens || 0)
     cachedTokens += Number(response?.usage?.input_tokens_details?.cached_tokens || 0)
+    cacheWriteTokens += Number(
+      response?.usage?.cache_write_tokens ||
+        response?.usage?.input_tokens_details?.cache_write_tokens ||
+        0,
+    )
     reasoningSummaries.push(...extractReasoningSummaries(response))
   }
 
@@ -358,6 +364,7 @@ export async function runAgentLoop(opts) {
     inputTokens,
     outputTokens,
     cachedTokens,
+    cacheWriteTokens,
     stoppedReason,
     evidence: tools.evidence.slice(),
     reasoningSummaries,

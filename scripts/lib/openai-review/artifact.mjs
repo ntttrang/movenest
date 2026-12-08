@@ -38,3 +38,45 @@ export function validateReviewArtifact(raw, opts = {}) {
     },
   }
 }
+
+/**
+ * The checks artifact is written by a job that can run a pull request's workflow
+ * file. Identity fields in that artifact are untrusted. For `pull_request`, the
+ * manifest must name a pull request GitHub attached to the completed checks run.
+ * Comment and dispatch runs are accepted only when that checks workflow ran from
+ * the default branch (GitHub uses the default-branch file for those events).
+ *
+ * @param {{ pr_number: string, head_sha: string }} manifest
+ * @param {{ event?: string, head_branch?: string, default_branch?: string, pull_requests?: any[] }} run
+ */
+export function bindManifestToRun(manifest, run) {
+  const event = String(run?.event || '')
+  const headBranch = String(run?.head_branch || '')
+  const defaultBranch = String(run?.default_branch || 'main')
+  const pulls = Array.isArray(run?.pull_requests) ? run.pull_requests : []
+  if (event === 'pull_request') {
+    const match = pulls.some(
+      (pr) =>
+        String(pr?.number ?? '') === String(manifest?.pr_number ?? '') &&
+        String(pr?.head?.sha ?? '') === String(manifest?.head_sha ?? ''),
+    )
+    if (!match) {
+      return {
+        ok: false,
+        reason:
+          'manifest PR is not a pull request that completed this checks run; skipping credentialed review',
+      }
+    }
+    return { ok: true }
+  }
+  if (event === 'issue_comment' || event === 'pull_request_review_comment' || event === 'workflow_dispatch') {
+    if (!headBranch || headBranch !== defaultBranch) {
+      return {
+        ok: false,
+        reason: `checks workflow ran from ${headBranch || 'an unknown branch'}, not ${defaultBranch}; skipping credentialed review`,
+      }
+    }
+    return { ok: true }
+  }
+  return { ok: false, reason: `unexpected checks event ${event || 'missing'}; skipping credentialed review` }
+}

@@ -11,6 +11,7 @@ import { formatObligationLedger } from './obligations.mjs'
 
 export const COMMENT_MARKER = '<!-- openai-ai-review -->'
 export const COMMENT_MARKER_SUPERSEDED = '<!-- openai-ai-review-superseded -->'
+export const FAILURE_MARKER = '<!-- openai-ai-review-failed -->'
 
 const SEVERITY_BADGE = {
   critical: 'critical',
@@ -32,6 +33,21 @@ export function extractHeadFromSummary(body) {
     body || '',
   )
   return m?.[1]
+}
+
+/**
+ * Head SHA from a successful summary posted by the Actions bot.
+ * A failure summary and any other account's comment are not a review baseline.
+ * @param {{ user?: { login?: string }, body?: string }} comment
+ */
+export function previousHeadFromComment(comment) {
+  if (comment?.user?.login !== 'github-actions[bot]') return ''
+  const body = String(comment?.body || '')
+  if (!body.includes(COMMENT_MARKER) || body.includes(FAILURE_MARKER)) return ''
+  if (/Review failed before publishing/i.test(body)) return ''
+  const head = extractHeadFromSummary(body)
+  if (!head || head === 'unknown') return ''
+  return head
 }
 
 /**
@@ -399,8 +415,7 @@ export function renderSupersededBanner(oldBody, headSha) {
 export function renderFailureComment({ model, headSha, error }) {
   return redactSecrets(
     [
-      COMMENT_MARKER,
-      headMarker(headSha),
+      FAILURE_MARKER,
       '## OpenAI PR review',
       '',
       `Review failed before publishing findings: ${sanitizeProse(error, 500)}`,

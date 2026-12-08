@@ -4,6 +4,10 @@
 # uses the default-branch workflow file.
 name: AI review checks
 
+# The credentialed review keys its concurrency group on this title, so every
+# trigger for the same PR (push, comment, dispatch) shares one group.
+run-name: AI review checks #${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number || github.run_id }}
+
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]

@@ -12,7 +12,8 @@
  *       [--repeat N] [--confirm-heldout] [--out path] [--dry-run]
  *
  * Default split is smoke (the eight fixtures). Held-out cases run only with
- * --split heldout, or --split all --confirm-heldout.
+ * --split heldout --confirm-heldout, or --split all --confirm-heldout.
+ * --confirm-heldout does not select held-out cases on smoke or dev.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -36,16 +37,18 @@ import {
 } from '../../scripts/openai-pr-review.mjs'
 import {
   REPO_ROOT,
+  LABELS_FILE,
   loadEvalCases,
   makePlaceholders,
   materializeAny,
   selectCases,
 } from './lib.mjs'
+import { loadLabels } from './labels.mjs'
 import { scoreRun, renderMarkdown, checkThresholds, parseEnvThreshold } from './score.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const args = argv.slice(2)
   const only = []
   let out = join(here, 'results', `run-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
@@ -67,7 +70,7 @@ function parseArgs(argv) {
       process.exit(0)
     }
   }
-  if (!Number.isFinite(repeat) || repeat < 1 || repeat > 5) {
+  if (!Number.isInteger(repeat) || repeat < 1 || repeat > 5) {
     throw new Error('--repeat must be an integer from 1 to 5')
   }
   return { only, out, dryRun, split, repeat, confirmHeldout }
@@ -147,6 +150,7 @@ export async function runOneCase(opts) {
       maxTotalTokens,
       minConfidence: 'medium',
       reasoningEffort,
+      tiering: true,
       sourceryComments: c.sourcery_comments || [],
       verifyReasoningEffort,
       guidanceConfigPath: join(REPO_ROOT, '.coderabbit.yaml'),
@@ -185,6 +189,12 @@ export async function runOneCase(opts) {
         split: c.split || 'smoke',
         tags: c.tags || [],
         severity: c.severity || null,
+        group: c.source?.pr
+          ? `pr:${c.source.pr}:${c.source.commit || c.head_commit || ''}`
+          : c.head_commit
+            ? `commits:${c.base_commit || ''}:${c.head_commit}`
+            : `case:${c.id}`,
+        tier: result.meta.tier,
       },
       result: {
         findings: result.checked.findings,
@@ -323,7 +333,8 @@ async function main() {
   writeFileSync(out, `${JSON.stringify(run, null, 2)}\n`)
   writeFileSync(join(dirname(out), 'latest.json'), `${JSON.stringify(run, null, 2)}\n`)
 
-  const { scores, aggregate } = scoreRun(run)
+  const labelRows = loadLabels(LABELS_FILE)
+  const { scores, aggregate } = scoreRun(run, labelRows.length ? labelRows : null)
   const md = renderMarkdown(run, scores, aggregate)
   console.log(md)
   writeFileSync(out.replace(/\.json$/, '.md'), `${md}\n`)

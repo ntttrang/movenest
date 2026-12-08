@@ -282,6 +282,18 @@ describe('checks evidence', () => {
     assert.equal(diff.added.length, 1)
     assert.equal(diff.removed.length, 0)
     assert.equal(diff.widened.length, 1)
+    const partial = diffIamStatements(
+      [],
+      [{ Action: 's3:*', Resource: 'arn:aws:s3:::bucket' }],
+    )
+    assert.equal(partial.widened.length, 1)
+    const effect = diffIamStatements(
+      [{ Effect: 'Deny', Action: 's3:GetObject', Resource: 'arn:aws:s3:::bucket' }],
+      [{ Effect: 'Allow', Action: 's3:GetObject', Resource: 'arn:aws:s3:::bucket' }],
+    )
+    assert.equal(effect.added.length, 1)
+    assert.equal(effect.removed.length, 1)
+    assert.equal(effect.widened.length, 1)
   })
 
   it('builds a text reference index without executing it', () => {
@@ -414,6 +426,10 @@ describe('obligations ledger', () => {
       { tool: 'read_file', args: { path: 'web/src/engine/__tests__/reps.test.ts' }, output: 'totalReps' },
     ])
     assert.equal(after.open, 0)
+    const narrow = evaluateObligations(obligations, [
+      { tool: 'grep', args: { pattern: 'totalReps', path_glob: 'docs/README.md' }, output: 'no matches' },
+    ])
+    assert.equal(narrow.open, 2)
   })
 
   it('does not let the model stop while obligations are open and budget remains', async () => {

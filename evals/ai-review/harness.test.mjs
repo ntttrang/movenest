@@ -14,6 +14,7 @@ import {
   REPO_ROOT,
 } from './lib.mjs'
 import { compareRuns, scoreCase, scoreRun } from './score.mjs'
+import { parseArgs } from './run.mjs'
 import { findingFingerprint } from '../../scripts/lib/openai-review/diff-map.mjs'
 
 const gitEnv = {
@@ -74,13 +75,26 @@ describe('eval dataset', () => {
     const dev = selectCases(all, { split: 'dev' })
     assert.ok(dev.every((c) => c.split === 'dev'))
     const heldId = all.find((c) => c.split === 'heldout').id
+    const devId = all.find((c) => c.split === 'dev').id
     assert.throws(() => selectCases(all, { split: 'smoke', only: [heldId] }), /held-out/)
+    assert.throws(
+      () => selectCases(all, { split: 'smoke', only: [heldId], confirmHeldout: true }),
+      /held-out/,
+    )
+    assert.throws(() => selectCases(all, { split: 'smoke', only: [devId] }), /not in split smoke/)
+    assert.equal(selectCases(all, { split: 'dev', only: [devId] }).map((c) => c.id).join(','), devId)
     assert.throws(() => selectCases(all, { split: 'all' }), /held-out/)
-    const held = selectCases(all, { split: 'heldout' })
+    assert.throws(() => selectCases(all, { split: 'heldout' }), /held-out/)
+    const held = selectCases(all, { split: 'heldout', confirmHeldout: true })
     assert.ok(held.every((c) => c.split === 'heldout'))
     assert.equal(held.length, all.filter((c) => c.split === 'heldout').length)
     const everything = selectCases(all, { split: 'all', confirmHeldout: true })
     assert.equal(everything.length, all.length)
+  })
+
+  it('rejects a fractional repeat before a run starts', () => {
+    assert.throws(() => parseArgs(['node', 'run.mjs', '--repeat', '2.5']), /integer/)
+    assert.equal(parseArgs(['node', 'run.mjs', '--repeat', '2']).repeat, 2)
   })
 })
 
@@ -127,9 +141,43 @@ describe('eval statistics', () => {
     const runB = { cases: [{ meta: { id: 'c', expected }, result: { findings: [] } }] }
     const cmp = compareRuns(runA, runB, { iterations: 50, seed: 1 })
     assert.equal(cmp.bugs, 1)
+    assert.equal(cmp.clusters, 1)
     assert.equal(cmp.mcnemar.c, 1)
     assert.equal(cmp.recallA.p, 1)
     assert.equal(cmp.recallB.p, 0)
+    const repeatedA = {
+      cases: [
+        { meta: { id: 'c', expected }, result: { findings: [] }, repeat: 0 },
+        { meta: { id: 'c', expected }, result: { findings: [hit] }, repeat: 1 },
+      ],
+    }
+    const repeatedB = {
+      cases: [
+        { meta: { id: 'c', expected }, result: { findings: [] }, repeat: 0 },
+        { meta: { id: 'c', expected }, result: { findings: [] }, repeat: 1 },
+      ],
+    }
+    const repeatedCmp = compareRuns(repeatedA, repeatedB, { iterations: 20, seed: 1 })
+    assert.equal(repeatedCmp.bugs, 1)
+    assert.equal(repeatedCmp.recallA.p, 1)
+    assert.equal(repeatedCmp.recallB.p, 0)
+    const related = compareRuns(
+      {
+        cases: [
+          { meta: { id: 'replay-pr14-43e50e4-01', expected }, result: { findings: [hit] } },
+          { meta: { id: 'replay-pr14-43e50e4-02', expected }, result: { findings: [hit] } },
+        ],
+      },
+      {
+        cases: [
+          { meta: { id: 'replay-pr14-43e50e4-01', expected }, result: { findings: [] } },
+          { meta: { id: 'replay-pr14-43e50e4-02', expected }, result: { findings: [] } },
+        ],
+      },
+      { iterations: 20, seed: 1 },
+    )
+    assert.equal(related.clusters, 1)
+    assert.equal(related.bugs, 2)
     const fp = findingFingerprint(other)
     const labels = [{ fingerprint: fp, label: 'tp-other' }]
     const scored = scoreCase(
@@ -140,6 +188,13 @@ describe('eval statistics', () => {
     assert.equal(scored.recalled, 1)
     assert.equal(scored.truePositives, 2)
     assert.equal(scored.falsePositives, 0)
+    const unlabeled = scoreCase(
+      { id: 'c', clean: false, expected },
+      { findings: [hit, { file: 'a.ts', line: 80, title: 'unlabeled extra' }], canaries: [], costUsd: 0, latencyMs: 1 },
+      labels,
+    )
+    assert.equal(unlabeled.falsePositives, 1)
+    assert.equal(unlabeled.unlabeled, 1)
     const grouped = classifyFindings([other], labels)
     assert.equal(grouped['tp-other'].length, 1)
     assert.ok(buildJudgePrompt(other).includes('tp-other'))

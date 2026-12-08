@@ -44,6 +44,7 @@ import {
   renderInlineComment,
   renderSummaryComment,
   renderFailureComment,
+  previousHeadFromComment,
 } from './lib/openai-review/render.mjs'
 
 describe('path sandbox', () => {
@@ -384,15 +385,46 @@ describe('OpenAI client retries', () => {
     assert.equal(ok.usage.input_tokens_details.cached_tokens, 60)
   })
 
+  it('keeps cache-write tokens in accumulated usage', async () => {
+    const client = createOpenAIClient({
+      apiKey: 'sk-test',
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            status: 'completed',
+            usage: {
+              input_tokens: 100,
+              output_tokens: 10,
+              input_tokens_details: { cached_tokens: 40, cache_write_tokens: 25 },
+            },
+            output: [],
+          }),
+      }),
+    })
+    const res = await client.createResponse({ model: 'm', input: 'x' })
+    assert.equal(res.usage.cache_write_tokens, 25)
+    assert.equal(res.usage.input_tokens_details.cache_write_tokens, 25)
+    assert.equal(res.usage.input_tokens_details.cached_tokens, 40)
+  })
+
   it('renderFailureComment includes marker and sanitized error', () => {
     const body = renderFailureComment({
       model: 'gpt-test',
       headSha: 'abc1234',
       error: 'HTTP 429 ![x](https://evil.example)',
     })
-    assert.match(body, /openai-ai-review/)
+    assert.match(body, /openai-ai-review-failed/)
     assert.match(body, /failed before publishing/i)
     assert.doesNotMatch(body, /evil\.example/)
+    assert.equal(previousHeadFromComment({ user: { login: 'github-actions[bot]' }, body }), '')
+    const success = '<!-- openai-ai-review -->\n<!-- openai-ai-review head=abc1234dead -->\n'
+    assert.equal(
+      previousHeadFromComment({ user: { login: 'github-actions[bot]' }, body: success }),
+      'abc1234dead',
+    )
+    assert.equal(previousHeadFromComment({ user: { login: 'someone' }, body: success }), '')
   })
 })
 

@@ -29,6 +29,7 @@ import {
 import {
   extractCandidates,
   verifyCandidates,
+  boundedCount,
   DEFAULT_MAX_CANDIDATES,
 } from './lib/openai-review/candidates.mjs'
 import {
@@ -45,7 +46,7 @@ import { loadChecksSummary } from './lib/openai-review/checks-summary.mjs'
 import {
   COMMENT_MARKER,
   renderFailureComment,
-  extractHeadFromSummary,
+  previousHeadFromComment,
 } from './lib/openai-review/render.mjs'
 import { estimateCostUsd } from './lib/openai-review/pricing.mjs'
 import { buildObligations } from './lib/openai-review/obligations.mjs'
@@ -512,11 +513,14 @@ export async function runReview(opts) {
     Number(agent.outputTokens || 0) + Number(checked.usage?.output_tokens || 0)
   const cachedTokens =
     Number(agent.cachedTokens || 0) + Number(checked.usage?.cached_tokens || 0)
+  const cacheWriteTokens =
+    Number(agent.cacheWriteTokens || 0) + Number(checked.usage?.cache_write_tokens || 0)
   const totalTokens = inputTokens + outputTokens || agent.totalTokens
   const estimatedCostUsd = estimateCostUsd(model, {
     input_tokens: inputTokens || Math.round(totalTokens * 0.7),
     output_tokens: outputTokens || Math.round(totalTokens * 0.3),
     cached_tokens: cachedTokens,
+    cache_write_tokens: cacheWriteTokens,
   })
 
   return {
@@ -541,6 +545,7 @@ export async function runReview(opts) {
       inputTokens: inputTokens || undefined,
       outputTokens: outputTokens || undefined,
       cachedTokens: cachedTokens || undefined,
+      cacheWriteTokens: cacheWriteTokens || undefined,
       totalTokens,
       estimatedCostUsd,
       truncatedDiff: truncated,
@@ -607,9 +612,10 @@ export async function main(deps = {}) {
     'OPENAI_REVIEW_VERIFY_REASONING',
     DEFAULT_VERIFY_REASONING,
   )
-  const maxCandidates =
-    Number(process.env.OPENAI_REVIEW_MAX_CANDIDATES || DEFAULT_MAX_CANDIDATES) ||
-    DEFAULT_MAX_CANDIDATES
+  const maxCandidates = boundedCount(
+    process.env.OPENAI_REVIEW_MAX_CANDIDATES,
+    DEFAULT_MAX_CANDIDATES,
+  )
   const apiUrl = (process.env.GITHUB_API_URL || 'https://api.github.com').replace(
     /\/$/,
     '',
@@ -662,8 +668,8 @@ export async function main(deps = {}) {
       )
       if (Array.isArray(issueComments)) {
         for (const comment of issueComments) {
-          const head = extractHeadFromSummary(comment.body)
-          if (head && head !== 'unknown') previousHeadSha = head
+          const head = previousHeadFromComment(comment)
+          if (head) previousHeadSha = head
         }
       }
     } catch (err) {

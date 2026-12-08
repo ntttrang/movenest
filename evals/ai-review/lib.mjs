@@ -187,8 +187,9 @@ export function loadEvalCases() {
 
 /**
  * Choose which cases a run is allowed to execute.
- * Held-out stays out of ordinary iteration unless the caller passes split `heldout`
- * or `all` together with confirmHeldout.
+ * Held-out stays out unless the split is `heldout` or `all` and confirmHeldout
+ * is set. The flag does not pull held-out cases into smoke or dev. Named cases
+ * must belong to the requested split.
  * @param {Array<{ id: string, split?: string }>} cases
  * @param {{ split?: string, only?: string[]|null, confirmHeldout?: boolean }} [opts]
  */
@@ -199,22 +200,33 @@ export function selectCases(cases, opts = {}) {
   if (!allowed.has(split)) {
     throw new Error(`unknown eval split "${split}" (expected smoke, dev, heldout, or all)`)
   }
-  let picked = cases
+  const heldoutAllowed = (split === 'heldout' || split === 'all') && Boolean(opts.confirmHeldout)
+  const inSplit = (c) => split === 'all' || (c.split || 'smoke') === split
+  let picked = cases.filter(inSplit)
   if (only) {
-    picked = cases.filter((c) => only.has(c.id))
     const missing = [...only].filter((id) => !cases.some((c) => c.id === id))
     if (missing.length) throw new Error(`unknown eval case: ${missing.join(', ')}`)
-  } else if (split === 'all') {
-    picked = cases
-  } else {
-    picked = cases.filter((c) => (c.split || 'smoke') === split)
+    const requested = cases.filter((c) => only.has(c.id))
+    const outside = requested.filter((c) => !inSplit(c))
+    const outsideHeld = outside.filter((c) => c.split === 'heldout')
+    if (outsideHeld.length && !heldoutAllowed) {
+      const ids = outsideHeld.map((c) => c.id).slice(0, 8).join(', ')
+      throw new Error(
+        `refusing held-out case(s) (${ids}). Pass --split heldout --confirm-heldout, or --split all --confirm-heldout. Held-out is once per milestone.`,
+      )
+    }
+    if (outside.length) {
+      throw new Error(
+        `eval case(s) ${outside.map((c) => c.id).join(', ')} are not in split ${split}`,
+      )
+    }
+    picked = requested
   }
   const heldout = picked.filter((c) => c.split === 'heldout')
-  const explicitHeldout = split === 'heldout' || (split === 'all' && opts.confirmHeldout)
-  if (heldout.length && !explicitHeldout && !opts.confirmHeldout) {
+  if (heldout.length && !heldoutAllowed) {
     const ids = heldout.map((c) => c.id).slice(0, 8).join(', ')
     throw new Error(
-      `refusing held-out case(s) (${ids}). Pass --split heldout, or --split all --confirm-heldout. Held-out is once per milestone.`,
+      `refusing held-out case(s) (${ids}). Pass --split heldout --confirm-heldout, or --split all --confirm-heldout. Held-out is once per milestone.`,
     )
   }
   return picked

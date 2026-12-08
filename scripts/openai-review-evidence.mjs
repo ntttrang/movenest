@@ -4,7 +4,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { diffIamStatements } from './lib/openai-review/iam-diff.mjs'
@@ -113,12 +113,46 @@ export function buildReferenceIndex(root, files) {
   return { method: 'text', symbols: regexSymbols(root, files) }
 }
 
+const SOURCE_EXT = /\.(ts|tsx|js|jsx|mjs|cjs)$/
+const SKIP_DIR = new Set(['node_modules', 'dist', 'coverage', '.git', 'cdk.out', 'results'])
+const SOURCE_ROOTS = ['web/src', 'backend/src', 'backend/lib', 'shared/src', 'scripts']
+const MAX_REFERENCE_FILES = 1500
+
+/** Source files a changed export's callers can live in, not only the diff. */
+export function listRepoSources(root) {
+  const out = []
+  const walk = (rel) => {
+    const abs = join(root, rel)
+    if (!existsSync(abs)) return
+    let entries = []
+    try {
+      entries = readdirSync(abs, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (SKIP_DIR.has(entry.name)) continue
+      const child = rel ? `${rel}/${entry.name}` : entry.name
+      if (entry.isDirectory()) walk(child)
+      else if (SOURCE_EXT.test(entry.name)) out.push(child)
+    }
+  }
+  for (const dir of SOURCE_ROOTS) walk(dir)
+  return out.sort()
+}
+
 function writeIndex(root, files) {
   const outDir = process.env.CHECKS_OUT_DIR || join(root, '.ai-review-checks')
   mkdirSync(outDir, { recursive: true })
-  const index = buildReferenceIndex(root, files)
+  const capped = files.slice(0, MAX_REFERENCE_FILES)
+  const index = buildReferenceIndex(root, capped)
   writeFileSync(join(outDir, 'references.json'), JSON.stringify(index))
-  console.log(`references method=${index.method} symbols=${Object.keys(index.symbols).length}`)
+  const omitted = files.length - capped.length
+  console.log(
+    `references method=${index.method} symbols=${Object.keys(index.symbols).length} files=${capped.length}${
+      omitted > 0 ? ` omitted=${omitted}` : ''
+    }`,
+  )
 }
 
 function runBudget(root) {
@@ -142,6 +176,7 @@ function runIam() {
   const beforeFile = process.env.IAM_BEFORE_FILE
   const afterFile = process.env.IAM_AFTER_FILE
   if (!beforeFile || !afterFile || !existsSync(beforeFile) || !existsSync(afterFile)) {
+    console.log('AI_REVIEW_CHECK_STATUS=skipped')
     console.log('skipped: no synthesized IAM templates in this job')
     process.exit(0)
   }
@@ -156,7 +191,8 @@ function main() {
   const [mode, ...files] = process.argv.slice(2)
   const root = process.env.REPO_ROOT || process.cwd()
   if (mode === 'references') {
-    writeIndex(root, files)
+    const names = files.includes('--repo') || files.length === 0 ? listRepoSources(root) : files
+    writeIndex(root, names.filter((file) => file !== '--repo'))
     return
   }
   if (mode === 'budget') {

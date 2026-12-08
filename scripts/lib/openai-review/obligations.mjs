@@ -153,6 +153,35 @@ export function evaluateObligations(obligations, evidence) {
   }
 }
 
+function grepScope(glob, file) {
+  const scope = String(glob || '')
+    .trim()
+    .replace(/^\.\//, '')
+    .replace(/\/\*\*$/, '')
+    .replace(/\/\*$/, '')
+    .replace(/\/$/, '')
+  if (!scope || scope === '.' || scope === '**' || scope === '*') return 'wide'
+  const singleFile = /[^/*]+\.[A-Za-z0-9]+$/.test(scope) && !/[*?]/.test(scope)
+  if (singleFile) return scope === file || file.endsWith(`/${scope}`) ? 'self' : 'file'
+  if (file === scope || file.startsWith(`${scope}/`)) return 'parent'
+  const top = file.split('/')[0]
+  if (scope === top || scope.startsWith(`${top}/`)) return 'parent'
+  return 'other'
+}
+
+function callerGrepCounts(entry, item) {
+  const symbol = item.symbol
+  const pattern = String(entry.args?.pattern || '')
+  if (!pattern.includes(symbol)) return false
+  const output = String(entry.output ?? entry.preview ?? '')
+  const sawOutput = entry.output != null || entry.preview != null
+  const scope = grepScope(entry.args?.path_glob ?? entry.args?.path, item.file)
+  if (scope === 'self') return false
+  if (scope === 'wide' || scope === 'parent') return sawOutput
+  if (scope === 'file' || scope === 'other') return output.includes(symbol)
+  return false
+}
+
 function obligationDone(item, evidence) {
   if (item.kind === 'test') {
     return evidence.some((entry) => {
@@ -163,10 +192,7 @@ function obligationDone(item, evidence) {
   if (item.kind === 'callers') {
     const symbol = item.symbol
     return evidence.some((entry) => {
-      if (entry.tool === 'grep') {
-        const pattern = String(entry.args?.pattern || '')
-        return pattern.includes(symbol)
-      }
+      if (entry.tool === 'grep') return callerGrepCounts(entry, item)
       if (entry.tool === 'read_file') {
         const path = evidencePath(entry)
         if (!path || path === item.file) return false

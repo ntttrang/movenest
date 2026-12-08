@@ -78,17 +78,23 @@ export function planChecks(changedFiles) {
 
   const sources = files.filter((f) => SOURCE_EXT.test(f) && !f.includes('node_modules/'))
   if (sources.length) {
-    plan.push({
-      name: 'eslint',
-      command: 'npx',
-      args: ['eslint', '--no-error-on-unmatched-pattern', ...sources.slice(0, 40)],
-      timeoutMs: 3 * 60_000,
-    })
+    const ESLINT_BATCH = 80
+    const parts = Math.ceil(sources.length / ESLINT_BATCH)
+    for (let i = 0; i < sources.length; i += ESLINT_BATCH) {
+      const batch = sources.slice(i, i + ESLINT_BATCH)
+      const part = Math.floor(i / ESLINT_BATCH) + 1
+      plan.push({
+        name: parts > 1 ? `eslint ${part}/${parts}` : 'eslint',
+        command: 'npx',
+        args: ['eslint', '--no-error-on-unmatched-pattern', ...batch],
+        timeoutMs: 3 * 60_000,
+      })
+    }
     plan.push({
       name: 'references',
       command: 'node',
-      args: ['scripts/openai-review-evidence.mjs', 'references', ...sources.slice(0, 40)],
-      timeoutMs: 2 * 60_000,
+      args: ['scripts/openai-review-evidence.mjs', 'references', '--repo'],
+      timeoutMs: 3 * 60_000,
     })
   }
 
@@ -174,10 +180,15 @@ export function runChecks({ changedFiles, root = process.cwd(), runner = default
     } catch (err) {
       result = { status: 'error', output: String(err?.message || err), durationMs: 0 }
     }
+    const output = String(result.output || '')
+    const status =
+      result.status === 'passed' && output.includes('AI_REVIEW_CHECK_STATUS=skipped')
+        ? 'skipped'
+        : result.status
     checks.push({
       name: step.name,
-      command: [step.command, ...step.args].join(' ').slice(0, 200),
-      status: result.status,
+      command: [step.command, ...step.args].join(' ').slice(0, 500),
+      status,
       durationMs: result.durationMs,
       tail: tailOf(result.output),
     })

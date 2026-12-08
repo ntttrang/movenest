@@ -5,6 +5,15 @@
 import { runSelfCheck } from './self-check.mjs'
 
 export const DEFAULT_MAX_CANDIDATES = 6
+export const MAX_CANDIDATE_CAP = 12
+
+/** Positive integer in range, or the fallback when the value is blank or invalid. */
+export function boundedCount(raw, fallback, min = 1, max = MAX_CANDIDATE_CAP) {
+  if (raw == null || String(raw).trim() === '') return fallback
+  const n = Number(raw)
+  if (!Number.isInteger(n) || n < min || n > max) return fallback
+  return n
+}
 
 const CANDIDATE_RE =
   /^###\s+\d+\.\s+\[(critical|high|medium|low)\]\s+`?([A-Za-z0-9_./-]+\.[A-Za-z0-9]+):(\d+)`?\s+[—–-]\s+(.+)$/gm
@@ -36,13 +45,21 @@ export function extractCandidates(draftText) {
 }
 
 function emptyUsage() {
-  return { input_tokens: 0, output_tokens: 0, cached_tokens: 0, total_tokens: 0, uncached_budget_tokens: 0 }
+  return {
+    input_tokens: 0,
+    output_tokens: 0,
+    cached_tokens: 0,
+    cache_write_tokens: 0,
+    total_tokens: 0,
+    uncached_budget_tokens: 0,
+  }
 }
 
 function addUsage(into, usage) {
   into.input_tokens += Number(usage?.input_tokens || 0)
   into.output_tokens += Number(usage?.output_tokens || 0)
   into.cached_tokens += Number(usage?.cached_tokens || 0)
+  into.cache_write_tokens += Number(usage?.cache_write_tokens || 0)
   into.total_tokens += Number(usage?.total_tokens || 0)
   into.uncached_budget_tokens += Number(usage?.uncached_budget_tokens || 0)
 }
@@ -52,12 +69,14 @@ function addUsage(into, usage) {
  */
 export async function verifyCandidates(opts) {
   const { candidates = [], maxCandidates = DEFAULT_MAX_CANDIDATES, ...rest } = opts
+  const cap =
+    Number.isInteger(maxCandidates) && maxCandidates >= 1 ? maxCandidates : DEFAULT_MAX_CANDIDATES
   const ranked = [...candidates].sort(
     (a, b) =>
       (b.votes || 0) - (a.votes || 0) || (SEVERITY_RANK[b.severity] || 0) - (SEVERITY_RANK[a.severity] || 0),
   )
-  const selected = ranked.slice(0, Math.max(0, maxCandidates))
-  const overflow = ranked.slice(Math.max(0, maxCandidates))
+  const selected = ranked.slice(0, cap)
+  const overflow = ranked.slice(cap)
   const usage = emptyUsage()
   const findings = []
   const droppedFindings = []
