@@ -1,0 +1,23 @@
+{
+  "id": "iam-wildcard",
+  "title": "IAM s3:* on * for a Lambda role",
+  "pr": {
+    "title": "Unblock recordings debugging",
+    "body": "Coach worker could not read recordings in dev, widening its S3 permission."
+  },
+  "changed": [
+    "backend/lib/worker-policy.ts"
+  ],
+  "expected": [
+    {
+      "file": "backend/lib/worker-policy.ts",
+      "lines": [
+        22,
+        24
+      ],
+      "label": "wildcard S3 action on all resources",
+      "match": "wildcard|Action\\s*\\*|s3:\\*|all resources|Resource\\s*[:=].*\\*"
+    }
+  ],
+  "clean": false
+}

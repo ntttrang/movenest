@@ -2,7 +2,7 @@
   "name": "movenest",
   "private": true,
   "version": "0.1.0",
-  "description": "MoveNest — family fitness in the browser with AWS + Bedrock AI coach",
+  "description": "MoveNest \u2014 family fitness in the browser with AWS + Bedrock AI coach",
   "workspaces": [
     "shared",
     "web",
@@ -11,7 +11,8 @@
   "scripts": {
     "dev": "npm run dev -w @movenest/web -- --host 127.0.0.1 --port 5173",
     "build": "npm run build -w @movenest/shared && npm run build -w @movenest/web && npm run build -w @movenest/backend",
-    "test": "npm run test -w @movenest/shared && npm run test -w @movenest/web && npm run test -w @movenest/backend",
+    "test": "npm run test -w @movenest/shared && npm run test -w @movenest/web && npm run test -w @movenest/backend && npm run test:openai-review && npm run test:openai-review-eval",
+    "test:openai-review": "node --test scripts/openai-pr-review.test.mjs scripts/openai-review-hardening.test.mjs scripts/openai-review-checks.test.mjs",
     "synth": "npm run synth -w @movenest/backend",
     "eval:coach": "npm run eval:coach -w @movenest/backend",
     "eval:motion": "npm run eval:motion -w @movenest/web",
@@ -27,7 +28,9 @@
     "setup:aws:deploy": "bash scripts/deploy.sh",
     "setup:aws:seed": "bash scripts/seed-demo.sh",
     "setup:aws:github": "bash scripts/github-setup.sh",
-    "teardown:aws": "bash scripts/teardown.sh"
+    "teardown:aws": "bash scripts/teardown.sh",
+    "test:openai-review-eval": "node --test evals/ai-review/score.test.mjs",
+    "eval:ai-review": "node evals/ai-review/run.mjs"
   },
   "engines": {
     "node": ">=20.19.0"
