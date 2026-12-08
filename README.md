@@ -140,9 +140,9 @@ npm run dev:phone          # https://localhost:5173 and https://<lan-ip>:5173
 
 On the laptop, open that URL and press **Use phone camera**. One QR and a 6-digit code appear. The QR points at the laptop's LAN address, not `localhost`, so the phone can open it. Scan it (or type the address under the code). On the phone, tap **Start phone camera** and leave the page open. Both devices need the same Wi-Fi.
 
-`npm run dev` stays on `http://127.0.0.1:5173` for the laptop webcam. A phone cannot use that loopback URL. `npm run preview:phone` serves a production build the same way (`npm run build` first).
+`npm run dev` stays on `http://127.0.0.1:5173` for the laptop webcam and does not advertise a LAN address. A phone cannot use that loopback URL. `npm run preview:phone` serves a production build the same way (`npm run build` first). If the laptop joins a different Wi-Fi, stop the server and start it again so the certificate includes the new address.
 
-The dev server generates a self-signed certificate in `web/.phone-cam-cert/` (gitignored; the private key is not committed). Phone browsers only allow the camera on HTTPS, and they do not trust this certificate yet. Accept the warning **once** on the phone:
+The dev server generates a self-signed certificate in `web/.phone-cam-cert/` (gitignored; the private key is not committed). OpenSSL must be on `PATH` (macOS, most Linux, and Git for Windows). The terminal prints the certificate SHA-256 fingerprint. Phone browsers only allow the camera on HTTPS, and they do not trust this certificate yet. Accept the warning **once** on the phone, and stop if the fingerprint the phone shows is different:
 
 - **Android Chrome:** Advanced → Proceed to the address (unsafe).
 - **iPhone Safari:** Show Details → visit this website. If iOS will not continue, open the same address in Safari, accept the warning, then scan the QR again.

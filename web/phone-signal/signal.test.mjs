@@ -8,6 +8,8 @@ import { join } from 'node:path'
 import { describe, expect, it, afterEach } from 'vitest'
 import { ensureLocalCert } from './cert.mjs'
 import {
+  MISS_LIMIT,
+  PAIR_CAP,
   PAIR_TTL_MS,
   createPairStore,
   handlePair,
@@ -25,10 +27,16 @@ const wifi = {
 }
 
 describe('lanIpv4', () => {
-  it('prefers a real Wi-Fi address over docker and public interfaces', () => {
+  it('prefers a real Wi-Fi address over docker, vmnet, and public interfaces', () => {
     expect(lanIpv4(wifi)).toBe('192.168.1.20')
     expect(lanIpv4({ docker0: wifi.docker0, eth0: wifi.eth0 })).toBe('172.17.0.1')
     expect(lanIpv4({ lo: wifi.lo })).toBeNull()
+    expect(
+      lanIpv4({
+        vmnet8: [{ address: '192.168.56.1', family: 'IPv4', internal: false }],
+        wlan0: [{ address: '10.0.0.8', family: 'IPv4', internal: false }],
+      }),
+    ).toBe('10.0.0.8')
   })
 })
 
@@ -40,13 +48,16 @@ describe('requestHost', () => {
 })
 
 describe('publicOrigin', () => {
-  it('rewrites localhost to the LAN address and keeps a LAN host', () => {
+  it('rewrites localhost only when the server is advertising the LAN', () => {
     expect(
-      publicOrigin({ host: '127.0.0.1:5173', encrypted: true, interfaces: wifi }),
+      publicOrigin({ host: '127.0.0.1:5173', encrypted: true, interfaces: wifi, advertiseLan: true }),
     ).toBe('https://192.168.1.20:5173')
     expect(
-      publicOrigin({ host: 'localhost:4173', encrypted: false, interfaces: wifi }),
+      publicOrigin({ host: 'localhost:4173', encrypted: false, interfaces: wifi, advertiseLan: true }),
     ).toBe('http://192.168.1.20:4173')
+    expect(publicOrigin({ host: '127.0.0.1:5173', encrypted: false, interfaces: wifi })).toBe(
+      'http://127.0.0.1:5173',
+    )
     expect(
       publicOrigin({ host: '192.168.1.20:5173', encrypted: true, interfaces: wifi }),
     ).toBe('https://192.168.1.20:5173')
@@ -65,6 +76,7 @@ describe('local /pair routes', () => {
       encrypted: true,
       nowMs,
       interfaces,
+      advertiseLan: true,
     })
   }
 
@@ -100,6 +112,19 @@ describe('local /pair routes', () => {
     expect(pair(store, 'POST', `/pair/${code}/offer`, '{', 5_000).status).toBe(400)
     expect(pair(store, 'POST', `/pair/${code}/offer`, JSON.stringify({ sdp: '' }), 5_000).status).toBe(400)
   })
+
+  it('keeps at most a handful of codes and slows unknown-code probes', () => {
+    const store = createPairStore()
+    const codes = []
+    for (let i = 0; i < PAIR_CAP + 2; i++) codes.push(pair(store, 'POST', '/pair', '', 1_000 + i).body.code)
+    expect(store.pairs.size).toBe(PAIR_CAP)
+    expect(store.pairs.has(codes[0])).toBe(false)
+    expect(store.pairs.has(codes.at(-1))).toBe(true)
+    for (let i = 0; i < MISS_LIMIT; i++) {
+      expect(pair(store, 'GET', '/pair/000000/offer', '', 2_000).status).toBe(404)
+    }
+    expect(pair(store, 'GET', '/pair/000000/offer', '', 2_000).status).toBe(429)
+  })
 })
 
 describe('pair HTTP middleware', () => {
@@ -117,6 +142,7 @@ describe('pair HTTP middleware', () => {
     const mw = phoneSignalMiddleware({
       wlan0: [{ address: '10.4.4.4', family: 'IPv4', internal: false }],
     })
+    mw.setAdvertiseLan(true)
     server = createServer((req, res) => {
       mw(req, res, () => {
         res.statusCode = 404
@@ -144,6 +170,7 @@ describe('pair HTTP middleware', () => {
     const interfaces = { wlan0: [{ address: '10.8.8.8', family: 'IPv4', internal: false }] }
     const tls = ensureLocalCert({ dir, interfaces })
     const mw = phoneSignalMiddleware(interfaces)
+    mw.setAdvertiseLan(true)
     server = createSecureServer({ key: tls.key, cert: tls.cert }, (req, res) => {
       mw(req, res, () => {
         res.statusCode = 404

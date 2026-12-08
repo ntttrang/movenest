@@ -113,6 +113,22 @@ function pairPageOrigin(value: unknown): string | undefined {
 }
 
 /**
+ * Page origin from the laptop dev server. Cloud pairing does not return one.
+ * A deployed site has no such route (the HTML shell is not JSON), so this
+ * stays empty and the QR keeps `location.origin`.
+ */
+export async function readLocalPageOrigin(fetchImpl: typeof fetch = fetch): Promise<string | undefined> {
+  try {
+    const res = await fetchImpl('/local-pair-origin', { cache: 'no-store' })
+    if (!res.ok) return undefined
+    const body = (await res.json()) as { origin?: unknown }
+    return pairPageOrigin(body.origin)
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * HTTP polling transport. Offer and answer send no Authorization header.
  * Cloud create requires a bearer token. Local create (`requireAuth: false`)
  * does not, and may return the LAN origin to put in the QR.

@@ -10,6 +10,7 @@ import {
   assertStunOnly,
   httpPairTransport,
   pollSdp,
+  readLocalPageOrigin,
   shouldReturnToWebcam,
   waitForLocalSdp,
   type IcePeer,
@@ -106,6 +107,9 @@ describe('phone cam signaling', () => {
       origin: 'https://192.168.1.9:5173',
     })
     expect(getToken).not.toHaveBeenCalled()
+    const page = await readLocalPageOrigin(async () => new Response(JSON.stringify({ origin: 'https://10.0.0.2:5173' })))
+    expect(page).toBe('https://10.0.0.2:5173')
+    await expect(readLocalPageOrigin(async () => new Response('<html>', { status: 200 }))).resolves.toBeUndefined()
   })
 
   it('stops polling when the dialog closes', async () => {
@@ -205,5 +209,36 @@ describe('phone cam screens', () => {
     expect(host.querySelector('.phone-code')?.textContent).toBe('222222')
     expect(host.textContent).not.toContain(PHONE_SIGN_IN)
     handle.destroy()
+  })
+
+  it('uses the dev server LAN origin when cloud pairing does not send one', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ origin: 'https://192.168.1.20:5173' }), { status: 200 })),
+    )
+    const host = document.createElement('div')
+    const handle = mountPhoneReceiver(host, {
+      baseUrl: 'https://api.example',
+      getToken: async () => 'token',
+      pairTtlMs: 60_000,
+      origin: 'https://localhost:5173',
+      onStream: () => undefined,
+      onClose: () => undefined,
+      onLost: () => undefined,
+      transport: {
+        createPair: async () => ({ code: '333333', pairId: 'cloud' }),
+        putOffer: async () => undefined,
+        getOffer: async () => null,
+        putAnswer: async () => undefined,
+        getAnswer: async () => null,
+      },
+    })
+    await vi.waitFor(() => {
+      expect(host.querySelector('svg')?.getAttribute('data-phone-url')).toBe(
+        'https://192.168.1.20:5173/?code=333333#/phone',
+      )
+    })
+    handle.destroy()
+    vi.unstubAllGlobals()
   })
 })

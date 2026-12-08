@@ -240,7 +240,7 @@ test.describe('MoveNest smoke', () => {
     await shot(page, 'phase10-rain-summary.png')
   })
 
-  test('phone camera page takes a code and local pairing shows a LAN QR', async ({ page }) => {
+  test('phone camera page takes a code and local pairing shows a QR on this server', async ({ page }) => {
     await page.goto('/?code=123456#/phone')
     await expect(page.getByRole('heading', { name: 'Phone camera' })).toBeVisible({ timeout: 15_000 })
     await expect(page.getByLabel('Code')).toHaveValue('123456')
@@ -255,7 +255,7 @@ test.describe('MoveNest smoke', () => {
     const qr = dialog.getByRole('img', { name: 'Pairing QR code' })
     await expect(qr).toBeVisible({ timeout: 15_000 })
     const url = await qr.getAttribute('data-phone-url')
-    expect(url).toMatch(/^http:\/\/(?!127\.0\.0\.1|localhost)\d+\.\d+\.\d+\.\d+:\d+\/\?code=\d{6}#\/phone$/)
+    expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/\?code=\d{6}#\/phone$/)
     await expect(dialog).not.toContainText(/Sign in/)
     await shot(page, 'phase13-phone-local-qr.png')
   })

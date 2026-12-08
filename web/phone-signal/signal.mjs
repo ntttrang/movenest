@@ -8,37 +8,49 @@ import { randomInt, randomUUID } from 'node:crypto'
 
 /** Matches `PAIR_TTL_MS` in web/src/phone/qr.ts. */
 export const PAIR_TTL_MS = 10 * 60 * 1000
+/** A laptop demo only needs a handful of live codes. Creating another drops the oldest. */
+export const PAIR_CAP = 8
+/** Unknown-code probes. The phone polls a real code and does not spend this budget. */
+export const MISS_LIMIT = 8
+export const MISS_WINDOW_MS = 10_000
 const SDP_MAX = 20_000
 const BODY_MAX = 32_000
 
 export function createPairStore() {
-  return { pairs: new Map() }
+  return { pairs: new Map(), misses: [] }
 }
 
-export function lanIpv4(interfaces = networkInterfaces()) {
+export function lanIpv4List(interfaces = networkInterfaces()) {
   const rows = []
+  const seen = new Set()
   for (const [name, list] of Object.entries(interfaces ?? {})) {
     for (const net of list ?? []) {
       const family = net.family
       if (family !== 'IPv4' && family !== 4) continue
       if (net.internal) continue
-      if (isLinkLocal(net.address)) continue
+      if (isLinkLocal(net.address) || seen.has(net.address)) continue
+      seen.add(net.address)
       rows.push({ name, address: net.address })
     }
   }
-  rows.sort((a, b) => rankAddress(a) - rankAddress(b))
-  return rows[0]?.address ?? null
+  rows.sort((a, b) => rankAddress(a) - rankAddress(b) || a.address.localeCompare(b.address))
+  return rows.map((row) => row.address)
+}
+
+export function lanIpv4(interfaces = networkInterfaces()) {
+  return lanIpv4List(interfaces)[0] ?? null
 }
 
 /**
  * Origin to put in the QR. A page opened on localhost still points the phone
  * at the LAN address so the handset can open it.
  */
-export function publicOrigin({ host = '', encrypted = false, interfaces } = {}) {
+export function publicOrigin({ host = '', encrypted = false, interfaces, advertiseLan = false } = {}) {
   const proto = encrypted ? 'https' : 'http'
   const { hostname, port } = splitHost(host || 'localhost')
   const loopback = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1'
-  const chosen = loopback ? (lanIpv4(interfaces) ?? hostname) : hostname
+  // Only a server bound on all interfaces should put a LAN address in the QR.
+  const chosen = loopback && advertiseLan ? (lanIpv4(interfaces) ?? hostname) : hostname
   const portPart = port ? `:${port}` : ''
   return `${proto}://${chosen}${portPart}`
 }
@@ -51,6 +63,9 @@ export function handlePair(store, req) {
   const method = req.method ?? 'GET'
   const path = String(req.path ?? '').split('?')[0]
   const nowMs = req.nowMs
+  if (method === 'GET' && path === '/local-pair-origin') {
+    return json(200, { origin: originFor(req) })
+  }
   if (method === 'POST' && path === '/pair') {
     return createPair(store, req)
   }
@@ -63,20 +78,18 @@ export function handlePair(store, req) {
   return json(404, { error: 'pair_not_found' })
 }
 
-/** Connect-style middleware. One store per call. Returns false-y next for other paths. */
+/** Connect-style middleware. One store per call. LAN rewrite stays off until the listen address is open. */
 export function phoneSignalMiddleware(interfaces) {
   const store = createPairStore()
-  return function pairMiddleware(req, res, next) {
+  let advertiseLan = false
+  function pairMiddleware(req, res, next) {
     const path = String(req.url ?? '').split('?')[0]
-    if (path !== '/pair' && !/^\/pair\/\d{6}\/(offer|answer)$/.test(path)) {
+    const tracked = path === '/pair' || path === '/local-pair-origin' || /^\/pair\/\d{6}\/(offer|answer)$/.test(path)
+    if (!tracked) {
       next()
       return
     }
-    readBody(req, (err, raw) => {
-      if (err) {
-        send(res, json(400, { error: 'bad_request' }))
-        return
-      }
+    const finish = (raw) => {
       const result = handlePair(store, {
         method: req.method,
         path,
@@ -85,16 +98,53 @@ export function phoneSignalMiddleware(interfaces) {
         encrypted: Boolean(req.socket?.encrypted),
         nowMs: Date.now(),
         interfaces,
+        advertiseLan,
       })
       send(res, result)
+    }
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      finish('')
+      return
+    }
+    readBody(req, (err, raw) => {
+      if (err) {
+        send(res, json(400, { error: 'bad_request' }))
+        return
+      }
+      finish(raw)
     })
   }
+  pairMiddleware.setAdvertiseLan = (on) => {
+    advertiseLan = Boolean(on)
+  }
+  return pairMiddleware
+}
+
+function originFor(req) {
+  return publicOrigin({
+    host: req.host,
+    encrypted: req.encrypted,
+    interfaces: req.interfaces,
+    advertiseLan: req.advertiseLan === true,
+  })
 }
 
 function createPair(store, req) {
   const nowMs = req.nowMs
   for (const [code, pair] of store.pairs) {
     if (nowMs >= pair.expiresAtMs) store.pairs.delete(code)
+  }
+  while (store.pairs.size >= PAIR_CAP) {
+    let oldestCode = ''
+    let oldestAt = Infinity
+    for (const [code, pair] of store.pairs) {
+      if (pair.createdAtMs < oldestAt) {
+        oldestAt = pair.createdAtMs
+        oldestCode = code
+      }
+    }
+    if (!oldestCode) break
+    store.pairs.delete(oldestCode)
   }
   let code = ''
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -108,6 +158,7 @@ function createPair(store, req) {
   const pairId = `local-${randomUUID()}`
   store.pairs.set(code, {
     pairId,
+    createdAtMs: nowMs,
     expiresAtMs: nowMs + PAIR_TTL_MS,
     offer: null,
     answer: null,
@@ -115,11 +166,7 @@ function createPair(store, req) {
   return json(201, {
     code,
     pairId,
-    origin: publicOrigin({
-      host: req.host,
-      encrypted: req.encrypted,
-      interfaces: req.interfaces,
-    }),
+    origin: originFor(req),
   })
 }
 
@@ -148,12 +195,22 @@ function writeSide(store, code, side, bodyText, nowMs) {
 
 function loadPair(store, code, nowMs) {
   const pair = store.pairs.get(code)
-  if (!pair) return 'missing'
-  if (nowMs >= pair.expiresAtMs) return 'expired'
+  if (!pair || nowMs >= pair.expiresAtMs) {
+    if (pair) store.pairs.delete(code)
+    return tooManyMisses(store, nowMs) ? 'limited' : pair ? 'expired' : 'missing'
+  }
   return pair
 }
 
+function tooManyMisses(store, nowMs) {
+  const recent = store.misses.filter((at) => nowMs - at < MISS_WINDOW_MS)
+  recent.push(nowMs)
+  store.misses = recent
+  return recent.length > MISS_LIMIT
+}
+
 function pairFailure(reason) {
+  if (reason === 'limited') return json(429, { error: 'pair_limited' })
   if (reason === 'expired') return json(404, { error: 'pair_expired' })
   return json(404, { error: 'pair_not_found' })
 }
@@ -237,7 +294,12 @@ function isLinkLocal(address) {
 function rankAddress(row) {
   // Virtual interfaces stay behind a real NIC, but any private address
   // stays ahead of a public one so the QR does not point at the WAN.
-  const virtual = /^(docker|br-|veth|virbr|cni|flannel|tun|tap|zt)/.test(row.name) ? 3 : 0
+  const virtual =
+    /^(docker|br-|veth|virbr|cni|flannel|tun|tap|utun|zt|vmnet|vboxnet|vethernet|wsl|tailscale|zerotier|npc)/i.test(
+      row.name,
+    )
+      ? 3
+      : 0
   const [a, b] = row.address.split('.').map(Number)
   if (a === 192 && b === 168) return virtual
   if (a === 10) return 1 + virtual

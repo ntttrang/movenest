@@ -5,6 +5,7 @@ import {
   assertStunOnly,
   httpPairTransport,
   pollSdp,
+  readLocalPageOrigin,
   shouldReturnToWebcam,
   waitForLocalSdp,
   type PairTransport,
@@ -102,7 +103,9 @@ export function mountPhoneReceiver(
       }
       const created = await transport.createPair()
       if (stopped || gen !== pollGeneration) return
-      await showCode(created.code, created.origin)
+      const pageOrigin = created.origin ?? (await readLocalPageOrigin())
+      if (stopped || gen !== pollGeneration) return
+      await showCode(created.code, pageOrigin)
       status.textContent = 'Waiting for the phone to send its camera…'
       const expiresIn = Math.max(0, ttlMs)
       refreshTimer = setTimeout(() => {
