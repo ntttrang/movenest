@@ -9,8 +9,8 @@
  * shared particles+ui under web/src/assets/kenney/.
  */
 import { createServer } from 'node:http'
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
-import { join, dirname, extname, resolve } from 'node:path'
+import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync } from 'node:fs'
+import { join, dirname, extname, resolve, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { chromium } from 'playwright'
@@ -41,8 +41,10 @@ const MIME = {
 function serveFile(urlPath) {
   const clean = decodeURIComponent(urlPath.split('?')[0])
   const rel = clean === '/' ? '/scripts/kenney/bake-page.html' : clean
-  const file = join(root, rel.replace(/^\//, ''))
-  if (!file.startsWith(root) || !existsSync(file)) return null
+  const file = resolve(root, rel.replace(/^\//, ''))
+  const relToRoot = relative(root, file)
+  if (!relToRoot || relToRoot.startsWith('..') || resolve(root, relToRoot) !== file) return null
+  if (!existsSync(file)) return null
   return { file, type: MIME[extname(file)] || 'application/octet-stream' }
 }
 
@@ -132,6 +134,11 @@ async function main() {
       console.warn('[bake] font subset failed:', run.stderr || run.stdout)
     } else {
       console.log(`[bake] wrote ${out}`)
+      // Runtime loads from public/fonts (not Vite-inlined); keep it in sync.
+      const pub = join(root, 'web/public/fonts', manifest.font.out)
+      mkdirSync(dirname(pub), { recursive: true })
+      copyFileSync(out, pub)
+      console.log(`[bake] wrote ${pub}`)
     }
   }
 

@@ -24,6 +24,8 @@ export interface Particle {
 export interface ParticleEmitter {
   particles: Particle[]
   seed: number
+  /** Persisted mulberry32 state so successive emitPreset calls advance the stream. */
+  rngState: number
 }
 
 const tintCache = new Map<string, CanvasImageSource>()
@@ -31,6 +33,7 @@ const tintCache = new Map<string, CanvasImageSource>()
 export function createEmitter(seed = 1): ParticleEmitter {
   return {
     seed,
+    rngState: (seed >>> 0) + 0x6d2b79f5,
     particles: Array.from({ length: POOL }, () => ({
       alive: false,
       x: 0,
@@ -47,12 +50,12 @@ export function createEmitter(seed = 1): ParticleEmitter {
   }
 }
 
-/** Deterministic RNG from emitter seed (mulberry32). */
+/** Deterministic RNG bound to the emitter (state advances across calls). */
 export function emitterRng(emitter: ParticleEmitter): () => number {
-  let t = (emitter.seed >>> 0) + 0x6d2b79f5
   return () => {
-    t |= 0
+    let t = (emitter.rngState |= 0)
     t = (t + 0x6d2b79f5) | 0
+    emitter.rngState = t
     let r = Math.imul(t ^ (t >>> 15), 1 | t)
     r ^= r + Math.imul(r ^ (r >>> 7), 61 | r)
     return ((r ^ (r >>> 14)) >>> 0) / 4294967296

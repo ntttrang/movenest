@@ -14,7 +14,7 @@ describe('particle emitter', () => {
     expect(createEmitter().particles).toHaveLength(128)
   })
 
-  it('is deterministic under a fixed seed', () => {
+  it('is deterministic under a fixed seed and advances across emissions', () => {
     const a = createEmitter(42)
     const b = createEmitter(42)
     const ra = emitterRng(a)
@@ -23,12 +23,16 @@ describe('particle emitter', () => {
     const seqB = Array.from({ length: 8 }, () => rb())
     expect(seqA).toEqual(seqB)
 
-    emitPreset(a, 'burst', { x: 0.5, y: 0.5 }, { rng: emitterRng(a), count: 6 })
-    emitPreset(b, 'burst', { x: 0.5, y: 0.5 }, { rng: emitterRng(b), count: 6 })
+    emitPreset(a, 'burst', { x: 0.5, y: 0.5 }, { count: 6 })
+    emitPreset(b, 'burst', { x: 0.5, y: 0.5 }, { count: 6 })
     expect(aliveParticleCount(a)).toBe(aliveParticleCount(b))
     expect(a.particles.filter((p) => p.alive).map((p) => [p.x, p.y, p.vx])).toEqual(
       b.particles.filter((p) => p.alive).map((p) => [p.x, p.y, p.vx]),
     )
+
+    const before = a.rngState
+    emitPreset(a, 'sparkle', { x: 0.2, y: 0.2 }, { count: 3 })
+    expect(a.rngState).not.toBe(before)
   })
 
   it('expires particles over time', () => {

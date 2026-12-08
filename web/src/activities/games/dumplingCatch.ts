@@ -90,7 +90,7 @@ function springToward(cur: number, target: number, dtMs: number, tau = 60): numb
   return cur + (target - cur) * a
 }
 
-let artPromise: Promise<DumplingArt> | null = null
+let artPromise: Promise<DumplingArt | null> | null = null
 
 export const dumplingCatch: ActivityDefinition<State, DumplingCfg> = {
   key: KEY,
@@ -106,8 +106,17 @@ export const dumplingCatch: ActivityDefinition<State, DumplingCfg> = {
   },
   assets: async () => {
     if (!artPromise) {
-      artPromise = loadDumplingArt(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1)
+      artPromise = loadDumplingArt(
+        typeof devicePixelRatio === 'number' ? devicePixelRatio : 1,
+      ).then(
+        (art) => art,
+        () => {
+          artPromise = null
+          return null
+        },
+      )
     }
+    // Null art → procedural r.sprite fallback; never block launch on asset failure.
     await artPromise
   },
   init(ctx: InitCtx<DumplingCfg>): State {

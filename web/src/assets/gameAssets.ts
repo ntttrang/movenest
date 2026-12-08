@@ -46,6 +46,7 @@ const MANIFESTS: Record<GameAssetKey, GameAssetManifest> = {
     uiJson: uiJson as AtlasJson,
     fontUrl,
     fontFamily: 'KenneyFuture',
+    // Keep paths identical to play/dumplingAudio.ts DUMPLING_SAMPLES / MUSIC.
     sfx: {
       pop: '/audio/dumpling/pop.ogg',
       plop: '/audio/dumpling/plop.ogg',
@@ -86,10 +87,14 @@ async function ensureFont(family: string, url: string): Promise<void> {
   if (existing) return
   try {
     const face = new FontFace(family, `url(${url})`)
-    await face.load()
+    const loaded = face.load()
+    const timed = new Promise<FontFace>((_resolve, reject) => {
+      setTimeout(() => reject(new Error('font timeout')), 800)
+    })
+    await Promise.race([loaded, timed])
     document.fonts.add(face)
   } catch {
-    // System font remains the fallback.
+    // System font remains the fallback; never block game start.
   }
 }
 
@@ -108,12 +113,13 @@ export async function preloadGameAssets(
 
   const manifest = MANIFESTS[key]
   const pending = (async () => {
+    // Font is best-effort and timed out inside ensureFont — do not gate gameplay on it.
+    void ensureFont(manifest.fontFamily, manifest.fontUrl)
     const [atlas, particles, ui, bg] = await Promise.all([
       loadAtlas(manifest.atlasUrl, manifest.atlasJson, opts),
       loadAtlas(manifest.particlesUrl, manifest.particlesJson, opts),
       loadAtlas(manifest.uiUrl, manifest.uiJson, opts),
       manifest.bgUrl ? loadBg(manifest.bgUrl, opts?.signal) : Promise.resolve(null),
-      ensureFont(manifest.fontFamily, manifest.fontUrl),
     ])
     const pack: LoadedGameAssets = {
       key,

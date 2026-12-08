@@ -84,24 +84,26 @@ export function drawScorePill(
   opts?: { color?: string; fontFamily?: string; width?: number },
 ): void {
   const p = r.px(at)
-  const w = opts?.width ?? 220
+  const w = Math.min(opts?.width ?? 220, Math.max(120, r.w - 16))
   const h = 64
+  const cx = Math.max(w / 2 + 4, Math.min(r.w - w / 2 - 4, p.x))
+  const cy = Math.max(h / 2 + 4, Math.min(r.h - h / 2 - 4, p.y))
   const ctx = r.ctx
   ctx.save()
   if (ui?.has('panel')) {
-    drawNineSlice(ctx, ui.bitmap('panel'), { x: p.x - w / 2, y: p.y - h / 2, w, h })
+    drawNineSlice(ctx, ui.bitmap('panel'), { x: cx - w / 2, y: cy - h / 2, w, h })
   } else {
     ctx.fillStyle = 'rgba(42, 27, 61, 0.85)'
-    ctx.fillRect(p.x - w / 2, p.y - h / 2, w, h)
+    ctx.fillRect(cx - w / 2, cy - h / 2, w, h)
   }
   ctx.font = `28px ${opts?.fontFamily ?? 'system-ui'}, sans-serif`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.lineWidth = 4
   ctx.strokeStyle = '#2a1b3d'
-  ctx.strokeText(text, p.x, p.y - 2)
+  ctx.strokeText(text, cx, cy - 2)
   ctx.fillStyle = opts?.color ?? '#ffffff'
-  ctx.fillText(text, p.x, p.y - 2)
+  ctx.fillText(text, cx, cy - 2)
   ctx.restore()
 }
 

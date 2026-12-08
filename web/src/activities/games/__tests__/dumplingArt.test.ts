@@ -4,18 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { DUMPLING_SPRITE_IDS } from '../dumpling/art'
 import atlasJson from '../../../assets/kenney/dumpling/atlas.json'
 import particlesJson from '../../../assets/kenney/shared/particles.json'
-
-/** Keep in sync with play/dumplingPreview.ts DUMPLING_SAMPLES (avoid importing that module in unit tests). */
-const DUMPLING_SAMPLES: Record<string, string> = {
-  pop: '/audio/dumpling/pop.ogg',
-  plop: '/audio/dumpling/plop.ogg',
-  hiss: '/audio/dumpling/hiss.ogg',
-  sparkle: '/audio/dumpling/sparkle.ogg',
-  tick: '/audio/dumpling/tick.ogg',
-  cheer: '/audio/dumpling/cheer.ogg',
-  start: '/audio/dumpling/start.ogg',
-  tap: '/audio/dumpling/tap.ogg',
-}
+import { DUMPLING_SAMPLES } from '../../../play/dumplingAudio'
 
 const ROOT = join(process.cwd())
 
