@@ -16,6 +16,7 @@ export interface CatalogApi {
   takeOutcome(): RoundOutcome | null
   readonly key: ActivityKey
   readonly hideSkeleton: boolean
+  readonly phase: string
 }
 
 /** Start one catalog activity on the activity runtime (intro → practice? → countdown → play → summary). */
@@ -54,6 +55,9 @@ export async function attachCatalog(opts: {
   return {
     key: opts.key,
     hideSkeleton: opts.key === 'game:dumpling-catch',
+    get phase() {
+      return run.phase
+    },
     tick(poses, tMs, view) {
       // Step poses; optional view kept for callers that have not split the loop yet.
       run.onPoses(poses, tMs)

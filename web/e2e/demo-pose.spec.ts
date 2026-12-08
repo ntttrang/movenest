@@ -9,7 +9,13 @@ const ARTIFACTS = '/opt/cursor/artifacts'
  * clears past the loading/permission copy, the pose loop keeps ticking
  * (FPS stays ≥ 1 across samples), and catalog prefetch does not throw.
  */
-const DEMO_PLAYABLES: Array<{ key: string; path: string; hudPlaying: RegExp }> = [
+const DEMO_PLAYABLES: Array<{
+  key: string
+  path: string
+  hudPlaying: RegExp
+  /** Dumpling Catch overhaul renames the button to Watch a demo (catch-bot). */
+  demoButton?: string
+}> = [
   { key: 'exercise:squat', path: '/#/play/exercise:squat', hudPlaying: /Depth|Go lower|Good rep/i },
   {
     key: 'game:touch-targets',
@@ -21,6 +27,7 @@ const DEMO_PLAYABLES: Array<{ key: string; path: string; hudPlaying: RegExp }> =
     key: 'game:dumpling-catch',
     path: '/#/play/game%3Adumpling-catch',
     hudPlaying: /Hands|catch|dumpling|missed|pts/i,
+    demoButton: 'Watch a demo',
   },
   { key: 'game:jelly-bonk', path: '/#/play/game%3Ajelly-bonk', hudPlaying: /Bonk|popped/i },
   { key: 'game:statue-stop', path: '/#/play/game%3Astatue-stop', hudPlaying: /Dance|Freeze|Still|statue/i },
@@ -102,7 +109,8 @@ test.describe('Try demo pose — every game', () => {
       page.on('pageerror', (err) => pageErrors.push(String(err)))
 
       await page.goto(game.path)
-      const demo = page.getByRole('button', { name: 'Try demo pose' })
+      const demoLabel = game.demoButton ?? 'Try demo pose'
+      const demo = page.getByRole('button', { name: demoLabel })
       await expect(demo).toBeVisible({ timeout: 15_000 })
       await demo.click()
 
@@ -111,7 +119,7 @@ test.describe('Try demo pose — every game', () => {
         .poll(async () => (await page.locator('#status').textContent()) ?? '', {
           timeout: 90_000,
         })
-        .not.toMatch(/Waiting for camera permission|Loading demo pose/i)
+        .not.toMatch(/Waiting for camera permission|Loading demo pose|Loading demo…/i)
 
       await assertDemoLoopRunning(page, game.hudPlaying)
 

@@ -534,6 +534,7 @@ function launchCatalog(): void {
     catalogApi = await mod.attachCatalog({
       key,
       slots,
+      seed: catchBot ? 7 : undefined,
       skipIntro: timeScale >= 4 || catchBot || demoMode,
       practiceMs: catchBot || demoMode ? 0 : undefined,
       introMs: catchBot || demoMode ? 0 : undefined,
@@ -978,8 +979,8 @@ async function startDemo(): Promise<void> {
     demoMode = true
     setDemoBanner(true, 'Preview: Kip is playing. Press Start camera to play yourself.')
     try {
-      const { createCatchBotFixture } = await import('./play/dumplingPreview')
-      const fixture = await createCatchBotFixture(7)
+      const { openCatchBotFixture } = await import('./play/dumplingControls')
+      const fixture = await openCatchBotFixture(7)
       await bindStream(fixture.stream, fixture.stop, { fixture })
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Demo failed'
@@ -1012,29 +1013,8 @@ async function startPointerPlay(): Promise<void> {
   setDemoBanner(true, 'Practice: move with mouse or arrow keys. Scores are not saved.')
   updateStatus('requesting', 'Starting pointer play…')
   try {
-    const { createPointerFixture } = await import('./play/dumplingPreview')
-    const onKey = (e: KeyboardEvent) => {
-      const step = 0.02
-      if (e.key === 'ArrowLeft') pointerTarget.x = Math.max(0.15, pointerTarget.x - step)
-      if (e.key === 'ArrowRight') pointerTarget.x = Math.min(0.85, pointerTarget.x + step)
-      if (e.key === 'ArrowUp') pointerTarget.y = Math.max(0.35, pointerTarget.y - step)
-      if (e.key === 'ArrowDown') pointerTarget.y = Math.min(0.85, pointerTarget.y + step)
-    }
-    window.addEventListener('keydown', onKey)
-    const stage = $('stage')
-    const onMove = (e: PointerEvent) => {
-      const r = stage.getBoundingClientRect()
-      pointerTarget.x = Math.min(0.9, Math.max(0.1, (e.clientX - r.left) / r.width))
-      pointerTarget.y = Math.min(0.9, Math.max(0.35, (e.clientY - r.top) / r.height))
-    }
-    stage.addEventListener('pointermove', onMove)
-    const fixture = await createPointerFixture(() => pointerTarget)
-    const prevStop = fixture.stop
-    fixture.stop = () => {
-      window.removeEventListener('keydown', onKey)
-      stage.removeEventListener('pointermove', onMove)
-      prevStop()
-    }
+    const { openPointerFixture } = await import('./play/dumplingControls')
+    const fixture = await openPointerFixture(() => pointerTarget, $('stage'), pointerTarget)
     await bindStream(fixture.stream, fixture.stop, { fixture })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Pointer play failed'
@@ -1053,8 +1033,8 @@ async function startFixture(name: string): Promise<void> {
     if (name === 'catch-bot') {
       demoMode = true
       setDemoBanner(true, 'Preview: Kip is playing. Press Start camera to play yourself.')
-      const { createCatchBotFixture } = await import('./play/dumplingPreview')
-      const fixture = await createCatchBotFixture(7)
+      const { openCatchBotFixture } = await import('./play/dumplingControls')
+      const fixture = await openCatchBotFixture(7)
       await bindStream(fixture.stream, fixture.stop, { fixture })
       return
     }

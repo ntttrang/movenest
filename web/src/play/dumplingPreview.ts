@@ -17,10 +17,11 @@ export async function ensureDumplingAudio(): Promise<void> {
 export async function createCatchBotFixture(seed = 7): Promise<FixtureCamera> {
   const { botPose } = await import('../activities/games/dumpling/demoBot')
   const { buildSchedule } = await import('../activities/party/kit/schedule')
+  // Keep in sync with dumplingCatch init defaults so scripted hands track real drops.
   const schedule = buildSchedule(seed, {
     durationMs: 30_000,
-    count: 10,
-    badRatio: 0.2,
+    count: 8,
+    badRatio: 0.25,
     goldRatio: 0.1,
   })
   return createSyntheticCamera({

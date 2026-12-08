@@ -121,8 +121,15 @@ export function createPoseHandlers(host: PoseHost) {
 
     if (h.fixtureCamera) {
       if (h.fixtureOriginMs == null) host.set({ fixtureOriginMs: wallTs })
+      if (
+        h.fixtureCamera.name === 'catch-bot' &&
+        h.catalogApi?.phase === 'playing' &&
+        h.fixtureRoundStartMs == null
+      ) {
+        host.set({ fixtureRoundStartMs: wallTs })
+      }
       const origin = host.get().fixtureOriginMs
-      const fixtureT = (wallTs - (h.fixtureRoundStartMs ?? origin)) * host.timeScale
+      const fixtureT = (wallTs - (host.get().fixtureRoundStartMs ?? origin)) * host.timeScale
       screenPoses = h.fixtureCamera.posesAt(fixtureT)
       connections = h.fixtureCamera.connections
     } else {
@@ -152,9 +159,6 @@ export function createPoseHandlers(host: PoseHost) {
     if (!ctx || video.readyState < 2) return
     if (!h0.fixtureCamera && !h0.tracker) return
     host.resizeOverlay()
-    // Demo/fixture canvas.captureStream often leaves currentTime stuck (Safari).
-    // Gate those on rAF; live webcam/phone still dedupes on currentTime.
-    // Use host.syntheticStream — never infer from stopDemo (phone relay has cleanup too).
     const gate = shouldProcessFrame({
       syntheticStream: !!h0.syntheticStream,
       videoCurrentTime: video.currentTime,
