@@ -82,15 +82,11 @@ Both stay green when the key is missing. API failures after the PR is loaded ups
 5. **Self-check / verifier.** A second Responses call gets the draft, **±20-line cited excerpts**, matching diff hunks, and the **full** relevant tool results (not 240-char previews), plus a small budget of the same read-only tools. It returns JSON with `verdict` / hypotheses / walkthrough / findings. Only `confirmed` findings whose evidence quote appears in the file (or its patch) and whose path is in the PR’s changed files are published as actionable. When the draft lists `### N. [severity] \`file:line\` — title` candidates, each one is verified in its own call (high effort, `xhigh` for critical) up to `OPENAI_REVIEW_MAX_CANDIDATES` (default **6**, 3–6 tool steps). Severity follows the category (secrets and auth-bypass stay critical; IAM and ownership stay high) rather than the draft’s own word. A finding must also pass valid, reachable, actionable, and matters; failures and anything under medium go to **Worth a look**, not an inline comment. A finding the verifier confirmed but the quote check rejected is listed under **Confirmed but ungrounded** instead of disappearing. Other rejects are dropped or listed under “Related code”. The inline comment includes the trigger when the verifier supplied one. Sourcery root comments (`sourcery-ai[bot]`, no reply) are untrusted hypotheses: each is verified, and a confirmed overlap is not posted again unless this review adds a trigger or a caller. The summary says when a note was confirmed without new evidence. The no-secret job also plans eslint (a few high-signal rules on changed files), vitest coverage for related tests, a references index (`find_references`, never executed), the bundle budget when web sources change, an IAM statement diff when `backend/lib/**` changes, and `npm audit` when a lockfile changes. Those results are untrusted hypotheses.
 6. **Publish.** Upsert summary + post COMMENT review with validated inline anchors. Summary includes dropped-finding + “how this review was done” `<details>` (coverage, suspicions confirmed/rejected with a one-line reason, sanitized tool-call trace ≤25, reasoning summary ≤1200 chars, model + effort + steps + tokens + estimated cost). Footer: model, steps, tool calls, tokens, cost. API calls use `store: false` with **stateless history replay** (no `previous_response_id`), which avoids Responses **application-state** retention between turns. That is not a guarantee that request content is never retained under OpenAI’s abuse-monitoring or account data controls — verify your project’s applicable data settings before sending non-public code. Requests use `reasoning: { effort, summary: 'auto' }`.
 
-### Secret exposure (accepted risk)
+### Secret boundary
 
-The credentialed review step runs **only** the reviewer script and `.coderabbit.yaml` from the **default branch**. If those files are missing on the default branch, the job **skips green** — it never copies the PR-head script into the trusted path (that would expose `OPENAI_API_KEY` / `GITHUB_TOKEN` to untrusted code). Land / merge the reviewer to the default branch before relying on live reviews.
+The credentialed review workflow runs **only** on `workflow_run`, so GitHub uses the workflow file from the **default branch**. `pull_request`, `issue_comment`, `pull_request_review_comment`, and `workflow_dispatch` live on `AI review checks`, which has no `OPENAI_API_KEY`. The review job copies the reviewer script and `.coderabbit.yaml` from the default branch into `/tmp` and never falls back to a PR-head script. It checks out the PR head only after the checks manifest validates and `commits/{sha}/pulls` confirms that sha is the head of that PR. The checks artifact is size-capped and is never executed. If the trusted script is missing on the default branch, the job **skips green**.
 
-On `pull_request` / `pull_request_review_comment`, GitHub still evaluates the **workflow YAML from the PR’s merge ref**. Anyone with **push access** to this repository can edit that YAML on a branch and read `OPENAI_API_KEY` (for example by echoing it to an external URL). Loading the script from `main` does **not** prevent that. This is an accepted residual risk for a solo / write-access-only repo:
-
-- Fork PRs stay skipped (fail closed when the head repo is missing or different).
-- We do **not** switch to `pull_request_target` with a checkout of untrusted head code.
-- Keep the key in its **own OpenAI project** with a **hard monthly spend limit** (see setup below). Rotate if a collaborator is removed.
+Fork PRs stay skipped. This repo does **not** use `pull_request_target`. Keep the key in its **own OpenAI project** with a **hard monthly spend limit of $40**. Rotate it if a collaborator is removed.
 
 ### Sample output (shape)
 
@@ -200,9 +196,9 @@ Cached prompt replay is billed at a fraction of input price; the footer cost est
 
 ### Triggers
 
-- Non-draft PRs to `main`: `opened`, `reopened`, `synchronize`, `ready_for_review` (same-repo only; **forks skipped**; never `pull_request_target`).
-- Manual re-run: PR / inline comment that **starts with** **`/ai-review`** from the repo **OWNER** only (mentions mid-comment do not trigger).
-- Actions UI: **OpenAI PR review** → **Run workflow** with a PR number.
+- Non-draft PRs to `main` start **AI review checks** on `opened`, `reopened`, `synchronize`, and `ready_for_review` (same-repo only; **forks skipped**; never `pull_request_target`). A push (`synchronize`) is marked incremental; the other events are a full review.
+- Manual re-run: a PR or inline comment that **starts with** **`/ai-review`** from the repo **OWNER** (a comment that starts with `/ai-review deep` asks for the deep tier). Mentions mid-comment do not trigger.
+- Actions UI: **AI review checks** → **Run workflow** with a PR number. That workflow has no API key. **OpenAI PR review** starts afterwards on `workflow_run` and is the only job that reads `OPENAI_API_KEY`.
 
 Permissions: `contents: read`, `pull-requests: write` (the checks job is read-only). Concurrency per PR with `cancel-in-progress`. Review job timeout **20 minutes**. OpenAI calls retry on transient HTTP/network errors with per-call timeouts; a failed review upserts a short failure summary and exits green.
 

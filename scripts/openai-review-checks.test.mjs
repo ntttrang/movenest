@@ -88,26 +88,59 @@ describe('no-secret checks job', () => {
 })
 
 describe('workflow shape', () => {
-  const yml = readFileSync(join(repoRoot, '.github', 'workflows', 'openai-pr-review.yml'), 'utf8')
+  const review = readFileSync(join(repoRoot, '.github', 'workflows', 'openai-pr-review.yml'), 'utf8')
+  const checks = readFileSync(join(repoRoot, '.github', 'workflows', 'ai-review-checks.yml'), 'utf8')
 
-  it('checks job has no OpenAI key value in its environment; review needs checks', () => {
-    const checksJob = yml.slice(yml.indexOf('\n  checks:'), yml.indexOf('\n  review:'))
-    assert.doesNotMatch(checksJob, /OPENAI_API_KEY:\s*\$\{\{\s*secrets\./)
-    assert.match(checksJob, /secrets\.OPENAI_API_KEY != ''/)
-    assert.match(yml, /needs: checks/)
-    assert.match(yml, /timeout-minutes: 20/)
-    assert.doesNotMatch(yml, /^\s*pull_request_target:/m)
+  it('checks workflow has no OpenAI key; the review workflow is workflow_run only', () => {
+    assert.doesNotMatch(checks, /OPENAI_API_KEY/)
+    assert.match(review, /workflow_run:/)
+    assert.doesNotMatch(review, /^\s*pull_request:/m)
+    assert.doesNotMatch(review, /^\s*issue_comment:/m)
+    assert.doesNotMatch(review, /^\s*workflow_dispatch:/m)
+    assert.match(review, /timeout-minutes: 20/)
+    assert.doesNotMatch(review, /^\s*pull_request_target:/m)
+    assert.doesNotMatch(checks, /^\s*pull_request_target:/m)
   })
 
   it('never copies the PR-head reviewer into the credentialed trusted path', () => {
-    assert.doesNotMatch(yml, /cp scripts\/openai-pr-review\.mjs/)
-    assert.doesNotMatch(yml, /using workspace copy for bootstrap/)
-    assert.match(yml, /Trusted OpenAI reviewer is not on/)
-    assert.match(yml, /skipping credentialed review/)
+    assert.doesNotMatch(review, /cp scripts\/openai-pr-review\.mjs/)
+    assert.doesNotMatch(review, /using workspace copy for bootstrap/)
+    assert.match(review, /Trusted OpenAI reviewer is not on/)
+    assert.match(review, /skipping credentialed review/)
+    assert.match(review, /persist-credentials: false/)
   })
 
   it('/ai-review triggers only when the comment starts with it', () => {
-    assert.doesNotMatch(yml, /contains\(github\.event\.comment\.body, '\/ai-review'\)/)
-    assert.equal((yml.match(/startsWith\(github\.event\.comment\.body, '\/ai-review'\)/g) || []).length, 2)
+    assert.doesNotMatch(checks, /contains\(github\.event\.comment\.body, '\/ai-review'\)/)
+    assert.equal((checks.match(/startsWith\(github\.event\.comment\.body, '\/ai-review'\)/g) || []).length, 2)
+    assert.equal((review.match(/startsWith\(github\.event\.comment\.body, '\/ai-review'\)/g) || []).length, 0)
+  })
+})
+
+describe('review artifact', () => {
+  it('accepts a v1 manifest and rejects oversized, forged, or unexpected fields', async () => {
+    const { validateReviewArtifact } = await import('./lib/openai-review/artifact.mjs')
+    const sha = 'a'.repeat(40)
+    const good = validateReviewArtifact(
+      JSON.stringify({
+        version: 1,
+        pr_number: '17',
+        head_sha: sha,
+        review_mode: 'incremental',
+        tier_hint: 'deep',
+        event_name: 'pull_request',
+        base_sha: 'b'.repeat(40),
+      }),
+    )
+    assert.equal(good.ok, true)
+    assert.equal(good.manifest.pr_number, '17')
+    assert.equal(good.manifest.review_mode, 'incremental')
+    assert.equal(validateReviewArtifact('{"version":1}').ok, false)
+    assert.equal(validateReviewArtifact('not-json').ok, false)
+    assert.equal(
+      validateReviewArtifact(JSON.stringify({ version: 1, pr_number: '1', head_sha: sha, review_mode: 'approve' })).ok,
+      false,
+    )
+    assert.equal(validateReviewArtifact('{"version":1}', { maxBytes: 4 }).ok, false)
   })
 })
