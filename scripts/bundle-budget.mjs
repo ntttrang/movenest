@@ -61,6 +61,10 @@ const LAZY_ONLY = [
   /^yoga-/,
   /rooftop/,
   /^catalog-/,
+  /mountPhone/,
+  /mountReceiver/,
+  /protocol-/,
+  /^uqr/,
 ]
 
 /** Files the browser fetches before first paint: entry plus its static import closure. */

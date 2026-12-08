@@ -260,6 +260,21 @@ test.describe('MoveNest smoke', () => {
     await shot(page, 'phase13-phone-signin.png')
   })
 
+  test('laptop Use phone camera shows a scannable QR for the pairing URL', async ({ page }) => {
+    await page.goto('/?camera=fixture:standing&timeScale=1&phoneQr=1#/play/exercise:squat')
+    const phone = page.getByRole('button', { name: 'Use phone camera' })
+    await expect(phone).toBeVisible({ timeout: 15_000 })
+    await phone.click()
+    const dialog = page.getByRole('dialog', { name: 'Use phone camera' })
+    const qr = dialog.getByRole('img', { name: 'Pairing QR code' })
+    await expect(qr).toBeVisible({ timeout: 15_000 })
+    const url = await qr.getAttribute('data-phone-url')
+    expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/\?code=\d{6}#\/phone$/)
+    await expect(dialog.locator('.phone-code')).toHaveText(/\d{6}/)
+    await expect(dialog.locator('.phone-link')).toContainText(url ?? '')
+    await shot(page, 'phase13-phone-qr.png')
+  })
+
   test('a lost rooftop graphics context returns home', async ({ page }) => {
     await page.goto('/?camera=fixture:standing&timeScale=1#/play/game%3Arooftop-rush')
     const canvas = page.locator('#rooftop-canvas')

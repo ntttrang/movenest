@@ -35,3 +35,14 @@ export function parseTimeScale(
   if (!Number.isFinite(n) || n <= 0) return 1
   return Math.min(32, n)
 }
+
+/**
+ * Fixture-only Phone Cam QR preview. Honored only with `?camera=fixture:*` so a
+ * real visit never skips Cognito. Used by Playwright to assert the QR is visible.
+ */
+export function parseFixturePhoneQr(
+  search: string = typeof location !== 'undefined' ? location.search : '',
+): boolean {
+  if (!parseFixtureCameraParam(search)) return false
+  return new URLSearchParams(search).get('phoneQr') === '1'
+}

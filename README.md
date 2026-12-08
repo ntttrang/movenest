@@ -26,7 +26,7 @@ Original names and art only (Kip, Pia, Tock, Chef Bao). Fire TV, Vega, Unity, an
 | Gym | Ten exercises. Floor push-up, plank, and glute bridge are the standing wall push-up, standing plank, and standing hip hinge. Wake-Up Five, Leg Day Lite, Cardio Burst, Core Builder, and a two-player Family Circuit. Blocks use the catalog minutes | `58c9f8a`, `13280b6` |
 | Arcade | Rooftop Rush (Tock fills the empty lane) and Comet Patrol | `7444d90`, `484297b` |
 | Coach | Catalog, program, and match-history tools. A plan that misstates a workout’s minutes is dropped | `172cc71` |
-| Phone | Phone Cam. The laptop shows a 6-digit code; the phone sends video over STUN. Inference stays on the laptop | `2372112` |
+| Phone | Phone Cam. The laptop shows a scannable QR plus a 6-digit code and URL; the phone sends video over STUN. Inference stays on the laptop | `2372112` |
 
 ```mermaid
 flowchart LR

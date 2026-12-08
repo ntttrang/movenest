@@ -20,7 +20,12 @@ import {
   stopStream,
   type CameraStatus,
 } from './camera/webcam'
-import { parseFixtureBlockMs, parseFixtureCameraParam, parseTimeScale } from './camera/fixtureQuery'
+import {
+  parseFixtureBlockMs,
+  parseFixtureCameraParam,
+  parseFixturePhoneQr,
+  parseTimeScale,
+} from './camera/fixtureQuery'
 import type { FixtureCamera } from './camera/fixture'
 import { drawSkeletons } from './pose/drawSkeleton'
 import type { PoseTracker } from './pose/landmarker'
@@ -997,10 +1002,11 @@ async function openPhoneReceiver(): Promise<void> {
     handle?.destroy()
     host.remove()
   }
-  handle = mountPhoneReceiver(host, {
+  const fixtureQr = parseFixturePhoneQr(location.search)
+  const receiverOpts = {
     baseUrl: config.apiBaseUrl,
     getToken: freshIdToken,
-    onStream: (stream) => {
+    onStream: (stream: MediaStream) => {
       void bindStream(stream, () => {
         for (const track of stream.getTracks()) track.stop()
       })
@@ -1010,7 +1016,17 @@ async function openPhoneReceiver(): Promise<void> {
       close()
       void startCamera()
     },
-  })
+  }
+  if (fixtureQr) {
+    const { memoryPairTransport } = await import('./phone/fixtureTransport')
+    handle = mountPhoneReceiver(host, {
+      ...receiverOpts,
+      getToken: async () => 'fixture-token',
+      transport: memoryPairTransport(),
+    })
+  } else {
+    handle = mountPhoneReceiver(host, receiverOpts)
+  }
 }
 
 async function startCamera(): Promise<void> {

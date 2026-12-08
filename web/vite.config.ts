@@ -14,6 +14,7 @@ export default defineConfig({
         onlyExplicitManualChunks: true,
         manualChunks(id) {
           if (id.includes('node_modules/zod')) return 'zod'
+          if (id.includes('node_modules/uqr')) return 'uqr'
           if (id.includes('/catalogData')) return 'catalog'
           if (id.includes('node_modules/@mediapipe')) return 'vision'
           if (
