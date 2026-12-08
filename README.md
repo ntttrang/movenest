@@ -26,7 +26,7 @@ Product UI, offline backend, and CI are green on `main`. Guest mode needs no AWS
 | --- | --- |
 | Product | Nest Party, Breathe & Bend, Nest Gym, Rooftop Rush, Comet Patrol, Bedrock coach / Plan Lab, Phone Cam (QR), Ready Check, carousel home |
 | AWS | CDK stack above; deploy gated until `AWS_DEPLOY_ENABLED=true` |
-| CI | Unit + e2e + bundle gate + CDK synth; CodeRabbit + Sourcery + OpenAI reviewer on same-repo non-draft PRs |
+| CI | Unit + e2e + bundle gate + CDK synth; see [CI and AI review](#ci-and-ai-review) for reviewer triggers and prerequisites |
 
 ## What you can play
 

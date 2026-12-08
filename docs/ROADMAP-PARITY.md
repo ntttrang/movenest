@@ -1,6 +1,6 @@
 # MoveNest roadmap: Fire Motion feature parity (browser edition)
 
-> **Historical planning doc.** For the recruiter-facing product story see [README.md](../README.md). For a short inspiration → MoveNest naming map see [DESIGN-NOTES.md](./DESIGN-NOTES.md).
+> **Historical phase plan.** The inventory (§2.3) and recorded decisions (§10) remain review references. For the recruiter-facing product story see [README.md](../README.md). For a short inspiration → MoveNest naming map see [DESIGN-NOTES.md](./DESIGN-NOTES.md).
 
 **Status:** Phases 1–14 **done** on `main` ([PR #18](https://github.com/ntttrang/movenest/pull/18) and earlier). Owner decisions recorded 2026-12-07 (section 10). OpenAI PR reviewer: [PR #17](https://github.com/ntttrang/movenest/pull/17).
 **Baseline:** Originally written against `main` after PR #3 (parity Phase 1) and PR #4 (this roadmap). Earlier: PR #1 AWS setup scripts, PR #2 skeleton recordings + CloudWatch.
