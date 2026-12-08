@@ -111,11 +111,11 @@ const MAX_PLAYERS = 2
 const DEMO_IMAGE = '/sample-pose.jpg'
 const ACTIVITY_HOTKEYS: ActivityChoice[] = [
   { id: 'squat' },
-  { id: 'targets' },
   { id: 'yoga', pose: 'tree' },
   { id: 'yoga', pose: 'warrior2' },
   { id: 'yoga', pose: 'chair' },
-  { id: 'dodge' },
+  { id: 'catalog', key: 'game:dumpling-catch' },
+  { id: 'catalog', key: 'game:jelly-bonk' },
 ]
 
 const searchParams = new URLSearchParams(location.search)

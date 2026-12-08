@@ -7,35 +7,19 @@ export interface PoolEntry {
 }
 
 /**
- * 3- and 5-round mixes. Touch Targets and Duck & Jump stay here.
- * The marathon uses PARTY_MARATHON so nine rounds can play nine games once.
+ * Visible arcade pool only (five focused games). Hidden catalog games stay in
+ * code but are not drawn. Marathon stays disabled until the pool has nine again.
  */
 export const PARTY_POOL_CORE: readonly PoolEntry[] = [
   { key: 'game:dumpling-catch', mechanic: 'catch' },
   { key: 'game:jelly-bonk', mechanic: 'bonk' },
   { key: 'game:statue-stop', mechanic: 'freeze' },
-  { key: 'game:touch-targets', mechanic: 'reach' },
-  { key: 'game:duck-jump', mechanic: 'dodge' },
-  { key: 'game:rain-maker', mechanic: 'rain' },
-  { key: 'game:pancake-stack', mechanic: 'stack' },
   { key: 'game:dragon-paddle', mechanic: 'paddle' },
-  { key: 'game:lantern-keeper', mechanic: 'lantern' },
-  { key: 'game:chefs-order', mechanic: 'order' },
-  { key: 'game:ufo-weave', mechanic: 'weave' },
+  { key: 'game:rooftop-rush', mechanic: 'rush' },
 ]
 
-/** Nine party games, each with its own mechanic, played once in a marathon. */
-export const PARTY_MARATHON: readonly PoolEntry[] = [
-  { key: 'game:dumpling-catch', mechanic: 'catch' },
-  { key: 'game:jelly-bonk', mechanic: 'bonk' },
-  { key: 'game:statue-stop', mechanic: 'freeze' },
-  { key: 'game:rain-maker', mechanic: 'rain' },
-  { key: 'game:pancake-stack', mechanic: 'stack' },
-  { key: 'game:dragon-paddle', mechanic: 'paddle' },
-  { key: 'game:lantern-keeper', mechanic: 'lantern' },
-  { key: 'game:chefs-order', mechanic: 'order' },
-  { key: 'game:ufo-weave', mechanic: 'weave' },
-]
+/** Marathon needs nine distinct mechanics; kept for re-enable when the pool grows. */
+export const PARTY_MARATHON: readonly PoolEntry[] = PARTY_POOL_CORE
 
 export const PARTY_ROUND_MS = 30_000
 

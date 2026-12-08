@@ -53,7 +53,7 @@ export async function mountParty(host: PartyHost): Promise<PartyController> {
     <div class="party-card" id="party-card">
       <p class="party-kicker">Tock's Nest Party</p>
       <h2 id="party-status">Pick a match</h2>
-      <p id="party-rule" class="party-rule">3 or 5 rounds, 30 seconds each. A tie shares the star. Marathon plays each of the nine party games once.</p>
+      <p id="party-rule" class="party-rule">3 or 5 rounds from the five focused games, 30 seconds each. A tie shares the star. Marathon unlocks when nine games are visible again.</p>
       <div class="party-actions">
         <button type="button" id="party-rounds-3" class="btn">3 rounds</button>
         <button type="button" id="party-rounds-5" class="btn primary">5 rounds</button>

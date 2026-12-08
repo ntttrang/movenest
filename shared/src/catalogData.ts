@@ -1,17 +1,22 @@
-import type {
-  ActivityKey,
-  CatalogEntry,
-  ExerciseId,
-  FlowSessionId,
-  GameId,
-  WorkoutId,
-  YogaPoseId,
+import {
+  HIDDEN_ACTIVITY_KEYS,
+  type ActivityKey,
+  type CatalogEntry,
+  type ExerciseId,
+  type FlowSessionId,
+  type GameId,
+  type WorkoutId,
+  type YogaPoseId,
 } from './catalog.js'
 
-type EntryInput = Omit<CatalogEntry, 'key'>
+type EntryInput = Omit<CatalogEntry, 'key' | 'hidden'>
 
 function entry<K extends ActivityKey>(key: K, input: EntryInput): CatalogEntry {
-  return { key, ...input }
+  return {
+    key,
+    ...input,
+    ...(HIDDEN_ACTIVITY_KEYS.has(key) ? { hidden: true as const } : {}),
+  }
 }
 
 const GAMES: Record<GameId, EntryInput> = {

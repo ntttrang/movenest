@@ -101,9 +101,9 @@ export function prefetchAllActivities(): void {
 
 export const ACTIVITY_OPTIONS: Array<{ choice: ActivityChoice; label: string }> = [
   { choice: { id: 'squat' }, label: 'Squats' },
-  { choice: { id: 'targets' }, label: 'Touch Targets' },
   { choice: { id: 'yoga', pose: 'tree' }, label: 'Yoga · Tree' },
   { choice: { id: 'yoga', pose: 'warrior2' }, label: 'Yoga · Warrior II' },
   { choice: { id: 'yoga', pose: 'chair' }, label: 'Yoga · Chair' },
-  { choice: { id: 'dodge' }, label: 'Duck & Jump' },
+  { choice: { id: 'catalog', key: 'game:dumpling-catch' }, label: 'Dumpling Catch' },
+  { choice: { id: 'catalog', key: 'game:jelly-bonk' }, label: 'Jelly Bonk' },
 ]

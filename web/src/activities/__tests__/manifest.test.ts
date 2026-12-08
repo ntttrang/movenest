@@ -10,22 +10,22 @@ describe('activity manifest', () => {
   it('lists playable options without loading lazy chunks', () => {
     expect(ACTIVITY_OPTIONS.map((o) => choiceKey(o.choice))).toEqual([
       'squat',
-      'targets',
       'yoga:tree',
       'yoga:warrior2',
       'yoga:chair',
-      'dodge',
+      'game:dumpling-catch',
+      'game:jelly-bonk',
     ])
   })
 
   it('loads squat eagerly and caches lazy activities', async () => {
     const squat = await loadActivity({ id: 'squat' })
     expect(squat.id).toBe('squat')
-    prefetchActivity({ id: 'targets' })
-    const targets = await loadActivity({ id: 'targets' })
-    expect(targets.id).toBe('targets')
-    const again = await loadActivity({ id: 'targets' })
-    expect(again).toBe(targets)
+    prefetchActivity({ id: 'yoga', pose: 'tree' })
+    const tree = await loadActivity({ id: 'yoga', pose: 'tree' })
+    expect(tree.id).toBe('yoga-tree')
+    const again = await loadActivity({ id: 'yoga', pose: 'tree' })
+    expect(again).toBe(tree)
   })
 
   it('prefetches catalog games without rejecting (home carousel focus)', async () => {

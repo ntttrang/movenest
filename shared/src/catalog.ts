@@ -110,6 +110,8 @@ export interface CatalogEntry {
   framing: 'full-body' | 'hips-up' | 'upper-body' | 'side-floor' | 'none'
   unlockAfter?: ActivityKey[]
   description: string
+  /** When true, omit from menus/search/party/deep links. Flip to re-enable. Code stays. */
+  hidden?: true
 }
 
 export interface ActivityRankRules {
@@ -210,4 +212,91 @@ export function isActivityKey(value: string): value is ActivityKey {
     default:
       return false
   }
+}
+
+/**
+ * Focused surface: hide from menus without deleting code.
+ * Flip `hidden` off on the catalog entry (or remove the key here) to re-enable.
+ * Kept in catalog.ts so deep-link checks stay off the titles/descriptions graph.
+ */
+export const HIDDEN_ACTIVITY_KEYS: ReadonlySet<ActivityKey> = new Set([
+  'game:touch-targets',
+  'game:duck-jump',
+  'game:pancake-stack',
+  'game:ufo-weave',
+  'game:lantern-keeper',
+  'game:rain-maker',
+  'game:chefs-order',
+  'game:comet-patrol',
+  'exercise:reverse-lunge',
+  'exercise:knee-tap',
+  'exercise:side-leg-raise',
+  'exercise:squat-hold',
+  'exercise:wall-push-up',
+  'exercise:standing-plank',
+  'exercise:standing-hip-hinge',
+  'workout:leg-day-lite',
+  'workout:cardio-burst',
+  'workout:core-builder',
+  'pose:warrior1',
+  'pose:reverse-warrior',
+  'pose:triangle',
+  'pose:extended-side-angle',
+  'pose:crescent-lunge',
+  'pose:standing-forward-fold',
+  'pose:half-lift',
+  'pose:standing-side-bend',
+  'pose:warrior3',
+  'pose:dancer',
+  'pose:eagle',
+  'pose:downward-dog',
+  'pose:plank',
+  'pose:cobra',
+  'pose:childs-pose',
+  'pose:cat',
+  'pose:cow',
+  'pose:low-lunge',
+  'pose:bridge',
+  'pose:easy-seat',
+  'pose:butterfly',
+  'pose:seated-forward-fold',
+  'pose:seated-twist',
+  'flow:starlight-rest',
+  'flow:warrior-path',
+  'flow:balance-builders',
+  'flow:desk-unwind',
+  'flow:floor-flow',
+  'flow:hip-opener',
+])
+
+/** Dev override: `?showHidden=1` shows and deep-links hidden catalog entries. */
+export function showHiddenFromSearch(
+  search: string = typeof location !== 'undefined' ? location.search : '',
+): boolean {
+  return new URLSearchParams(search).get('showHidden') === '1'
+}
+
+export function isActivityHidden(key: string): boolean {
+  return isActivityKey(key) && HIDDEN_ACTIVITY_KEYS.has(key)
+}
+
+/** Menus, search, party pools, and deep links use this. Circuit/session steps ignore it. */
+export function isActivityVisible(key: string, showHidden = false): boolean {
+  if (!isActivityKey(key)) return false
+  return showHidden || !isActivityHidden(key)
+}
+
+/** Visible catalog keys in stable ACTIVITY_KEYS order when a catalog map is supplied. */
+export function visibleCatalogKeys(
+  showHidden = false,
+  keys: readonly ActivityKey[] = [
+    ...GAME_IDS.map((id) => `game:${id}` as ActivityKey),
+    ...EXERCISE_IDS.map((id) => `exercise:${id}` as ActivityKey),
+    ...WORKOUT_IDS.map((id) => `workout:${id}` as ActivityKey),
+    ...YOGA_POSE_IDS.map((id) => `pose:${id}` as ActivityKey),
+    ...FLOW_SESSION_IDS.map((id) => `flow:${id}` as ActivityKey),
+    'party:nest-party' as ActivityKey,
+  ],
+): ActivityKey[] {
+  return keys.filter((key) => isActivityVisible(key, showHidden))
 }

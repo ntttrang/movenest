@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { clampIndex, focusedCard, moveCarousel, renderCarouselSection } from '../carousel'
-import { cardFromKey, choiceFromPlayKey, gamesCards, PLAYABLE_KEYS } from '../catalogCards'
+import {
+  cardFromKey,
+  choiceFromPlayKey,
+  gamesCards,
+  PLAYABLE_KEYS,
+  workoutsCards,
+} from '../catalogCards'
 
 describe('carousel navigation', () => {
   it('wraps indices', () => {
@@ -42,14 +48,38 @@ describe('catalog cards', () => {
     expect(cardFromKey('game:dumpling-catch').playable).toBe(true)
     expect(cardFromKey('party:nest-party').playable).toBe(true)
     expect(cardFromKey('game:rooftop-rush').playable).toBe(true)
-    expect(cardFromKey('game:comet-patrol').playable).toBe(true)
-    expect(cardFromKey('game:rain-maker').playable).toBe(true)
-    expect(cardFromKey('game:pancake-stack').playable).toBe(true)
     expect(cardFromKey('game:dragon-paddle').playable).toBe(true)
-    expect(cardFromKey('game:lantern-keeper').playable).toBe(true)
-    expect(cardFromKey('game:chefs-order').playable).toBe(true)
-    expect(cardFromKey('game:ufo-weave').playable).toBe(true)
     expect(PLAYABLE_KEYS.has('pose:tree')).toBe(true)
+  })
+
+  it('shows five focused games plus Nest Party and hides the rest by default', () => {
+    const games = gamesCards(false)
+    expect(games.map((c) => c.key)).toEqual([
+      'party:nest-party',
+      'game:dumpling-catch',
+      'game:jelly-bonk',
+      'game:statue-stop',
+      'game:dragon-paddle',
+      'game:rooftop-rush',
+    ])
+    expect(gamesCards(true).some((c) => c.key === 'game:touch-targets')).toBe(true)
+    const workouts = workoutsCards(false)
+    expect(workouts.map((c) => c.key)).toEqual([
+      'exercise:squat',
+      'exercise:jumping-jack',
+      'exercise:high-knees',
+      'workout:wake-up-five',
+      'workout:family-circuit',
+      'flow:little-tree',
+      'flow:sunrise-stretch',
+      'flow:moon-breath',
+      'pose:mountain',
+      'pose:tree',
+      'pose:chair',
+      'pose:warrior2',
+      'pose:goddess',
+    ])
+    expect(workoutsCards(false).some((c) => c.key === 'exercise:reverse-lunge')).toBe(false)
   })
 
   it('maps play keys to ActivityChoice', () => {

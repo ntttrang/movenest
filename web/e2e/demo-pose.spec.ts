@@ -4,19 +4,12 @@ import { test, expect, type Page } from '@playwright/test'
 const ARTIFACTS = '/opt/cursor/artifacts'
 
 /**
- * Every Games carousel activity (plus Squats control) must run from
- * **Try demo pose** with no webcam. Asserts the demo stream loads, status
- * clears past the loading/permission copy, the pose loop keeps ticking
- * (FPS stays ≥ 1 across samples), and catalog prefetch does not throw.
+ * Focused Games carousel activities (plus Squats control) must run from
+ * **Try demo pose** with no webcam. Hidden arcade titles stay in code but are
+ * not deep-linked unless `?showHidden=1`.
  */
 const DEMO_PLAYABLES: Array<{ key: string; path: string; hudPlaying: RegExp }> = [
   { key: 'exercise:squat', path: '/#/play/exercise:squat', hudPlaying: /Depth|Go lower|Good rep/i },
-  {
-    key: 'game:touch-targets',
-    path: '/#/play/game:touch-targets',
-    hudPlaying: /Touch the orbs|hits|misses/i,
-  },
-  { key: 'game:duck-jump', path: '/#/play/game:duck-jump', hudPlaying: /Stand still|Duck|Jump|cleared/i },
   {
     key: 'game:dumpling-catch',
     path: '/#/play/game%3Adumpling-catch',
@@ -24,23 +17,24 @@ const DEMO_PLAYABLES: Array<{ key: string; path: string; hudPlaying: RegExp }> =
   },
   { key: 'game:jelly-bonk', path: '/#/play/game%3Ajelly-bonk', hudPlaying: /Bonk|popped/i },
   { key: 'game:statue-stop', path: '/#/play/game%3Astatue-stop', hudPlaying: /Dance|Freeze|Still|statue/i },
-  { key: 'game:rain-maker', path: '/#/play/game%3Arain-maker', hudPlaying: /Squat|cloud|flower|Rain/i },
-  { key: 'game:pancake-stack', path: '/#/play/game%3Apancake-stack', hudPlaying: /Duck|stack|Pancake/i },
   { key: 'game:dragon-paddle', path: '/#/play/game%3Adragon-paddle', hudPlaying: /Paddle|Dragon/i },
-  { key: 'game:lantern-keeper', path: '/#/play/game%3Alantern-keeper', hudPlaying: /lantern|Open|Keep/i },
-  { key: 'game:chefs-order', path: '/#/play/game%3Achefs-order', hudPlaying: /Chef|order|Chop|Stir/i },
-  { key: 'game:ufo-weave', path: '/#/play/game%3Aufo-weave', hudPlaying: /Duck|weave|UFO/i },
-  {
-    key: 'game:comet-patrol',
-    path: '/#/play/game%3Acomet-patrol',
-    hudPlaying: /Jog|recharge|Wave|ammo|Comet/i,
-  },
   {
     key: 'game:rooftop-rush',
     path: '/#/play/game%3Arooftop-rush',
     hudPlaying: /m\b|Rooftop|Stumble|Kip|Tock/i,
   },
 ]
+
+const HIDDEN_DEMO_KEYS = [
+  'game:touch-targets',
+  'game:duck-jump',
+  'game:rain-maker',
+  'game:pancake-stack',
+  'game:lantern-keeper',
+  'game:chefs-order',
+  'game:ufo-weave',
+  'game:comet-patrol',
+] as const
 
 async function shot(page: Page, name: string) {
   if (!fs.existsSync(ARTIFACTS)) return
@@ -123,4 +117,12 @@ test.describe('Try demo pose — every game', () => {
       await shot(page, `demo-pose-after-${slug}.png`)
     })
   }
+
+  test('hidden games redirect home without Try demo pose', async ({ page }) => {
+    for (const key of HIDDEN_DEMO_KEYS) {
+      await page.goto(`/#/play/${encodeURIComponent(key)}`)
+      await expect(page.getByRole('listbox', { name: 'Games' })).toBeVisible({ timeout: 15_000 })
+      await expect(page.getByRole('button', { name: 'Try demo pose' })).toHaveCount(0)
+    }
+  })
 })

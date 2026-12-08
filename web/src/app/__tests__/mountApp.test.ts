@@ -31,12 +31,22 @@ describe('mountApp routing helpers', () => {
   })
 
   it('maps play routes to activity choices', () => {
-    expect(activityFromRoute({ name: 'play', key: 'game:duck-jump' })).toEqual({
-      id: 'dodge',
+    expect(activityFromRoute({ name: 'play', key: 'game:dumpling-catch' })).toEqual({
+      id: 'catalog',
+      key: 'game:dumpling-catch',
     })
     expect(activityFromRoute({ name: 'play', key: 'pose:tree' })).toEqual({
       id: 'catalog',
       key: 'pose:tree',
+    })
+  })
+
+  it('hides deep links to catalog-hidden activities unless showHidden', () => {
+    expect(activityFromRoute({ name: 'play', key: 'game:duck-jump' })).toBeNull()
+    expect(activityFromRoute({ name: 'play', key: 'game:rain-maker' })).toBeNull()
+    expect(activityFromRoute({ name: 'play', key: 'exercise:reverse-lunge' })).toBeNull()
+    expect(activityFromRoute({ name: 'play', key: 'game:duck-jump' }, true)).toEqual({
+      id: 'dodge',
     })
   })
 

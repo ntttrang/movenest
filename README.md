@@ -24,7 +24,7 @@ Product UI, offline backend, and CI are green on `main`. Guest mode needs no AWS
 
 | Layer | In the tree |
 | --- | --- |
-| Product | Nest Party, Breathe & Bend, Nest Gym, Rooftop Rush, Comet Patrol, Bedrock coach / Plan Lab, Phone Cam (QR), Ready Check, carousel home |
+| Product | Nest Party, Breathe & Bend, Nest Gym, focused arcade (5 games), Bedrock coach / Plan Lab, Phone Cam (QR), Ready Check, carousel home |
 | AWS | CDK stack above; deploy gated until `AWS_DEPLOY_ENABLED=true` |
 | CI | Unit + e2e + bundle gate + CDK synth; see [CI and AI review](#ci-and-ai-review) for reviewer triggers and prerequisites |
 
@@ -34,10 +34,10 @@ Demo beats: [docs/DEMO-SCRIPT.md](./docs/DEMO-SCRIPT.md). Design notes (inspirat
 
 | Kind | In the catalog |
 | --- | --- |
-| **Nest Party** | Seeded 3 / 5 / 9 rounds. Marathon pool of nine: Dumpling Catch, Jelly Bonk, Statue Stop, Rain Maker, Pancake Stack, Dragon Paddle, Lantern Keeper, Chef's Order, UFO Weave. Touch Targets and Duck & Jump stay in the 3- and 5-round mix |
-| **Breathe & Bend** | 28 poses and 9 sessions (including Moon Breath and Starlight Rest). Ghost outline turns green limb by limb; holds need match + stillness |
-| **Nest Gym** | 10 exercises (floor push-up / plank / glute bridge → standing wall push-up, standing plank, standing hip hinge). Workouts: Wake-Up Five, Leg Day Lite, Cardio Burst, Core Builder, Family Circuit (2P). One cue at a time |
-| **Arcade** | Rooftop Rush (Tock runs the empty lane; Three.js lazy) and Comet Patrol (step to aim, auto-fire, jog to recharge) |
+| **Nest Party** | Seeded 3 / 5 rounds from the five focused games (Dumpling Catch, Jelly Bonk, Statue Stop, Dragon Paddle, Rooftop Rush). Marathon stays gated until nine games are visible again |
+| **Breathe & Bend** | Visible sessions: Little Tree Adventure, Sunrise Stretch, Moon Breath. Visible poses: Mountain, Tree, Chair, Warrior II, Goddess. Ghost outline turns green limb by limb; holds need match + stillness |
+| **Nest Gym** | Visible singles: Squat, Jumping Jack, High Knees. Circuits: Wake-Up Five, Family Circuit (2P). One cue at a time. Hidden exercises still run as steps inside those circuits |
+| **Arcade** | Five focused games: Dumpling Catch, Rooftop Rush (Tock / Three.js lazy), Statue Stop, Jelly Bonk, Dragon Paddle. Other arcade titles stay in code with `hidden: true` — flip the flag (or `?showHidden=1`) to re-enable |
 | **Coach** | Async Bedrock Converse tool loop over sessions, catalog, programs, and match history. Plans that misstate catalog minutes are dropped. Plan Lab ranks alternatives via the deployed Bedrock coach (sign-in required) |
 | **Phone Cam** | Signed-in laptop shows a scannable QR + 6-digit code; phone sends video to the laptop over WebRTC (STUN for ICE; no TURN). Inference stays on the laptop |
 

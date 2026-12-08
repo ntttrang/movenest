@@ -1,58 +1,60 @@
 import {
   ACTIVITY_CATALOG,
+  isActivityVisible,
+  showHiddenFromSearch,
   type ActivityKey,
   type CatalogEntry,
 } from '@movenest/shared'
-/** Cards shown in the GAMES carousel (party + arcade). */
+/** Cards shown in the GAMES carousel (party + arcade). Hidden keys stay listed for re-enable order. */
 export const GAMES_CAROUSEL_KEYS: ActivityKey[] = [
   'party:nest-party',
-  'game:touch-targets',
-  'game:duck-jump',
   'game:dumpling-catch',
   'game:jelly-bonk',
   'game:statue-stop',
+  'game:dragon-paddle',
+  'game:rooftop-rush',
+  'game:touch-targets',
+  'game:duck-jump',
   'game:rain-maker',
   'game:pancake-stack',
-  'game:dragon-paddle',
   'game:lantern-keeper',
   'game:chefs-order',
   'game:ufo-weave',
   'game:comet-patrol',
-  'game:rooftop-rush',
 ]
 
-/** Cards shown in the WORKOUTS carousel (exercises, flows, workouts). */
+/** Cards shown in the WORKOUTS carousel (exercises, flows, workouts). Hidden keys stay for re-enable. */
 export const WORKOUTS_CAROUSEL_KEYS: ActivityKey[] = [
   'exercise:squat',
-  'pose:tree',
-  'pose:warrior2',
-  'pose:chair',
-  'exercise:reverse-lunge',
   'exercise:jumping-jack',
   'exercise:high-knees',
   'workout:wake-up-five',
+  'workout:family-circuit',
+  'flow:little-tree',
+  'flow:sunrise-stretch',
+  'flow:moon-breath',
+  'pose:mountain',
+  'pose:tree',
+  'pose:chair',
+  'pose:warrior2',
+  'pose:goddess',
+  'exercise:reverse-lunge',
   'workout:leg-day-lite',
   'workout:cardio-burst',
   'workout:core-builder',
-  'workout:family-circuit',
   'exercise:squat-hold',
   'exercise:knee-tap',
   'exercise:side-leg-raise',
   'exercise:wall-push-up',
   'exercise:standing-plank',
   'exercise:standing-hip-hinge',
-  'flow:sunrise-stretch',
-  'flow:little-tree',
-  'flow:moon-breath',
   'flow:starlight-rest',
   'flow:warrior-path',
   'flow:balance-builders',
   'flow:desk-unwind',
   'flow:floor-flow',
   'flow:hip-opener',
-  'pose:mountain',
   'pose:warrior1',
-  'pose:goddess',
   'pose:standing-side-bend',
   'pose:standing-forward-fold',
   'pose:half-lift',
@@ -170,12 +172,16 @@ export function cardFromKey(key: ActivityKey): HomeCard {
   }
 }
 
-export function gamesCards(): HomeCard[] {
-  return GAMES_CAROUSEL_KEYS.map(cardFromKey)
+function carouselCards(keys: readonly ActivityKey[], showHidden = showHiddenFromSearch()): HomeCard[] {
+  return keys.filter((key) => isActivityVisible(key, showHidden)).map(cardFromKey)
 }
 
-export function workoutsCards(): HomeCard[] {
-  return WORKOUTS_CAROUSEL_KEYS.map(cardFromKey)
+export function gamesCards(showHidden = showHiddenFromSearch()): HomeCard[] {
+  return carouselCards(GAMES_CAROUSEL_KEYS, showHidden)
+}
+
+export function workoutsCards(showHidden = showHiddenFromSearch()): HomeCard[] {
+  return carouselCards(WORKOUTS_CAROUSEL_KEYS, showHidden)
 }
 
 export { choiceFromPlayKey, playKeyFromChoice } from './playRoute'
