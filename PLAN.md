@@ -1,8 +1,10 @@
 # MoveNest plan: days 2–5 (AWS + Bedrock portfolio build)
 
+> **Current `main`:** The AWS day plan below is implemented in code. Feature parity **Phases 1–14** and the **OpenAI PR reviewer** (PR #17) are merged — see [README.md](./README.md) and [docs/ROADMAP-PARITY.md](./docs/ROADMAP-PARITY.md). Monthly cost estimate remains **≈ $3–7**. This file stays as the original architecture decisions log.
+
 **Goal.** Turn the day-1 browser prototype into a small, deployed, well-architected AWS app with a Bedrock AI coach. It should show recruiters and clients real AWS and GenAI engineering, not a hello-world. Budget is about 4.5 working days. There is no external deadline.
 
-**What changes.** Pose inference stays in the browser. Sessions, scores, players, skeleton recordings and coach requests move to a serverless AWS backend: CloudFront + S3 hosting, Cognito, API Gateway HTTP API, Lambda, DynamoDB, S3, and Bedrock. All of it is defined in AWS CDK and deployed from GitHub Actions through OIDC. Product scope stays slim: the squat counter, 1–2 minigames, 3 yoga poses, a family leaderboard with history, an AI coach, and an optional AI "Plan Lab".
+**What changes.** Pose inference stays in the browser. Sessions, scores, players, skeleton recordings and coach requests move to a serverless AWS backend: CloudFront + S3 hosting, Cognito, API Gateway HTTP API, Lambda, DynamoDB, S3, and Bedrock. All of it is defined in AWS CDK and deployed from GitHub Actions through OIDC. *(Original day-plan product scope was slim: squat, 1–2 minigames, 3 yoga poses, leaderboard, coach, Plan Lab. The shipped catalog is the full parity set in ROADMAP-PARITY.)*
 
 Written with the pstack plugin's `/poteto-mode` Multi-phase plan playbook and the `architect` skill, both loaded in this session. The principles applied are listed at the end.
 
