@@ -61,7 +61,7 @@ export function shouldReturnToWebcam(state: RTCPeerConnectionState): boolean {
 }
 
 export interface PairTransport {
-  createPair(): Promise<{ code: string; pairId: string }>
+  createPair(): Promise<{ code: string; pairId: string; origin?: string }>
   putOffer(code: string, sdp: string): Promise<void>
   getOffer(code: string): Promise<string | null>
   putAnswer(code: string, sdp: string): Promise<void>
@@ -70,10 +70,16 @@ export interface PairTransport {
 
 export async function pollSdp(
   read: () => Promise<string | null>,
-  opts: { intervalMs: number; attempts: number; sleep?: (ms: number) => Promise<void> },
+  opts: {
+    intervalMs: number
+    attempts: number
+    sleep?: (ms: number) => Promise<void>
+    shouldStop?: () => boolean
+  },
 ): Promise<string> {
   const sleep = opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
   for (let attempt = 0; attempt < opts.attempts; attempt++) {
+    if (opts.shouldStop?.()) throw new Error('stopped')
     const sdp = await read()
     if (sdp) return sdp
     if (attempt < opts.attempts - 1) await sleep(opts.intervalMs)
@@ -101,32 +107,48 @@ async function readSdp(res: Response): Promise<string | null> {
   return typeof body.sdp === 'string' ? body.sdp : null
 }
 
-/** HTTP polling transport. The phone routes send no Authorization header. */
+function pairPageOrigin(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !/^https?:\/\/[^/\s]+$/.test(value)) return undefined
+  return value
+}
+
+/**
+ * HTTP polling transport. Offer and answer send no Authorization header.
+ * Cloud create requires a bearer token. Local create (`requireAuth: false`)
+ * does not, and may return the LAN origin to put in the QR.
+ */
 export function httpPairTransport(
   baseUrl: string,
   getToken: () => Promise<string | null>,
   fetchImpl: typeof fetch = fetch,
+  opts: { requireAuth?: boolean } = {},
 ): PairTransport {
   const root = baseUrl.replace(/\/$/, '')
+  const requireAuth = opts.requireAuth !== false
   const pairUrl = (code: string, side: 'offer' | 'answer') =>
     `${root}/pair/${encodeURIComponent(code)}/${side}`
 
   return {
     async createPair() {
-      const token = await getToken()
-      if (!token) throw new Error(PHONE_SIGN_IN)
+      const headers: Record<string, string> = { 'content-type': 'application/json' }
+      if (requireAuth) {
+        const token = await getToken()
+        if (!token) throw new Error(PHONE_SIGN_IN)
+        headers.authorization = `Bearer ${token}`
+      }
       const res = await fetchImpl(`${root}/pair`, {
         method: 'POST',
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        headers,
         body: '{}',
       })
       if (res.status === 401) throw new Error(PHONE_SIGN_IN)
       if (!res.ok) throw new Error(PHONE_NAT_BLOCKED)
-      const body = (await res.json()) as { code?: unknown; pairId?: unknown }
+      const body = (await res.json()) as { code?: unknown; pairId?: unknown; origin?: unknown }
       if (typeof body.code !== 'string' || typeof body.pairId !== 'string') {
         throw new Error(PHONE_NAT_BLOCKED)
       }
-      return { code: body.code, pairId: body.pairId }
+      const origin = pairPageOrigin(body.origin)
+      return origin ? { code: body.code, pairId: body.pairId, origin } : { code: body.code, pairId: body.pairId }
     },
     async putOffer(code, sdp) {
       const res = await fetchImpl(pairUrl(code, 'offer'), {

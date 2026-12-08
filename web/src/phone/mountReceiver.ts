@@ -33,6 +33,11 @@ export function mountPhoneReceiver(
     /** Override the 10-minute code lifetime (tests). */
     pairTtlMs?: number
     origin?: string
+    /**
+     * Laptop signaling (no Cognito). Skips the sign-in gate and accepts a
+     * LAN origin from POST /pair. Cloud mode leaves this unset.
+     */
+    local?: boolean
   },
 ): PhoneReceiverHandle {
   assertStunOnly(STUN_ONLY)
@@ -56,7 +61,9 @@ export function mountPhoneReceiver(
   const status = host.querySelector('.phone-status') as HTMLElement
   host.querySelector('.phone-cancel')?.addEventListener('click', () => opts.onClose())
 
-  const transport = opts.transport ?? httpPairTransport(opts.baseUrl, opts.getToken)
+  const transport =
+    opts.transport ??
+    httpPairTransport(opts.baseUrl, opts.getToken, fetch, { requireAuth: !opts.local })
   const ttlMs = opts.pairTtlMs ?? PAIR_TTL_MS
   const origin = opts.origin ?? (typeof location !== 'undefined' ? location.origin : '')
   void startPairing()
@@ -68,8 +75,8 @@ export function mountPhoneReceiver(
     }
   }
 
-  async function showCode(code: string): Promise<string> {
-    const page = opts.pageUrl ?? phonePairUrl(origin, code)
+  async function showCode(code: string, pageOrigin?: string): Promise<string> {
+    const page = opts.pageUrl ?? phonePairUrl(pageOrigin || origin, code)
     codeEl.textContent = code
     linkEl.textContent = `On the phone, open ${page}`
     await paintPhoneQr(qrEl, page)
@@ -80,20 +87,22 @@ export function mountPhoneReceiver(
     clearRefresh()
     const gen = ++pollGeneration
     try {
-      const token = await opts.getToken()
-      if (!token) {
-        clearPhoneQr(qrEl)
-        codeEl.textContent = ''
-        linkEl.textContent = ''
-        status.textContent = PHONE_SIGN_IN
-        return
+      if (!opts.local) {
+        const token = await opts.getToken()
+        if (!token) {
+          clearPhoneQr(qrEl)
+          codeEl.textContent = ''
+          linkEl.textContent = ''
+          status.textContent = PHONE_SIGN_IN
+          return
+        }
       }
       if (typeof RTCPeerConnection === 'undefined' && !opts.transport) {
         throw new Error(PHONE_NAT_BLOCKED)
       }
       const created = await transport.createPair()
       if (stopped || gen !== pollGeneration) return
-      await showCode(created.code)
+      await showCode(created.code, created.origin)
       status.textContent = 'Waiting for the phone to send its camera…'
       const expiresIn = Math.max(0, ttlMs)
       refreshTimer = setTimeout(() => {
@@ -105,6 +114,7 @@ export function mountPhoneReceiver(
       const offer = await pollSdp(() => transport.getOffer(created.code), {
         intervalMs: 750,
         attempts: Math.max(4, Math.ceil(ttlMs / 750)),
+        shouldStop: () => stopped || gen !== pollGeneration,
       })
       if (stopped || gen !== pollGeneration) return
       clearRefresh()

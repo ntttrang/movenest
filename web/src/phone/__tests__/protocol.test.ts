@@ -90,6 +90,34 @@ describe('phone cam signaling', () => {
     expect(calls[1]?.auth).toBeNull()
     expect(calls[1]?.method).toBe('POST')
   })
+
+  it('mints a local code with no token and keeps a LAN origin', async () => {
+    const getToken = vi.fn(async () => null)
+    const fetchImpl = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({ code: '654321', pairId: 'local-1', origin: 'https://192.168.1.9:5173' }),
+        { status: 201 },
+      )
+    }) as typeof fetch
+    const transport = httpPairTransport('', getToken, fetchImpl, { requireAuth: false })
+    await expect(transport.createPair()).resolves.toEqual({
+      code: '654321',
+      pairId: 'local-1',
+      origin: 'https://192.168.1.9:5173',
+    })
+    expect(getToken).not.toHaveBeenCalled()
+  })
+
+  it('stops polling when the dialog closes', async () => {
+    await expect(
+      pollSdp(async () => null, {
+        intervalMs: 1,
+        attempts: 5,
+        sleep: async () => undefined,
+        shouldStop: () => true,
+      }),
+    ).rejects.toThrow(/stopped/)
+  })
 })
 
 describe('phone cam screens', () => {
@@ -148,6 +176,34 @@ describe('phone cam screens', () => {
     await vi.waitFor(() => {
       expect(host.querySelector('.phone-status')?.textContent).toBe(PHONE_SIGN_IN)
     })
+    handle.destroy()
+  })
+
+  it('shows a LAN QR in local mode without signing in', async () => {
+    const host = document.createElement('div')
+    const handle = mountPhoneReceiver(host, {
+      baseUrl: '',
+      local: true,
+      pairTtlMs: 60_000,
+      getToken: async () => null,
+      onStream: () => undefined,
+      onClose: () => undefined,
+      onLost: () => undefined,
+      transport: {
+        createPair: async () => ({ code: '222222', pairId: 'local-2', origin: 'https://192.168.1.20:5173' }),
+        putOffer: async () => undefined,
+        getOffer: async () => null,
+        putAnswer: async () => undefined,
+        getAnswer: async () => null,
+      },
+    })
+    await vi.waitFor(() => {
+      expect(host.querySelector('svg')?.getAttribute('data-phone-url')).toBe(
+        'https://192.168.1.20:5173/?code=222222#/phone',
+      )
+    })
+    expect(host.querySelector('.phone-code')?.textContent).toBe('222222')
+    expect(host.textContent).not.toContain(PHONE_SIGN_IN)
     handle.destroy()
   })
 })

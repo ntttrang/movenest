@@ -41,6 +41,7 @@ import {
   type SessionStore,
 } from './storage'
 import { createAuthClient, type AuthClient, type AuthSession } from './auth/cognito'
+import { phoneSignalBaseUrl, phoneSignalMode } from './phone/signalMode'
 import {
   getActivity,
   loadActivity,
@@ -73,10 +74,6 @@ import {
   type LeaderboardActivityValue,
 } from './ui/render'
 import { renderHistory, renderLeaderboard } from './ui/history'
-import {
-  createPlayer,
-  ensureDefaultPlayers,
-} from './api/playersClient'
 import { audioBus } from './engine/audio'
 import {
   createCountdown,
@@ -246,6 +243,7 @@ function wireFamilyPlayerControls(): void {
         const name = (document.getElementById('player-name') as HTMLInputElement).value.trim()
         if (!name || !authSession) return
         try {
+          const { createPlayer } = await import('./api/playersClient')
           const player = await createPlayer(config.apiBaseUrl, freshIdToken, name)
           familyPlayers = [...familyPlayers, player]
           activePlayerId = player.id
@@ -904,7 +902,7 @@ async function openPhoneSender(): Promise<void> {
     ? location.hash.slice(location.hash.indexOf('?') + 1)
     : ''
   const handle = mountPhoneSender(appFrame.homeRoot, {
-    baseUrl: config.apiBaseUrl,
+    baseUrl: phoneSignalBaseUrl(config),
     initialCode: params.get('code') ?? new URLSearchParams(hashQuery).get('code') ?? '',
   })
   homeMount = handle
@@ -920,8 +918,10 @@ async function openPhoneReceiver(): Promise<void> {
     host.remove()
   }
   const fixtureQr = parseFixturePhoneQr(location.search)
+  const localSignal = phoneSignalMode(config) === 'local'
   const receiverOpts = {
-    baseUrl: config.apiBaseUrl,
+    baseUrl: phoneSignalBaseUrl(config),
+    local: localSignal,
     getToken: freshIdToken,
     onStream: (stream: MediaStream) => {
       void bindStream(stream, () => {
@@ -938,6 +938,7 @@ async function openPhoneReceiver(): Promise<void> {
     const { memoryPairTransport } = await import('./phone/fixtureTransport')
     handle = mountPhoneReceiver(host, {
       ...receiverOpts,
+      local: false,
       getToken: async () => 'fixture-token',
       transport: memoryPairTransport(),
     })
@@ -1083,6 +1084,7 @@ function applyAuthSession(session: AuthSession | null): void {
 async function loadFamilyPlayers(): Promise<void> {
   if (!authSession || !isCloudConfigured(config)) return
   try {
+    const { ensureDefaultPlayers } = await import('./api/playersClient')
     familyPlayers = await ensureDefaultPlayers(config.apiBaseUrl, freshIdToken, 2)
     if (!activePlayerId || !familyPlayers.some((p) => p.id === activePlayerId)) {
       activePlayerId = familyPlayers[0]?.id ?? null

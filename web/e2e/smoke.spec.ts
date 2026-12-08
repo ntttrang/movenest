@@ -240,7 +240,7 @@ test.describe('MoveNest smoke', () => {
     await shot(page, 'phase10-rain-summary.png')
   })
 
-  test('phone camera page takes a code and the laptop button asks you to sign in', async ({ page }) => {
+  test('phone camera page takes a code and local pairing shows a LAN QR', async ({ page }) => {
     await page.goto('/?code=123456#/phone')
     await expect(page.getByRole('heading', { name: 'Phone camera' })).toBeVisible({ timeout: 15_000 })
     await expect(page.getByLabel('Code')).toHaveValue('123456')
@@ -251,8 +251,13 @@ test.describe('MoveNest smoke', () => {
     const phone = page.getByRole('button', { name: 'Use phone camera' })
     await expect(phone).toBeVisible({ timeout: 15_000 })
     await phone.click()
-    await expect(page.getByRole('dialog', { name: 'Use phone camera' })).toContainText(/Sign in/)
-    await shot(page, 'phase13-phone-signin.png')
+    const dialog = page.getByRole('dialog', { name: 'Use phone camera' })
+    const qr = dialog.getByRole('img', { name: 'Pairing QR code' })
+    await expect(qr).toBeVisible({ timeout: 15_000 })
+    const url = await qr.getAttribute('data-phone-url')
+    expect(url).toMatch(/^http:\/\/(?!127\.0\.0\.1|localhost)\d+\.\d+\.\d+\.\d+:\d+\/\?code=\d{6}#\/phone$/)
+    await expect(dialog).not.toContainText(/Sign in/)
+    await shot(page, 'phase13-phone-local-qr.png')
   })
 
   test('laptop Use phone camera shows a scannable QR for the pairing URL', async ({ page }) => {

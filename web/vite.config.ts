@@ -1,9 +1,23 @@
 import { defineConfig } from 'vite'
+import { ensureLocalCert } from './phone-signal/cert.mjs'
+import { phoneSignalPlugin } from './phone-signal/plugin.mjs'
+
+// PHONE_CAM=1 serves HTTPS on all interfaces so a phone can open the camera.
+const phoneCam = process.env.PHONE_CAM === '1'
+const https = phoneCam ? ensureLocalCert() : undefined
+const phoneHost = https ? { https, allowedHosts: true as const } : {}
 
 export default defineConfig({
+  plugins: [phoneSignalPlugin()],
   server: {
     host: true,
     port: 5173,
+    ...phoneHost,
+  },
+  preview: {
+    host: true,
+    port: 4173,
+    ...phoneHost,
   },
   build: {
     // Emit dist/.vite/manifest.json for scripts/bundle-budget.mjs
@@ -37,6 +51,6 @@ export default defineConfig({
   },
   test: {
     environment: 'happy-dom',
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'phone-signal/**/*.test.mjs'],
   },
 })

@@ -10,6 +10,8 @@
   ],
   "scripts": {
     "dev": "npm run dev -w @movenest/web -- --host 127.0.0.1 --port 5173",
+    "dev:phone": "PHONE_CAM=1 npm run dev -w @movenest/web -- --host --port 5173",
+    "preview:phone": "PHONE_CAM=1 npm run preview -w @movenest/web -- --host --port 4173",
     "build": "npm run build -w @movenest/shared && npm run build -w @movenest/web && npm run build -w @movenest/backend",
     "test": "node scripts/check-lockfile-platforms.mjs && npm run test -w @movenest/shared && npm run test -w @movenest/web && npm run test -w @movenest/backend && npm run test:openai-review && npm run test:openai-review-eval",
     "check:lockfile": "node scripts/check-lockfile-platforms.mjs",
