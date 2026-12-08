@@ -4,7 +4,6 @@ import {
   activityKey,
   asPlayerId,
   asSessionId,
-  POSE_CONNECTIONS,
   perSlotRecordings,
   shouldUploadRecording,
   ulid,
@@ -24,10 +23,10 @@ import {
   parseFixtureBlockMs,
   parseFixtureCameraParam,
   parseFixturePhoneQr,
+  parseSlowDetectMs,
   parseTimeScale,
 } from './camera/fixtureQuery'
 import type { FixtureCamera } from './camera/fixture'
-import { drawSkeletons } from './pose/drawSkeleton'
 import type { PoseTracker } from './pose/landmarker'
 import {
   ApiRecordingStore,
@@ -79,17 +78,12 @@ import {
   ensureDefaultPlayers,
 } from './api/playersClient'
 import { audioBus } from './engine/audio'
-import { mirrorLandmarksToScreen } from './engine/body'
 import {
-  countdownLabel,
   createCountdown,
   idleCountdown,
-  tickCountdown,
   type CountdownState,
 } from './engine/countdown'
-import { drawCountdownOverlay, drawFramingBanner } from './engine/draw'
 import { createIdentityTracker } from './engine/identity'
-import { checkFraming } from './engine/landmarks'
 import { PerfMonitor } from './engine/perf'
 import type { CatalogApi } from './play/catalogSession'
 import type { PartyController } from './play/bootParty'
@@ -142,6 +136,14 @@ let lastTs = 0
 let fps = 0
 let fpsFrames = 0
 let fpsWindowStart = 0
+/** When true, round results are not persisted (Watch a demo / pointer play). */
+let demoMode = false
+let detectBusy = false
+let lastSlottedPoses: Array<Array<{ x: number; y: number; visibility?: number }> | null> = []
+let lastScreenPoses: Array<Array<{ x: number; y: number; visibility?: number }>> = []
+let lastConnections: ReadonlyArray<{ start: number; end: number }> = []
+let pointerTarget = { x: 0.5, y: 0.62 }
+const slowDetectMs = parseSlowDetectMs(location.search)
 
 let activityChoice: ActivityChoice = { id: 'squat' }
 let activity: ActivityModule<unknown> = getActivity(activityChoice)
@@ -517,6 +519,10 @@ function launchCatalog(): void {
   void import('./play/catalogSession').then(async (mod) => {
     if (gen !== catalogGen) return
     const blockMs = parseFixtureBlockMs()
+    if (key === 'game:dumpling-catch') {
+      const preview = await import('./play/dumplingPreview')
+      await preview.ensureDumplingAudio()
+    }
     catalogApi = await mod.attachCatalog({
       key,
       slots,
@@ -524,9 +530,12 @@ function launchCatalog(): void {
       ...(blockMs != null ? { blockMs } : {}),
       onEvent: (event) => {
         if (event.type === 'cue' && event.speak) audioBus.speak(event.cue)
-        if (event.type === 'sfx' && event.sound === 'pop') audioBus.play('pop')
-        if (event.type === 'sfx' && event.sound === 'hit') audioBus.play('hit')
-        if (event.type === 'sfx' && event.sound === 'hold') audioBus.play('hold')
+        if (event.type === 'sfx') {
+          audioBus.play(event.sound, { rate: event.rate })
+        }
+        if (event.type === 'fx' && event.kind === 'spawn' && key === 'game:dumpling-catch') {
+          void import('./play/dumplingPreview').then((p) => audioBus.music(p.DUMPLING_MUSIC))
+        }
       },
     })
     catalogHold = false
@@ -540,55 +549,60 @@ async function finishCatalog(): Promise<void> {
   const startedAt = sessionStartedAt ?? new Date().toISOString()
   sessionStartedAt = null
   const endedAt = new Date().toISOString()
-  for (let i = 0; i < outcome.perSlot.length; i++) {
-    const score = outcome.perSlot[i]?.score
-    if (!score) continue
-    const sequenceId = activityChoice.key.startsWith('workout:') ? activityChoice.key : undefined
-    await store.save({
-      id: asSessionId(ulid()),
-      playerId: playerIdForIndex(i),
-      activity: activityFromKey(activityChoice.key),
-      score,
-      startedAt,
-      endedAt,
-      v: 2,
-      catalogVersion: 1,
-      metrics: outcome.perSlot[i]?.metrics,
-      context: sequenceId
-        ? { mode: 'solo', sequenceId }
-        : activityChoice.key === 'game:rooftop-rush'
-          ? { mode: outcome.perSlot.filter((slot) => slot?.score).length > 1 ? 'versus' : 'vs-ai' }
-          : undefined,
-    })
-    for (const block of outcome.perSlot[i]?.blocks ?? []) {
+  const skipSave = demoMode
+  if (!skipSave) {
+    for (let i = 0; i < outcome.perSlot.length; i++) {
+      const score = outcome.perSlot[i]?.score
+      if (!score) continue
+      const sequenceId = activityChoice.key.startsWith('workout:') ? activityChoice.key : undefined
       await store.save({
         id: asSessionId(ulid()),
         playerId: playerIdForIndex(i),
-        activity: activityFromKey(block.key),
-        score: block.score,
+        activity: activityFromKey(activityChoice.key),
+        score,
         startedAt,
         endedAt,
         v: 2,
-        catalogVersion: 1,
-        metrics: block.metrics,
-        context: { mode: 'solo', sequenceId: activityChoice.key },
+        catalogVersion: activityChoice.key === 'game:dumpling-catch' ? 2 : 1,
+        metrics: outcome.perSlot[i]?.metrics,
+        context: sequenceId
+          ? { mode: 'solo', sequenceId }
+          : activityChoice.key === 'game:rooftop-rush'
+            ? { mode: outcome.perSlot.filter((slot) => slot?.score).length > 1 ? 'versus' : 'vs-ai' }
+            : undefined,
       })
+      for (const block of outcome.perSlot[i]?.blocks ?? []) {
+        await store.save({
+          id: asSessionId(ulid()),
+          playerId: playerIdForIndex(i),
+          activity: activityFromKey(block.key),
+          score: block.score,
+          startedAt,
+          endedAt,
+          v: 2,
+          catalogVersion: 1,
+          metrics: block.metrics,
+          context: { mode: 'solo', sequenceId: activityChoice.key },
+        })
+      }
     }
   }
   stopLoop()
+  audioBus.stopMusic()
   if (appRoot) {
     showRoundSummary(
       appRoot,
       (catalogApi?.hud() ?? []).map((h) => ({
         label: h.label,
         primary: h.primary,
-        detail: h.detail,
+        detail: skipSave ? `${h.detail ?? ''} · practice (not saved)` : h.detail,
         color: h.color,
       })),
+      skipSave ? 'Preview complete' : 'Round complete',
     )
   }
   audioBus.play('fanfare')
-  await refreshLists()
+  if (!skipSave) await refreshLists()
 }
 
 function beginCountdownThenActivity(): void {
@@ -623,7 +637,7 @@ async function startActivity(nowMs = performance.now()): Promise<void> {
 }
 
 async function persistSessionSnapshot(opts?: { keepalive?: boolean }): Promise<void> {
-  if (!sessionStartedAt) return
+  if (!sessionStartedAt || demoMode) return
   // Capture round data synchronously so an in-flight older save cannot drop this one.
   const gen = ++saveGen
   const startedAt = sessionStartedAt
@@ -729,212 +743,100 @@ function scaledNow(wallNow: number): number {
   return fixtureOriginMs + (wallNow - fixtureOriginMs) * timeScale
 }
 
+let poseHandlers: {
+  runDetect: (wallTs: number, video: HTMLVideoElement) => number
+  onFrame: (now: number) => void
+} | null = null
+
+function poseHost() {
+  return {
+    get: () => ({
+      fixtureCamera,
+      fixtureOriginMs,
+      fixtureRoundStartMs,
+      tracker,
+      identity,
+      partyHold,
+      partyCtrl,
+      catalogHold,
+      catalogApi,
+      sessionPlayerCount,
+      countdown,
+      pendingStartAfterCountdown,
+      readySession,
+      readyPending,
+      recordingBuffer,
+      activity,
+      activityState,
+      demoMode,
+      lastScreenPoses,
+      lastConnections,
+      lastSlottedPoses,
+      stopDemo,
+      lastVideoTime,
+      lastTs,
+      detectBusy,
+      fpsFrames,
+      fpsWindowStart,
+      fps,
+      sessionBaseline,
+      rafId,
+    }),
+    set: (patch: Record<string, unknown>) => {
+      if ('fixtureOriginMs' in patch) fixtureOriginMs = patch.fixtureOriginMs as number | null
+      if ('fixtureRoundStartMs' in patch) fixtureRoundStartMs = patch.fixtureRoundStartMs as number | null
+      if ('activePlayerCount' in patch) activePlayerCount = patch.activePlayerCount as number
+      if ('lastScreenPoses' in patch) lastScreenPoses = patch.lastScreenPoses as typeof lastScreenPoses
+      if ('lastConnections' in patch) lastConnections = patch.lastConnections as typeof lastConnections
+      if ('lastSlottedPoses' in patch) lastSlottedPoses = patch.lastSlottedPoses as typeof lastSlottedPoses
+      if ('sessionPlayerCount' in patch) sessionPlayerCount = patch.sessionPlayerCount as number
+      if ('countdown' in patch) countdown = patch.countdown as typeof countdown
+      if ('pendingStartAfterCountdown' in patch)
+        pendingStartAfterCountdown = patch.pendingStartAfterCountdown as boolean
+      if ('activityState' in patch) activityState = patch.activityState
+      if ('readySession' in patch) readySession = patch.readySession as typeof readySession
+      if ('sessionBaseline' in patch) sessionBaseline = patch.sessionBaseline as typeof sessionBaseline
+      if ('lastVideoTime' in patch) lastVideoTime = patch.lastVideoTime as number
+      if ('lastTs' in patch) lastTs = patch.lastTs as number
+      if ('detectBusy' in patch) detectBusy = patch.detectBusy as boolean
+      if ('fpsFrames' in patch) fpsFrames = patch.fpsFrames as number
+      if ('fpsWindowStart' in patch) fpsWindowStart = patch.fpsWindowStart as number
+      if ('fps' in patch) fps = patch.fps as number
+      if ('rafId' in patch) rafId = patch.rafId as number
+    },
+    $,
+    scaledNow,
+    speakCueFromHud,
+    beginCountdownThenActivity,
+    startActivity,
+    persistSessionSnapshot,
+    openRoundSummary,
+    updateStatus,
+    stopLoop,
+    finishCatalog,
+    syncHud,
+    resizeOverlay,
+    audioBus,
+    perf,
+    debugPerf,
+    timeScale,
+    slowDetectMs,
+  }
+}
+
+async function ensurePoseHandlers(): Promise<NonNullable<typeof poseHandlers>> {
+  if (poseHandlers) return poseHandlers
+  const mod = await import('./play/poseHandlers')
+  poseHandlers = mod.createPoseHandlers(poseHost())
+  return poseHandlers
+}
+
 function onFrame(now: number): void {
-  rafId = requestAnimationFrame(onFrame)
-  const video = $('video') as HTMLVideoElement
-  const canvas = $('overlay') as HTMLCanvasElement
-  const ctx = canvas.getContext('2d')
-  if (!ctx || video.readyState < 2) return
-  if (!fixtureCamera && !tracker) return
-
-  // Fixture streams may not advance currentTime; gate on rAF instead.
-  if (!fixtureCamera) {
-    if (video.currentTime === lastVideoTime) return
-    lastVideoTime = video.currentTime
-  } else if (now - lastTs < 8) {
-    // ~120 Hz cap is plenty; still allow timeScale catch-up via scaledNow
-  }
-
-  resizeOverlay()
-
-  const wallTs = Math.max(now, lastTs + 1)
-  lastTs = wallTs
-  const timestampMs = scaledNow(wallTs)
-
-  const detectStart = performance.now()
-  let screenPoses: Array<Array<{ x: number; y: number; visibility?: number }>>
-  let connections: ReadonlyArray<{ start: number; end: number }> = POSE_CONNECTIONS
-
-  if (fixtureCamera) {
-    if (fixtureOriginMs == null) fixtureOriginMs = wallTs
-    const fixtureT = (wallTs - (fixtureRoundStartMs ?? fixtureOriginMs)) * timeScale
-    // Fixture landmarks are already in screen-ish normalized space (front view).
-    screenPoses = fixtureCamera.posesAt(fixtureT)
-    connections = fixtureCamera.connections
-  } else {
-    const result = tracker!.detect(video, timestampMs)
-    screenPoses = (result.landmarks ?? []).map((pose) =>
-      mirrorLandmarksToScreen(pose),
-    )
-    connections = tracker!.connections
-  }
-  const detectMs = performance.now() - detectStart
-
-  if (!identity.locked && screenPoses.length > 0) {
-    identity.lock(screenPoses)
-  }
-  const slotted = identity.assign(screenPoses)
-  // Slot-indexed poses for activities (undefined = empty slot this frame).
-  const poseList = slotted.map((p) => p as (typeof screenPoses)[number] | undefined)
-  activePlayerCount = screenPoses.length
-  if (partyHold || partyCtrl || catalogHold || catalogApi) {
-    drawSkeletons(
-      ctx,
-      canvas.width,
-      canvas.height,
-      screenPoses as Parameters<typeof drawSkeletons>[3],
-      [...connections],
-    )
-    const slottedPoses = poseList.map((pose) => pose ?? null)
-    if (partyCtrl) {
-      partyCtrl.onFrame(slottedPoses, timestampMs, { ctx, w: canvas.width, h: canvas.height })
-      renderActivityHud($('player-cards'), partyCtrl.hud())
-    } else if (catalogApi) {
-      const done = catalogApi.tick(slottedPoses, timestampMs, {
-        ctx,
-        w: canvas.width,
-        h: canvas.height,
-      })
-      renderActivityHud($('player-cards'), [...catalogApi.hud()])
-      if (done) void finishCatalog()
-    }
-    fpsFrames += 1
-    if (!fpsWindowStart) fpsWindowStart = now
-    if (now - fpsWindowStart >= 1000) {
-      fps = fpsFrames
-      fpsFrames = 0
-      fpsWindowStart = now
-      $('fps').textContent = `FPS ${fps}`
-    }
+  if (!poseHandlers) {
+    rafId = requestAnimationFrame(onFrame)
     return
   }
-  if (identity.slotCount > sessionPlayerCount) {
-    sessionPlayerCount = identity.slotCount
-  }
-
-  // Ready Check gate (before countdown): framing → calibrate → raise hand.
-  if (readySession || readyPending) {
-    drawSkeletons(
-      ctx,
-      canvas.width,
-      canvas.height,
-      screenPoses as Parameters<typeof drawSkeletons>[3],
-      [...connections],
-    )
-    if (readySession) {
-      const done = readySession.onFrame({
-        ctx,
-        width: canvas.width,
-        height: canvas.height,
-        video,
-        // Wall-clock only — fixture timeScale must not invent a "future" baseline.
-        nowMs: performance.now(),
-        poses: poseList as import('./logic/angles').LandmarkLike[][],
-        isFixture: !!fixtureCamera,
-      })
-      if (done) {
-        sessionBaseline = readySession.getState()?.baseline ?? sessionBaseline
-        readySession.destroy()
-        readySession = null
-        beginCountdownThenActivity()
-      }
-    }
-    syncHud()
-    return
-  }
-
-  // Countdown gate: freeze activity until Go!
-  if (countdown.phase === 'running') {
-    const prev = countdown.value
-    // Advance countdown with scaled time so ?timeScale= speeds Ready→Go.
-    countdown = tickCountdown(countdown, timestampMs)
-    if (countdown.value !== prev && countdown.phase === 'running' && countdown.value > 0) {
-      audioBus.play('countdown')
-      audioBus.speak(String(countdown.value))
-    }
-    drawSkeletons(
-      ctx,
-      canvas.width,
-      canvas.height,
-      screenPoses as Parameters<typeof drawSkeletons>[3],
-      [...connections],
-    )
-    if (countdown.phase === 'running') {
-      const label = countdownLabel(countdown)
-      if (label) drawCountdownOverlay(ctx, canvas.width, canvas.height, label)
-      syncHud()
-      return
-    }
-    // phase flipped to done inside tickCountdown
-    if (pendingStartAfterCountdown) {
-      pendingStartAfterCountdown = false
-      countdown = idleCountdown()
-      if (fixtureCamera) fixtureRoundStartMs = wallTs
-      // Re-lock slots at the moment play starts.
-      if (screenPoses.length > 0) identity.lock(screenPoses)
-      void startActivity(timestampMs).then(() => {
-        audioBus.play('fanfare')
-        audioBus.speak('Go')
-      })
-    }
-  }
-
-  recordingBuffer.push(
-    timestampMs,
-    poseList.map((pose) =>
-      (pose ?? []).map((lm) => ({
-        x: lm.x,
-        y: lm.y,
-        visibility: lm.visibility,
-      })),
-    ),
-  )
-
-  drawSkeletons(
-    ctx,
-    canvas.width,
-    canvas.height,
-    screenPoses as Parameters<typeof drawSkeletons>[3],
-    [...connections],
-  )
-  const stepStart = performance.now()
-  activityState = activity.step(
-    activityState,
-    poseList as import('./logic/angles').LandmarkLike[][],
-    timestampMs,
-  )
-  const stepMs = performance.now() - stepStart
-  const drawStart = performance.now()
-  activity.draw?.(ctx, activityState, canvas.width, canvas.height)
-  const drawMs = performance.now() - drawStart
-  if (debugPerf) perf.push({ detectMs, stepMs, drawMs })
-
-  const framing = checkFraming(poseList[0])
-  if (framing.message && !framing.ok) {
-    drawFramingBanner(ctx, canvas.width, canvas.height, framing.message)
-  }
-
-  speakCueFromHud()
-
-  fpsFrames += 1
-  if (!fpsWindowStart) fpsWindowStart = now
-  if (now - fpsWindowStart >= 1000) {
-    fps = fpsFrames
-    fpsFrames = 0
-    fpsWindowStart = now
-    $('fps').textContent = `FPS ${fps}`
-  }
-
-  syncHud()
-
-  if (activity.isComplete?.(activityState)) {
-    void (async () => {
-      stopLoop()
-      await persistSessionSnapshot()
-      openRoundSummary()
-      updateStatus('ready', 'Round complete — saved. Play again or pick another activity.')
-    })()
-  }
+  poseHandlers.onFrame(now)
 }
 
 async function bindStream(
@@ -957,6 +859,7 @@ async function bindStream(
   await video.play()
 
   await ensureTracker()
+  await ensurePoseHandlers()
   await audioBus.resume()
   lastVideoTime = -1
   lastTs = 0
@@ -1044,9 +947,40 @@ async function startCamera(): Promise<void> {
   }
 }
 
+function setDemoBanner(on: boolean, text?: string): void {
+  const el = $maybe('demo-banner')
+  if (!el) return
+  el.hidden = !on
+  if (text) el.textContent = text
+}
+
+function isDumplingRoute(): boolean {
+  return activityChoice.id === 'catalog' && activityChoice.key === 'game:dumpling-catch'
+}
+
 async function startDemo(): Promise<void> {
   setBusy(true)
+  if (isDumplingRoute()) {
+    updateStatus('requesting', 'Loading demo…')
+    demoMode = true
+    setDemoBanner(true, 'Preview: Kip is playing. Press Start camera to play yourself.')
+    try {
+      const { createCatchBotFixture } = await import('./play/dumplingPreview')
+      const fixture = await createCatchBotFixture(7)
+      await bindStream(fixture.stream, fixture.stop, { fixture })
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Demo failed'
+      updateStatus('error', message)
+      demoMode = false
+      setDemoBanner(false)
+    } finally {
+      setBusy(false)
+    }
+    return
+  }
   updateStatus('requesting', 'Loading demo pose…')
+  demoMode = false
+  setDemoBanner(false)
   try {
     const demo = await createImageDemoStream(DEMO_IMAGE)
     await bindStream(demo.stream, demo.stop)
@@ -1058,10 +992,59 @@ async function startDemo(): Promise<void> {
   }
 }
 
+async function startPointerPlay(): Promise<void> {
+  if (!isDumplingRoute()) return
+  setBusy(true)
+  demoMode = true
+  setDemoBanner(true, 'Practice: move with mouse or arrow keys. Scores are not saved.')
+  updateStatus('requesting', 'Starting pointer play…')
+  try {
+    const { createPointerFixture } = await import('./play/dumplingPreview')
+    const onKey = (e: KeyboardEvent) => {
+      const step = 0.02
+      if (e.key === 'ArrowLeft') pointerTarget.x = Math.max(0.15, pointerTarget.x - step)
+      if (e.key === 'ArrowRight') pointerTarget.x = Math.min(0.85, pointerTarget.x + step)
+      if (e.key === 'ArrowUp') pointerTarget.y = Math.max(0.35, pointerTarget.y - step)
+      if (e.key === 'ArrowDown') pointerTarget.y = Math.min(0.85, pointerTarget.y + step)
+    }
+    window.addEventListener('keydown', onKey)
+    const stage = $('stage')
+    const onMove = (e: PointerEvent) => {
+      const r = stage.getBoundingClientRect()
+      pointerTarget.x = Math.min(0.9, Math.max(0.1, (e.clientX - r.left) / r.width))
+      pointerTarget.y = Math.min(0.9, Math.max(0.35, (e.clientY - r.top) / r.height))
+    }
+    stage.addEventListener('pointermove', onMove)
+    const fixture = await createPointerFixture(() => pointerTarget)
+    const prevStop = fixture.stop
+    fixture.stop = () => {
+      window.removeEventListener('keydown', onKey)
+      stage.removeEventListener('pointermove', onMove)
+      prevStop()
+    }
+    await bindStream(fixture.stream, fixture.stop, { fixture })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Pointer play failed'
+    updateStatus('error', message)
+    demoMode = false
+    setDemoBanner(false)
+  } finally {
+    setBusy(false)
+  }
+}
+
 async function startFixture(name: string): Promise<void> {
   setBusy(true)
   updateStatus('requesting', `Loading fixture “${name}”…`)
   try {
+    if (name === 'catch-bot') {
+      demoMode = true
+      setDemoBanner(true, 'Preview: Kip is playing. Press Start camera to play yourself.')
+      const { createCatchBotFixture } = await import('./play/dumplingPreview')
+      const fixture = await createCatchBotFixture(7)
+      await bindStream(fixture.stream, fixture.stop, { fixture })
+      return
+    }
     const { createFixtureCamera } = await import('./camera/fixture')
     const fixture = createFixtureCamera(name)
     await bindStream(fixture.stream, fixture.stop, { fixture })
@@ -1442,8 +1425,6 @@ async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
   const { mountReplayModal } = await import('./ui/replay')
   replayModal = mountReplayModal(root)
 
-  const authPanel = document.getElementById('auth-panel')
-  if (authPanel) authPanel.hidden = false
   wireAuthPanel()
   wireShellActions()
   syncMuteButton()
@@ -1559,13 +1540,40 @@ async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
     if (!fixtureName) void import('./pose/landmarker')
   }, 1500)
 
-  $('btn-start').addEventListener('click', () => void startCamera())
+  $('btn-start').addEventListener('click', () => {
+    demoMode = false
+    setDemoBanner(false)
+    void startCamera()
+  })
   $('btn-phone').addEventListener('click', () => void openPhoneReceiver())
   $('btn-demo').addEventListener('click', () => void startDemo())
+  $maybe('btn-pointer')?.addEventListener('click', () => void startPointerPlay())
   $('btn-reset').addEventListener('click', () => void resetActivity(true))
 
+  const syncDemoButtons = () => {
+    const demoBtn = $('btn-demo') as HTMLButtonElement
+    const pointerBtn = $maybe('btn-pointer') as HTMLButtonElement | null
+    if (isDumplingRoute()) {
+      demoBtn.textContent = 'Watch a demo'
+      demoBtn.classList.add('compact')
+      if (pointerBtn) pointerBtn.hidden = false
+    } else {
+      demoBtn.textContent = 'Try demo pose'
+      if (pointerBtn) pointerBtn.hidden = true
+    }
+  }
+  syncDemoButtons()
+
   if (choice.id === 'catalog') {
-    activitySelect.value = 'squat'
+    const opt = document.createElement('option')
+    opt.value = choice.key
+    opt.textContent = choice.key.replace(/^game:/, '').replace(/-/g, ' ')
+    activitySelect.append(opt)
+    activitySelect.value = choice.key
+    void loadCatalog().then((map) => {
+      const title = map[choice.key]?.title
+      if (title) opt.textContent = title
+    })
     paintHint(choice)
   } else {
     const value = choice.id === 'yoga' ? `yoga:${choice.pose}` : choice.id

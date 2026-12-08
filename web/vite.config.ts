@@ -26,6 +26,7 @@ export default defineConfig({
           }
           if (id.includes('/pose/landmarker')) return 'vision'
           if (id.includes('/activities/party/kit/')) return 'minigame-kit'
+          if (id.includes('/activities/games/dumpling/')) return 'dumpling-art'
           if (id.includes('/activities/gym/')) return 'gym'
           if (id.includes('/activities/yoga/')) return 'yoga'
           if (id.includes('/activities/rooftop/')) return 'rooftop'

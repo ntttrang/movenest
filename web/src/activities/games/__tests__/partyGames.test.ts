@@ -107,8 +107,30 @@ describe('dumpling catch', () => {
     )
     const result = dumplingCatch.result(state, 0)
     const schedule = dumplingSchedule(state)
-    expect(schedule.filter((d) => d.kind === 'good')).toHaveLength(6)
+    expect(schedule.filter((d) => d.kind === 'good' || d.kind === 'gold')).toHaveLength(6)
     expect(result?.score).toMatchObject({ kind: 'points', hits: 6, misses: 0 })
+  })
+
+  it('awards +30 for a golden dumpling', () => {
+    const { state, events } = drive(
+      dumplingCatch,
+      99,
+      [KIP],
+      { badRatio: 0, count: 4, goldRatio: 1, durationMs: 30_000 },
+      (_t, current) => {
+        const schedule = dumplingSchedule(current as ReturnType<typeof dumplingCatch.init>)
+        const active = schedule.find((drop) => _t >= drop.tMs && _t < drop.tMs + 4000)
+        const x = active ? laneX(0, active.localX) : 0.25
+        return [handsAt(x)]
+      },
+    )
+    expect(dumplingSchedule(state).every((d) => d.kind === 'gold')).toBe(true)
+    expect(dumplingCatch.result(state, 0)?.score).toMatchObject({
+      kind: 'points',
+      points: 120,
+      hits: 4,
+    })
+    expect(events.some((e) => e.type === 'point')).toBe(true)
   })
 
   it.each([1, 2, 3, 9, 42])('schedule seed %s is stable and mirrored', (seed) => {

@@ -48,6 +48,8 @@ export interface FrameInput {
   dtMs: number
   aspect: number
   bodies: readonly (BodyFrame | null)[]
+  /** Set by the activity runtime so games can specialize intro/practice. */
+  runtimePhase?: RuntimePhase
 }
 
 export type FramingRequirement =
@@ -61,6 +63,7 @@ export type ActivityPhase = 'playing' | 'complete'
 
 export type RuntimePhase =
   | 'intro'
+  | 'practice'
   | 'countdown'
   | 'playing'
   | 'summary'
