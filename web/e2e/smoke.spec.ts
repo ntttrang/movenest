@@ -26,11 +26,14 @@ test.describe('MoveNest smoke', () => {
     await waitForHome(page)
     await expect(page.locator('.brand').first()).toHaveText('MoveNest')
     await expect(page.getByRole('listbox', { name: 'Workouts' })).toBeVisible()
-    await expect(page.getByRole('option', { name: /Touch Targets/i }).first()).toBeVisible()
+    await expect(page.getByRole('option', { name: /Dumpling Catch/i }).first()).toBeVisible()
     await expect(page.getByRole('option', { name: /Nest Party/i }).first()).not.toHaveClass(/is-locked/)
+    await expect(page.getByRole('option', { name: /Touch Targets/i })).toHaveCount(0)
+    await expect(page.getByRole('option', { name: /Comet Patrol/i })).toHaveCount(0)
+    await expect(page.getByRole('option', { name: /Reverse Lunge/i })).toHaveCount(0)
     await shot(page, 'phase4-home-carousel.png')
     await page.keyboard.press('ArrowRight')
-    await expect(page.getByRole('option', { name: /Touch Targets/i }).first()).toHaveAttribute(
+    await expect(page.getByRole('option', { name: /Dumpling Catch/i }).first()).toHaveAttribute(
       'aria-selected',
       'true',
     )
@@ -39,14 +42,14 @@ test.describe('MoveNest smoke', () => {
   test('keyboard select opens a playable card', async ({ page }) => {
     await page.goto('/#/')
     await waitForHome(page)
-    // Games[0] is Nest Party; move to Touch Targets (index 1).
+    // Games[0] is Nest Party; move to Dumpling Catch (index 1).
     await page.keyboard.press('ArrowRight')
-    await expect(page.getByRole('option', { name: /Touch Targets/i }).first()).toHaveAttribute(
+    await expect(page.getByRole('option', { name: /Dumpling Catch/i }).first()).toHaveAttribute(
       'aria-selected',
       'true',
     )
     await page.keyboard.press('Enter')
-    await expect(page).toHaveURL(/#\/play\/game%3Atouch-targets|#\/play\/game:touch-targets/)
+    await expect(page).toHaveURL(/#\/play\/game%3Adumpling-catch|#\/play\/game:dumpling-catch/)
     await expect(page.getByRole('button', { name: 'Try demo pose' })).toBeVisible({
       timeout: 15_000,
     })
@@ -66,7 +69,7 @@ test.describe('MoveNest smoke', () => {
       ).__movenestHome
       if (!home) throw new Error('__movenestHome missing')
       const shell = document.querySelector('#home-shell')
-      const card = document.querySelector<HTMLElement>('[data-card-key="game:touch-targets"]')
+      const card = document.querySelector<HTMLElement>('[data-card-key="game:dumpling-catch"]')
       if (!shell || !card) throw new Error('home card missing')
       const shellBox = shell.getBoundingClientRect()
       const r = card.getBoundingClientRect()
@@ -80,7 +83,7 @@ test.describe('MoveNest smoke', () => {
         await new Promise((r) => setTimeout(r, 16))
       }
     })
-    await expect(page).toHaveURL(/#\/play\/game%3Atouch-targets|#\/play\/game:touch-targets/, {
+    await expect(page).toHaveURL(/#\/play\/game%3Adumpling-catch|#\/play\/game:dumpling-catch/, {
       timeout: 10_000,
     })
   })
@@ -229,20 +232,12 @@ test.describe('MoveNest smoke', () => {
     await shot(page, 'phase11-moon-breath.png')
   })
 
-  test('Rain Maker shows the flower chip and reaches the summary', async ({ page }) => {
-    await page.goto('/?camera=fixture:squat&timeScale=16#/play/game%3Arain-maker')
+  test('hidden Rain Maker still plays with ?showHidden=1', async ({ page }) => {
+    await page.goto('/?camera=fixture:squat&timeScale=16&showHidden=1#/play/game%3Arain-maker')
     await expect(page.locator('#rain-flowers')).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('#round-summary')).toBeVisible({ timeout: 30_000 })
     await expect(page.locator('#history')).toContainText(/Rain Maker/)
     await shot(page, 'phase10-rain-summary.png')
-  })
-
-  test('Comet Patrol shows the recharge cue and reaches the summary', async ({ page }) => {
-    await page.goto('/?camera=fixture:squat&timeScale=16#/play/game%3Acomet-patrol')
-    await expect(page.locator('#comet-battery')).toBeVisible({ timeout: 15_000 })
-    await expect(page.locator('#round-summary')).toBeVisible({ timeout: 30_000 })
-    await expect(page.locator('#history')).toContainText(/Comet Patrol/)
-    await shot(page, 'phase9-comet-summary.png')
   })
 
   test('phone camera page takes a code and the laptop button asks you to sign in', async ({ page }) => {

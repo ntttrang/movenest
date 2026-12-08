@@ -1,4 +1,9 @@
-import type { ActivityKey, CatalogEntry } from '@movenest/shared'
+import {
+  isActivityVisible,
+  showHiddenFromSearch,
+  type ActivityKey,
+  type CatalogEntry,
+} from '@movenest/shared'
 
 export type CatalogMap = Readonly<Record<ActivityKey, CatalogEntry>>
 
@@ -12,13 +17,17 @@ export async function loadCatalog(): Promise<CatalogMap> {
   return catalog
 }
 
-/** Replace a leaderboard <select> with every catalog title. Keeps the current value when it still exists. */
-export async function fillActivitySelect(select: HTMLSelectElement): Promise<void> {
+/** Replace a leaderboard <select> with visible catalog titles. Keeps the current value when it still exists. */
+export async function fillActivitySelect(
+  select: HTMLSelectElement,
+  showHidden = showHiddenFromSearch(),
+): Promise<void> {
   if (select.dataset.catalogFilled === '1') return
   const map = await loadCatalog()
   const current = select.value
   const frag = document.createDocumentFragment()
   for (const key of Object.keys(map) as ActivityKey[]) {
+    if (!isActivityVisible(key, showHidden)) continue
     const opt = document.createElement('option')
     opt.value = key
     opt.textContent = map[key]?.title ?? key

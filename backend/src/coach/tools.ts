@@ -99,16 +99,18 @@ const COACH_TOOLS: CoachTool[] = [
     'Activities this family can play: key, title, family, minutes, intensity, level, and a short description.',
     z.object({}),
     async () => ({
-      activities: Object.values(ACTIVITY_CATALOG).map((entry) => ({
-        key: entry.key,
-        title: entry.title,
-        family: entry.family,
-        minutes: entry.minutes,
-        intensity: entry.intensity,
-        level: entry.level,
-        description: entry.description,
-        unlockAfter: entry.unlockAfter ?? [],
-      })),
+      activities: Object.values(ACTIVITY_CATALOG)
+        .filter((entry) => !entry.hidden)
+        .map((entry) => ({
+          key: entry.key,
+          title: entry.title,
+          family: entry.family,
+          minutes: entry.minutes,
+          intensity: entry.intensity,
+          level: entry.level,
+          description: entry.description,
+          unlockAfter: entry.unlockAfter ?? [],
+        })),
     }),
   ),
   defineTool(
@@ -118,7 +120,7 @@ const COACH_TOOLS: CoachTool[] = [
     async ({ key }) => {
       const entry = ACTIVITY_CATALOG[key as ActivityKey]
       const program = PROGRAMS[key]
-      if (!entry || !program) return { error: 'program_not_found' }
+      if (!entry || entry.hidden || !program) return { error: 'program_not_found' }
       return { key, title: entry.title, minutes: entry.minutes, ...program }
     },
   ),

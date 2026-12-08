@@ -23,9 +23,14 @@ describe('coach catalog tools', () => {
     const catalog = await runTool('get_catalog', {}, toolCtx)
     const activities = catalog.json.activities as Array<{ key: string; minutes: number }>
     expect(activities.find((a) => a.key === 'workout:wake-up-five')?.minutes).toBe(5)
+    expect(activities.find((a) => a.key === 'game:rain-maker')).toBeUndefined()
+    expect(activities.find((a) => a.key === 'workout:leg-day-lite')).toBeUndefined()
+    expect(activities.find((a) => a.key === 'game:dumpling-catch')).toBeTruthy()
     const program = await runTool('get_program', { key: 'workout:wake-up-five' }, toolCtx)
     expect(program.json.blocks).toHaveLength(5)
     expect(program.json.minutes).toBe(5)
+    const hidden = await runTool('get_program', { key: 'workout:leg-day-lite' }, toolCtx)
+    expect(hidden.json).toEqual({ error: 'program_not_found' })
   })
 
   it('summarizes the top form cues and match wins', async () => {

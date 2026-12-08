@@ -1,3 +1,4 @@
+import { isActivityVisible, showHiddenFromSearch } from '@movenest/shared'
 import { listenHash, navigate, parseHash, type AppRoute } from '../router/hash'
 import { choiceFromPlayKey, playKeyFromChoice } from '../home/playRoute'
 import type { ActivityChoice } from '../activities/manifest'
@@ -79,13 +80,19 @@ export function viewKindForRoute(route: AppRoute): ViewKind {
   return 'home'
 }
 
-/** Map a playable route to an activity. Returns null for unknown / future routes. */
-export function activityFromRoute(route: AppRoute): ActivityChoice | null {
+/** Map a playable route to an activity. Returns null for unknown / hidden / future routes. */
+export function activityFromRoute(
+  route: AppRoute,
+  showHidden = showHiddenFromSearch(),
+): ActivityChoice | null {
   if (route.name === 'play') {
+    // Hidden catalog entries deep-link to home unless ?showHidden=1.
+    if (!isActivityVisible(route.key, showHidden)) return null
     return choiceFromPlayKey(route.key)
   }
   if (route.name === 'yoga') {
     const pose = route.sessionId
+    if (!isActivityVisible(`pose:${pose}`, showHidden)) return null
     if (pose === 'tree' || pose === 'warrior2' || pose === 'chair') {
       return { id: 'yoga', pose }
     }

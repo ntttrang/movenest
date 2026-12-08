@@ -3,7 +3,10 @@ import { advanceSequence, partySequence, type SequenceCursor } from '../../../en
 import {
   PARTY_MARATHON,
   PARTY_POOL_CORE,
+  clampPartyRounds,
   marathonAvailable,
+  partyMarathon,
+  partyPool,
   planPartyRounds,
   sameMechanicAdjacent,
 } from '../plan'
@@ -11,35 +14,51 @@ import { listLocalMatches, saveLocalMatch } from '../localMatches'
 import type { MatchRecord } from '@movenest/shared'
 
 describe('party planner', () => {
-  it('plays every marathon game once and still refuses a short pool', () => {
-    expect(marathonAvailable(PARTY_MARATHON.length)).toBe(true)
-    expect(PARTY_MARATHON).toHaveLength(9)
-    const keys = planPartyRounds(4, 9)
-    expect(new Set(keys)).toEqual(new Set(PARTY_MARATHON.map((entry) => entry.key)))
-    expect(sameMechanicAdjacent(keys, PARTY_MARATHON)).toBe(false)
-    expect(() => planPartyRounds(1, 9, PARTY_POOL_CORE.slice(0, 5))).toThrow(/Marathon/)
+  it('draws only from the five focused games and keeps marathon gated', () => {
+    expect(partyPool(false)).toHaveLength(5)
+    expect(PARTY_POOL_CORE).toHaveLength(5)
+    expect(partyPool(false).map((e) => e.key).sort()).toEqual(
+      [
+        'game:dragon-paddle',
+        'game:dumpling-catch',
+        'game:jelly-bonk',
+        'game:rooftop-rush',
+        'game:statue-stop',
+      ].sort(),
+    )
+    expect(marathonAvailable(partyMarathon(false).length)).toBe(false)
+    expect(marathonAvailable(PARTY_MARATHON.length)).toBe(false)
+    expect(clampPartyRounds(9, 5)).toBe(5)
+    // Query/UI nine-round requests clamp instead of throwing when the pool is short.
+    expect(planPartyRounds(1, 9)).toEqual(planPartyRounds(1, 5))
   })
 
-  it('5-round samples include the new games', () => {
-    const seen = new Set<string>()
-    for (let seed = 1; seed <= 40; seed++) {
-      for (const key of planPartyRounds(seed, 5)) seen.add(key)
-    }
-    expect(seen.has('game:rain-maker')).toBe(true)
-    expect(seen.has('game:pancake-stack')).toBe(true)
-    expect(seen.has('game:dragon-paddle')).toBe(true)
-    expect(seen.has('game:lantern-keeper')).toBe(true)
-    expect(seen.has('game:chefs-order')).toBe(true)
-    expect(seen.has('game:ufo-weave')).toBe(true)
+  it('includes restored games when showHidden is on', () => {
+    const open = partyPool(true)
+    expect(open.length).toBeGreaterThan(5)
+    expect(open.some((e) => e.key === 'game:rain-maker')).toBe(true)
+    expect(partyMarathon(true)).toHaveLength(9)
+    expect(marathonAvailable(partyMarathon(true).length)).toBe(true)
+  })
+
+  it('5-round plans use every focused game once', () => {
+    const pool = partyPool(false)
+    const keys = planPartyRounds(4, 5, pool)
+    expect(new Set(keys)).toEqual(new Set(pool.map((entry) => entry.key)))
+    expect(sameMechanicAdjacent(keys, pool)).toBe(false)
   })
 
   it.each([1, 2, 7, 19, 100, 256])('seed %s plans 3 and 5 rounds without repeated mechanics', (seed) => {
+    const pool = partyPool(false)
     for (const rounds of [3, 5]) {
-      const keys = planPartyRounds(seed, rounds)
+      const keys = planPartyRounds(seed, rounds, pool)
       expect(keys).toHaveLength(rounds)
       expect(new Set(keys).size).toBe(rounds)
-      expect(sameMechanicAdjacent(keys, PARTY_POOL_CORE)).toBe(false)
-      expect(planPartyRounds(seed, rounds)).toEqual(keys)
+      expect(sameMechanicAdjacent(keys, pool)).toBe(false)
+      expect(planPartyRounds(seed, rounds, pool)).toEqual(keys)
+      for (const key of keys) {
+        expect(pool.some((entry) => entry.key === key)).toBe(true)
+      }
     }
   })
 

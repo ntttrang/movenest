@@ -161,6 +161,7 @@ export function unlockedActivities(history: SessionResult[]): Set<UnlockToken> {
     if (entry) playedFamilies.add(entry.family)
   }
   for (const entry of Object.values(ACTIVITY_CATALOG)) {
+    if (entry.hidden) continue
     if (playedFamilies.has(entry.family) && entry.level === 'beginner') {
       unlocked.add(entry.key)
     }

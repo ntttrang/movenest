@@ -6,6 +6,9 @@ import {
   activityKey,
   activityRankRules,
   isActivityKey,
+  isActivityVisible,
+  showHiddenFromSearch,
+  visibleCatalogKeys,
 } from './catalog.js'
 
 describe('activityKey', () => {
@@ -60,5 +63,53 @@ describe('ACTIVITY_CATALOG', () => {
       })
     }
     expect(isActivityKey('exercise:push-up')).toBe(false)
+  })
+
+  it('keeps five arcade games visible and marks the rest hidden', () => {
+    const visibleGames = ACTIVITY_KEYS.filter(
+      (key) => key.startsWith('game:') && !ACTIVITY_CATALOG[key].hidden,
+    )
+    expect(visibleGames.sort()).toEqual(
+      [
+        'game:dragon-paddle',
+        'game:dumpling-catch',
+        'game:jelly-bonk',
+        'game:rooftop-rush',
+        'game:statue-stop',
+      ].sort(),
+    )
+    expect(ACTIVITY_CATALOG['game:touch-targets'].hidden).toBe(true)
+    expect(ACTIVITY_CATALOG['game:comet-patrol'].hidden).toBe(true)
+    expect(ACTIVITY_CATALOG['game:rain-maker'].hidden).toBe(true)
+  })
+
+  it('hides trimmed workouts and yoga while keeping circuit/session steps in the catalog', () => {
+    expect(ACTIVITY_CATALOG['exercise:squat'].hidden).toBeUndefined()
+    expect(ACTIVITY_CATALOG['exercise:jumping-jack'].hidden).toBeUndefined()
+    expect(ACTIVITY_CATALOG['exercise:high-knees'].hidden).toBeUndefined()
+    expect(ACTIVITY_CATALOG['workout:wake-up-five'].hidden).toBeUndefined()
+    expect(ACTIVITY_CATALOG['workout:family-circuit'].hidden).toBeUndefined()
+    expect(ACTIVITY_CATALOG['exercise:reverse-lunge'].hidden).toBe(true)
+    expect(ACTIVITY_CATALOG['workout:leg-day-lite'].hidden).toBe(true)
+    expect(ACTIVITY_CATALOG['pose:mountain'].hidden).toBeUndefined()
+    expect(ACTIVITY_CATALOG['pose:goddess'].hidden).toBeUndefined()
+    expect(ACTIVITY_CATALOG['flow:little-tree'].hidden).toBeUndefined()
+    expect(ACTIVITY_CATALOG['flow:moon-breath'].hidden).toBeUndefined()
+    expect(ACTIVITY_CATALOG['pose:warrior1'].hidden).toBe(true)
+    expect(ACTIVITY_CATALOG['flow:starlight-rest'].hidden).toBe(true)
+    // Hidden steps remain addressable so circuits/sessions can still load them.
+    expect(isActivityKey('exercise:squat-hold')).toBe(true)
+    expect(isActivityKey('pose:easy-seat')).toBe(true)
+  })
+
+  it('filters visible keys and honors ?showHidden=1', () => {
+    expect(showHiddenFromSearch('?showHidden=1')).toBe(true)
+    expect(showHiddenFromSearch('')).toBe(false)
+    expect(isActivityVisible('game:dumpling-catch')).toBe(true)
+    expect(isActivityVisible('game:rain-maker')).toBe(false)
+    expect(isActivityVisible('game:rain-maker', true)).toBe(true)
+    expect(visibleCatalogKeys()).toContain('party:nest-party')
+    expect(visibleCatalogKeys()).not.toContain('game:touch-targets')
+    expect(visibleCatalogKeys(true)).toContain('game:touch-targets')
   })
 })
