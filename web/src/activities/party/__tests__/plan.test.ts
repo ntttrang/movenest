@@ -3,7 +3,10 @@ import { advanceSequence, partySequence, type SequenceCursor } from '../../../en
 import {
   PARTY_MARATHON,
   PARTY_POOL_CORE,
+  clampPartyRounds,
   marathonAvailable,
+  partyMarathon,
+  partyPool,
   planPartyRounds,
   sameMechanicAdjacent,
 } from '../plan'
@@ -12,8 +15,9 @@ import type { MatchRecord } from '@movenest/shared'
 
 describe('party planner', () => {
   it('draws only from the five focused games and keeps marathon gated', () => {
+    expect(partyPool(false)).toHaveLength(5)
     expect(PARTY_POOL_CORE).toHaveLength(5)
-    expect(PARTY_POOL_CORE.map((e) => e.key).sort()).toEqual(
+    expect(partyPool(false).map((e) => e.key).sort()).toEqual(
       [
         'game:dragon-paddle',
         'game:dumpling-catch',
@@ -22,25 +26,38 @@ describe('party planner', () => {
         'game:statue-stop',
       ].sort(),
     )
+    expect(marathonAvailable(partyMarathon(false).length)).toBe(false)
     expect(marathonAvailable(PARTY_MARATHON.length)).toBe(false)
-    expect(() => planPartyRounds(1, 9)).toThrow(/Marathon|enough games/)
+    expect(clampPartyRounds(9, 5)).toBe(5)
+    // Query/UI nine-round requests clamp instead of throwing when the pool is short.
+    expect(planPartyRounds(1, 9)).toEqual(planPartyRounds(1, 5))
+  })
+
+  it('includes restored games when showHidden is on', () => {
+    const open = partyPool(true)
+    expect(open.length).toBeGreaterThan(5)
+    expect(open.some((e) => e.key === 'game:rain-maker')).toBe(true)
+    expect(partyMarathon(true)).toHaveLength(9)
+    expect(marathonAvailable(partyMarathon(true).length)).toBe(true)
   })
 
   it('5-round plans use every focused game once', () => {
-    const keys = planPartyRounds(4, 5)
-    expect(new Set(keys)).toEqual(new Set(PARTY_POOL_CORE.map((entry) => entry.key)))
-    expect(sameMechanicAdjacent(keys, PARTY_POOL_CORE)).toBe(false)
+    const pool = partyPool(false)
+    const keys = planPartyRounds(4, 5, pool)
+    expect(new Set(keys)).toEqual(new Set(pool.map((entry) => entry.key)))
+    expect(sameMechanicAdjacent(keys, pool)).toBe(false)
   })
 
   it.each([1, 2, 7, 19, 100, 256])('seed %s plans 3 and 5 rounds without repeated mechanics', (seed) => {
+    const pool = partyPool(false)
     for (const rounds of [3, 5]) {
-      const keys = planPartyRounds(seed, rounds)
+      const keys = planPartyRounds(seed, rounds, pool)
       expect(keys).toHaveLength(rounds)
       expect(new Set(keys).size).toBe(rounds)
-      expect(sameMechanicAdjacent(keys, PARTY_POOL_CORE)).toBe(false)
-      expect(planPartyRounds(seed, rounds)).toEqual(keys)
+      expect(sameMechanicAdjacent(keys, pool)).toBe(false)
+      expect(planPartyRounds(seed, rounds, pool)).toEqual(keys)
       for (const key of keys) {
-        expect(PARTY_POOL_CORE.some((entry) => entry.key === key)).toBe(true)
+        expect(pool.some((entry) => entry.key === key)).toBe(true)
       }
     }
   })

@@ -45,9 +45,19 @@ describe('mountApp routing helpers', () => {
     expect(activityFromRoute({ name: 'play', key: 'game:duck-jump' })).toBeNull()
     expect(activityFromRoute({ name: 'play', key: 'game:rain-maker' })).toBeNull()
     expect(activityFromRoute({ name: 'play', key: 'exercise:reverse-lunge' })).toBeNull()
+    expect(activityFromRoute({ name: 'play', key: 'pose:standing-side-bend' })).toBeNull()
+    expect(activityFromRoute({ name: 'play', key: 'pose:half-lift' })).toBeNull()
     expect(activityFromRoute({ name: 'play', key: 'game:duck-jump' }, true)).toEqual({
       id: 'dodge',
     })
+  })
+
+  it('does not fall back to squat for a hidden fixture deep link', () => {
+    // initialRoute keeps the play key; callers must not substitute squat when choice is null.
+    expect(
+      initialRoute('#/play/game%3Arain-maker', '?camera=fixture:squat'),
+    ).toEqual({ name: 'play', key: 'game:rain-maker' })
+    expect(activityFromRoute({ name: 'play', key: 'game:rain-maker' })).toBeNull()
   })
 
   it('does not fall back to squat for unknown or future routes', () => {

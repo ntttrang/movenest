@@ -1,7 +1,7 @@
 import type { CameraStatus } from '../camera/webcam'
 import type { ActivityHud } from '../activities/types'
 import { ACTIVITY_OPTIONS, type ActivityChoice } from '../activities/manifest'
-import type { ActivityKey, Player } from '@movenest/shared'
+import { isActivityKey, type ActivityKey, type Player } from '@movenest/shared'
 
 function statusMessage(status: CameraStatus, detail?: string): string {
   switch (status) {
@@ -37,6 +37,10 @@ export function parseActivityChoice(value: string): ActivityChoice {
   }
   if (value === 'targets' || value === 'dodge' || value === 'squat') {
     return { id: value }
+  }
+  // Catalog keys from ACTIVITY_OPTIONS (e.g. game:dumpling-catch).
+  if (isActivityKey(value)) {
+    return { id: 'catalog', key: value }
   }
   return { id: 'squat' }
 }

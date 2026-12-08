@@ -1618,8 +1618,13 @@ async function boot(): Promise<void> {
   if (route0.name === 'home' && !location.hash) {
     navigate({ name: 'home' })
   } else if (route0.name === 'play' && parseFixtureCameraParam(location.search)) {
-    const choice0 = activityFromRoute(route0) ?? { id: 'squat' as const }
-    ensurePlayHash(choice0)
+    const choice0 = activityFromRoute(route0)
+    if (!choice0) {
+      // Hidden / unknown deep link: go home — never substitute Squat.
+      navigate({ name: 'home' })
+    } else {
+      ensurePlayHash(choice0)
+    }
   }
 
   const openParty = async () => {
@@ -1679,9 +1684,8 @@ async function boot(): Promise<void> {
     if (kind === 'play') {
       const choice = activityFromRoute(route)
       if (!choice) {
-        // Unknown play key (Nest Party / Nest Gym / typo) — stay on home.
+        // Unknown / hidden play key — navigate home once; hashchange mounts home.
         navigate({ name: 'home' })
-        await showHomeView('home')
         return
       }
       homeMount?.destroy()
