@@ -1,15 +1,18 @@
 import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { test, expect, type Page } from '@playwright/test'
 
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const ARTIFACTS = '/opt/cursor/artifacts'
-const SHOWCASE = 'docs/plans/showcase'
-const KENNEY = 'docs/plans/showcase/kenney'
+const SHOWCASE = path.join(ROOT, 'docs/plans/showcase')
+const KENNEY = path.join(ROOT, 'docs/plans/showcase/kenney')
 
 async function shot(page: Page, name: string, dirs: string[] = [ARTIFACTS, SHOWCASE, KENNEY]) {
   for (const dir of dirs) {
-    const path = `${dir}/${name}`
-    fs.mkdirSync(path.replace(/\/[^/]+$/, ''), { recursive: true })
-    await page.screenshot({ path, fullPage: true })
+    const dest = path.join(dir, name)
+    fs.mkdirSync(path.dirname(dest), { recursive: true })
+    await page.screenshot({ path: dest, fullPage: true })
   }
 }
 
@@ -21,7 +24,9 @@ test.describe('Dumpling Catch showcase', () => {
       if (/\.(webp|ogg)(\?|$)/i.test(u) && /\/assets\//.test(u)) assetHits.push(u)
     })
     await page.goto('/')
-    await expect(page.locator('#stage, .carousel, main').first()).toBeVisible({ timeout: 20_000 })
+    await expect(page.locator('#home-shell, .home-shell, .carousel-track').first()).toBeVisible({
+      timeout: 20_000,
+    })
     await page.waitForTimeout(1500)
     expect(assetHits, assetHits.join('\n')).toEqual([])
   })
