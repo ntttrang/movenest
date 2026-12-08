@@ -20,7 +20,11 @@ import {
   stopStream,
   type CameraStatus,
 } from './camera/webcam'
-import { shouldProcessFrame } from './camera/frameGate'
+import {
+  DEMO_STREAM_INTERVAL_MS,
+  FIXTURE_STREAM_INTERVAL_MS,
+  shouldProcessFrame,
+} from './camera/frameGate'
 import {
   parseFixtureBlockMs,
   parseFixtureCameraParam,
@@ -131,7 +135,13 @@ const recordingBuffer = new RecordingBuffer()
 
 let cameraStatus: CameraStatus = 'idle'
 let mediaStream: MediaStream | null = null
+/** Stop callback for demo / phone / other non-getUserMedia sources. */
 let stopDemo: (() => void) | null = null
+/**
+ * True only for canvas.captureStream demo/fixture cameras — not phone relay,
+ * even though phone also passes a stop callback into bindStream.
+ */
+let syntheticStream = false
 let tracker: PoseTracker | null = null
 let fixtureCamera: FixtureCamera | null = null
 let fixtureOriginMs: number | null = null
@@ -200,6 +210,7 @@ function stopPlaySources(): void {
   mediaStream = null
   stopDemo?.()
   stopDemo = null
+  syntheticStream = false
   fixtureCamera?.stop()
   fixtureCamera = null
   fixtureOriginMs = null
@@ -264,11 +275,11 @@ function startReadyCheckOrCountdown(): void {
   const q = new URLSearchParams(location.search)
   const force = q.get('ready') === '1'
   // Skip Ready Check for the active fixture/demo stream only — not merely because
-  // the page was opened with ?camera=fixture:… (live camera after that should gate).
+  // the page was opened with ?camera=fixture:… (live camera / phone should gate).
   if (
     q.get('ready') === '0' ||
     q.get('skipReady') === '1' ||
-    (!force && (fixtureCamera || stopDemo)) ||
+    (!force && syntheticStream) ||
     !appRoot
   ) {
     readyPending = false
@@ -288,7 +299,7 @@ function startReadyCheckOrCountdown(): void {
         activePlayerId,
         lastBaseline: sessionBaseline as import('./engine/types').Baseline | null,
         hasFixture: !!fixtureCamera,
-        isDemo: !!stopDemo,
+        isDemo: syntheticStream && !fixtureCamera,
       })
       if (gen !== readyGen) {
         r.session?.destroy()
@@ -739,13 +750,15 @@ function onFrame(now: number): void {
   if (!fixtureCamera && !tracker) return
 
   // Demo/fixture canvas.captureStream often leaves currentTime stuck (Safari).
-  // Gate those on rAF; live webcam still dedupes on currentTime.
+  // Gate those on rAF; live webcam/phone still dedupes on currentTime.
+  // Demo detect stays near 15 fps (stream rate); fixtures keep a denser tick for timeScale.
   const gate = shouldProcessFrame({
-    syntheticStream: !!(fixtureCamera || stopDemo),
+    syntheticStream,
     videoCurrentTime: video.currentTime,
     lastVideoTime,
     nowMs: now,
     lastTsMs: lastTs,
+    minIntervalMs: fixtureCamera ? FIXTURE_STREAM_INTERVAL_MS : DEMO_STREAM_INTERVAL_MS,
   })
   lastVideoTime = gate.nextLastVideoTime
   if (!gate.process) return
@@ -945,7 +958,7 @@ function onFrame(now: number): void {
 async function bindStream(
   stream: MediaStream,
   stopSource: (() => void) | null = null,
-  opts: { fixture?: FixtureCamera | null } = {},
+  opts: { fixture?: FixtureCamera | null; synthetic?: boolean } = {},
 ): Promise<void> {
   stopLoop()
   stopStream(mediaStream)
@@ -954,6 +967,8 @@ async function bindStream(
   stopDemo = stopSource
   mediaStream = stream
   fixtureCamera = opts.fixture ?? null
+  // Phone relay also passes stopSource — only canvas/fixture are synthetic.
+  syntheticStream = !!(opts.fixture || opts.synthetic)
   fixtureOriginMs = null
   fixtureRoundStartMs = null
 
@@ -1054,7 +1069,7 @@ async function startDemo(): Promise<void> {
   updateStatus('requesting', 'Loading demo pose…')
   try {
     const demo = await createImageDemoStream(DEMO_IMAGE)
-    await bindStream(demo.stream, demo.stop)
+    await bindStream(demo.stream, demo.stop, { synthetic: true })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Demo failed'
     updateStatus('error', message)
