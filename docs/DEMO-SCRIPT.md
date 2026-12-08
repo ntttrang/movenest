@@ -16,4 +16,4 @@ Add these after the cut-line script. A single camera recording of a family was n
 1. **Rooftop Rush.** Tock runs the empty lane. Hop and duck. The squat fixture does not jump, so Kip can finish behind Tock.
 2. **Focused arcade.** Dumpling Catch, Jelly Bonk, Statue Stop, and Dragon Paddle stay on the Games rail with Rooftop Rush. Hidden titles (Comet Patrol, Rain Maker, …) remain in code — `?showHidden=1` or flip `hidden` to bring them back.
 3. **Moon Breath.** The moon cycles 4-4-4-4 on Easy Seat inside the session (Easy Seat is hidden as a standalone pose).
-4. **Phone Cam.** Sign in on the laptop, press Use phone camera, type the code on `#/phone`. Video stays on the Wi-Fi. This environment has no second phone, so that last beat is the code screen and the sign-in gate only.
+4. **Phone Cam.** `npm run dev:phone`, press Use phone camera, scan the QR (accept the certificate warning once on the phone). With AWS configured, sign in first and the same button uses the cloud `/pair` routes. Video stays on the Wi-Fi. This environment has no second phone, so the checked beat is the QR plus a second browser context.

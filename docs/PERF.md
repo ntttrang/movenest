@@ -17,6 +17,7 @@ Gzip sizes are level 9, the same numbers `scripts/bundle-budget.mjs` prints. Fir
 | 14 Docs | 53.73 kB | unchanged; documentation only |
 | Phone Cam QR (follow-up) | 53.86 kB | lazy `uqr` 4.26 kB; not on first load |
 | Current `main` (re-measured) | 53.86 kB | entry 27.28 kB + zod 26.58 kB; gate ≤ 55 kB |
+| Local Phone Cam | 54.96 kB | entry 28.38 kB + zod 26.58 kB. This tree re-measured 55.12 kB before the player API was made lazy (same pattern as match upload), which puts first load back under the gate |
 
 The first-load gate is **55 kB gzip** (entry plus static imports). Catalog descriptions are a lazy chunk and are not part of that number. Vision and Amplify stay off the home graph. Phase 4 measured entry 25.13 kB + zod 26.58 kB. Phase 9 measured entry 26.18 kB + zod 26.58 kB. Phase 10 measured entry 26.22 kB + zod 26.58 kB. Phase 11 measured entry 26.24 kB + zod 26.58 kB. Phase 12 measured entry 26.78 kB + zod 26.58 kB. Phase 13 measured entry 27.15 kB + zod 26.58 kB. Current `main` re-measured entry 27.28 kB + zod 26.58 kB.
 

@@ -35,3 +35,6 @@ web/public/vendor/mediapipe/
 # Playwright
 web/test-results/
 web/playwright-report/
+
+# Local Phone Cam TLS material. Generated on the machine; never commit the key.
+web/.phone-cam-cert/
