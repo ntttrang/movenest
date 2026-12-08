@@ -13,7 +13,10 @@ import {
 import { PAIR_TTL_MS, clearPhoneQr, paintPhoneQr, phonePairUrl } from './qr'
 
 export interface PhoneReceiverHandle {
+  /** Tear down UI and the RTCPeerConnection. */
   destroy: () => void
+  /** Hide the QR dialog only; keep the peer and remote tracks alive. */
+  dismiss: () => void
 }
 
 /**
@@ -43,6 +46,7 @@ export function mountPhoneReceiver(
 ): PhoneReceiverHandle {
   assertStunOnly(STUN_ONLY)
   let stopped = false
+  let uiDismissed = false
   let pc: RTCPeerConnection | null = null
   let refreshTimer: ReturnType<typeof setTimeout> | null = null
   let pollGeneration = 0
@@ -67,6 +71,12 @@ export function mountPhoneReceiver(
     httpPairTransport(opts.baseUrl, opts.getToken, fetch, { requireAuth: !opts.local })
   const ttlMs = opts.pairTtlMs ?? PAIR_TTL_MS
   const origin = opts.origin ?? (typeof location !== 'undefined' ? location.origin : '')
+
+  /** Escape aborts while the QR is up so it cannot stick over Home. */
+  const onKeydown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && !uiDismissed && !stopped) opts.onClose()
+  }
+  window.addEventListener('keydown', onKeydown)
   void startPairing()
 
   function clearRefresh(): void {
@@ -74,6 +84,16 @@ export function mountPhoneReceiver(
       clearTimeout(refreshTimer)
       refreshTimer = null
     }
+  }
+
+  /** Remove the overlay without closing the peer connection. */
+  function dismissUi(): void {
+    if (uiDismissed || stopped) return
+    uiDismissed = true
+    clearRefresh()
+    window.removeEventListener('keydown', onKeydown)
+    host.innerHTML = ''
+    host.remove()
   }
 
   async function showCode(code: string, pageOrigin?: string): Promise<string> {
@@ -124,7 +144,10 @@ export function mountPhoneReceiver(
       pc = new RTCPeerConnection({ iceServers: STUN_ONLY })
       pc.addEventListener('track', (event) => {
         const remote = event.streams[0]
-        if (remote) opts.onStream(remote)
+        if (!remote) return
+        opts.onStream(remote)
+        // Owner choice: auto-close QR when video arrives; keep the peer.
+        dismissUi()
       })
       pc.addEventListener('connectionstatechange', () => {
         if (stopped || !pc) return
@@ -135,21 +158,25 @@ export function mountPhoneReceiver(
       await pc.setLocalDescription(answer)
       const sdp = await waitForLocalSdp(pc)
       await transport.putAnswer(created.code, sdp)
-      if (stopped || gen !== pollGeneration) return
+      if (stopped || gen !== pollGeneration || uiDismissed) return
       status.textContent = 'Connected. You can set the phone down.'
     } catch (err) {
-      if (stopped || gen !== pollGeneration) return
+      if (stopped || gen !== pollGeneration || uiDismissed) return
       status.textContent = err instanceof Error ? err.message : PHONE_NAT_BLOCKED
     }
   }
 
   return {
+    dismiss: dismissUi,
     destroy() {
       stopped = true
       pollGeneration += 1
       clearRefresh()
+      window.removeEventListener('keydown', onKeydown)
       pc?.close()
+      pc = null
       host.innerHTML = ''
+      uiDismissed = true
     },
   }
 }

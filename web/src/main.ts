@@ -926,6 +926,7 @@ async function openPhoneReceiver(): Promise<void> {
     onStream: (stream: MediaStream) => {
       void bindStream(stream, () => {
         for (const track of stream.getTracks()) track.stop()
+        close()
       })
     },
     onClose: close,
