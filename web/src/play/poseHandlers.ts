@@ -33,29 +33,14 @@ export interface PoseHost {
 }
 
 export function createPoseHandlers(host: PoseHost) {
-  const runDetect = (wallTs: number, video: HTMLVideoElement): number => {
+  const applyPoses = (
+    wallTs: number,
+    screenPoses: Array<Array<{ x: number; y: number; visibility?: number }>>,
+    connections: ReadonlyArray<{ start: number; end: number }>,
+    detectMs: number,
+  ) => {
     const h = host.get()
     const timestampMs = host.scaledNow(wallTs)
-    const detectStart = performance.now()
-    let screenPoses: Array<Array<{ x: number; y: number; visibility?: number }>>
-    let connections: ReadonlyArray<{ start: number; end: number }> = POSE_CONNECTIONS
-
-    if (h.fixtureCamera) {
-      if (h.fixtureOriginMs == null) host.set({ fixtureOriginMs: wallTs })
-      const origin = host.get().fixtureOriginMs
-      const fixtureT = (wallTs - (h.fixtureRoundStartMs ?? origin)) * host.timeScale
-      screenPoses = h.fixtureCamera.posesAt(fixtureT)
-      connections = h.fixtureCamera.connections
-      if (host.slowDetectMs && host.slowDetectMs > 0) {
-        const busyUntil = performance.now() + host.slowDetectMs
-        while (performance.now() < busyUntil) {}
-      }
-    } else {
-      const result = h.tracker!.detect(video, timestampMs)
-      screenPoses = (result.landmarks ?? []).map((pose: any) => mirrorLandmarksToScreen(pose))
-      connections = h.tracker!.connections
-    }
-    const detectMs = performance.now() - detectStart
     if (!h.identity.locked && screenPoses.length > 0) h.identity.lock(screenPoses)
     const slotted = h.identity.assign(screenPoses)
     const poseList = slotted.map((p: any) => p as (typeof screenPoses)[number] | undefined)
@@ -72,7 +57,7 @@ export function createPoseHandlers(host: PoseHost) {
         renderActivityHud(host.$('player-cards'), [...g.catalogApi.hud()])
         if (done) void host.finishCatalog()
       }
-      return detectMs
+      return
     }
     if (g.identity.slotCount > g.sessionPlayerCount) host.set({ sessionPlayerCount: g.identity.slotCount })
     let countdown = g.countdown
@@ -103,11 +88,7 @@ export function createPoseHandlers(host: PoseHost) {
         ),
       )
       const stepStart = performance.now()
-      const activityState = g.activity.step(
-        g.activityState,
-        poseList as any,
-        timestampMs,
-      )
+      const activityState = g.activity.step(g.activityState, poseList as any, timestampMs)
       host.set({ activityState })
       if (host.debugPerf) host.perf.push({ detectMs, stepMs: performance.now() - stepStart, drawMs: 0 })
       host.speakCueFromHud()
@@ -125,6 +106,36 @@ export function createPoseHandlers(host: PoseHost) {
         })()
       }
     }
+  }
+
+  /** Non-blocking detect: slowDetect uses setTimeout so rAF can still paint at 60 fps. */
+  const runDetect = (wallTs: number, video: HTMLVideoElement): number => {
+    const h = host.get()
+    const detectStart = performance.now()
+    let screenPoses: Array<Array<{ x: number; y: number; visibility?: number }>>
+    let connections: ReadonlyArray<{ start: number; end: number }> = POSE_CONNECTIONS
+
+    if (h.fixtureCamera) {
+      if (h.fixtureOriginMs == null) host.set({ fixtureOriginMs: wallTs })
+      const origin = host.get().fixtureOriginMs
+      const fixtureT = (wallTs - (h.fixtureRoundStartMs ?? origin)) * host.timeScale
+      screenPoses = h.fixtureCamera.posesAt(fixtureT)
+      connections = h.fixtureCamera.connections
+    } else {
+      const result = h.tracker!.detect(video, host.scaledNow(wallTs))
+      screenPoses = (result.landmarks ?? []).map((pose: any) => mirrorLandmarksToScreen(pose))
+      connections = h.tracker!.connections
+    }
+    const detectMs = performance.now() - detectStart
+    const delay = host.slowDetectMs && h.fixtureCamera ? host.slowDetectMs : 0
+    if (delay > 0) {
+      window.setTimeout(() => {
+        applyPoses(wallTs, screenPoses, connections, detectMs + delay)
+        host.set({ detectBusy: false })
+      }, delay)
+      return detectMs
+    }
+    applyPoses(wallTs, screenPoses, connections, detectMs)
     return detectMs
   }
 
@@ -149,11 +160,10 @@ export function createPoseHandlers(host: PoseHost) {
       host.set({ detectBusy: true })
       const wallTs = Math.max(now, h0.lastTs + 1)
       host.set({ lastTs: wallTs })
-      try {
-        runDetect(wallTs, video)
-      } finally {
-        host.set({ detectBusy: false })
-      }
+      const delay = host.slowDetectMs && h0.fixtureCamera ? host.slowDetectMs : 0
+      runDetect(wallTs, video)
+      // Async slowDetect clears detectBusy itself when the timeout fires.
+      if (!delay) host.set({ detectBusy: false })
     }
     const h = host.get()
     const screenPoses = h.lastScreenPoses

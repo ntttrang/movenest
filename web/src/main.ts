@@ -523,10 +523,13 @@ function launchCatalog(): void {
       const preview = await import('./play/dumplingPreview')
       await preview.ensureDumplingAudio()
     }
+    const catchBot = fixtureCamera?.name === 'catch-bot' || fixtureName === 'catch-bot'
     catalogApi = await mod.attachCatalog({
       key,
       slots,
-      skipIntro: timeScale >= 4,
+      skipIntro: timeScale >= 4 || catchBot || demoMode,
+      practiceMs: catchBot || demoMode ? 0 : undefined,
+      introMs: catchBot || demoMode ? 0 : undefined,
       ...(blockMs != null ? { blockMs } : {}),
       onEvent: (event) => {
         if (event.type === 'cue' && event.speak) audioBus.speak(event.cue)
