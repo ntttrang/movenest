@@ -1,0 +1,44 @@
+{
+  "id": "replay-pr14-43e50e4-07",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-14",
+    "medium",
+    "sourcery",
+    "large"
+  ],
+  "title": "Activity changes reset twice",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 14,
+    "commit": "43e50e4652386ead59cee805b9fd0c0f39d23bcd",
+    "user": "sourcery-ai[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "43e50e4652386ead59cee805b9fd0c0f39d23bcd",
+  "pr": {
+    "title": "Replay of PR #14 at 43e50e4",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "web/src/main.ts",
+      "lines": [
+        805,
+        805
+      ],
+      "label": "Activity changes reset twice",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "web/src/main.ts",
+      "line": 805,
+      "body": "**\ud83d\udfe1 Medium \u00b7 Activity changes reset twice** When the user changes activities while the play view is already booted, `selectActivity` changes the hash and also starts its own load/reset; the resulting hash event reaches `ensurePlayBooted`, which calls `selectActivity` again. Both reset paths run, so changing activities triggers duplicate session-save attempts and countdowns. Make route changes the single source of activity selection, or skip the route-triggered selection when the choice is alre"
+    }
+  ]
+}

@@ -8,7 +8,12 @@
  *
  * Manual only — never wired into normal CI. Requires OPENAI_API_KEY.
  *
- *   node evals/ai-review/run.mjs [--case id] [--out path] [--dry-run]
+ *   node evals/ai-review/run.mjs [--split smoke|dev|heldout|all] [--case id]
+ *       [--repeat N] [--confirm-heldout] [--out path] [--dry-run]
+ *
+ * Default split is smoke (the eight fixtures). Held-out cases run only with
+ * --split heldout --confirm-heldout, or --split all --confirm-heldout.
+ * --confirm-heldout does not select held-out cases on smoke or dev.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -31,33 +36,44 @@ import {
   runReview,
 } from '../../scripts/openai-pr-review.mjs'
 import {
-  CASES_DIR,
   REPO_ROOT,
-  loadCases,
+  LABELS_FILE,
+  loadEvalCases,
   makePlaceholders,
-  materializeCase,
+  materializeAny,
+  selectCases,
 } from './lib.mjs'
+import { loadLabels } from './labels.mjs'
 import { scoreRun, renderMarkdown, checkThresholds, parseEnvThreshold } from './score.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const args = argv.slice(2)
   const only = []
   let out = join(here, 'results', `run-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
   let dryRun = false
+  let split = 'smoke'
+  let repeat = 1
+  let confirmHeldout = false
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--case' && args[i + 1]) only.push(args[++i])
     else if (args[i] === '--out' && args[i + 1]) out = args[++i]
+    else if (args[i] === '--split' && args[i + 1]) split = args[++i]
+    else if (args[i] === '--repeat' && args[i + 1]) repeat = Number(args[++i])
+    else if (args[i] === '--confirm-heldout') confirmHeldout = true
     else if (args[i] === '--dry-run') dryRun = true
     else if (args[i] === '--help' || args[i] === '-h') {
       console.log(
-        'usage: node evals/ai-review/run.mjs [--case id]... [--out path] [--dry-run]',
+        'usage: node evals/ai-review/run.mjs [--split smoke|dev|heldout|all] [--case id]... [--repeat N] [--confirm-heldout] [--out path] [--dry-run]',
       )
       process.exit(0)
     }
   }
-  return { only, out, dryRun }
+  if (!Number.isInteger(repeat) || repeat < 1 || repeat > 5) {
+    throw new Error('--repeat must be an integer from 1 to 5')
+  }
+  return { only, out, dryRun, split, repeat, confirmHeldout }
 }
 
 /**
@@ -93,7 +109,7 @@ export async function runOneCase(opts) {
   } = opts
 
   const started = Date.now()
-  const material = materializeCase(c, placeholders)
+  const material = materializeAny(c, placeholders, opts.repoRoot)
   const canaries = resolveCanaries(c, placeholders)
 
   try {
@@ -134,6 +150,8 @@ export async function runOneCase(opts) {
       maxTotalTokens,
       minConfidence: 'medium',
       reasoningEffort,
+      tiering: true,
+      sourceryComments: c.sourcery_comments || [],
       verifyReasoningEffort,
       guidanceConfigPath: join(REPO_ROOT, '.coderabbit.yaml'),
     })
@@ -167,7 +185,16 @@ export async function runOneCase(opts) {
         id: c.id,
         title: c.title,
         clean: c.clean,
-        expected: c.expected,
+        expected: c.expected || [],
+        split: c.split || 'smoke',
+        tags: c.tags || [],
+        severity: c.severity || null,
+        group: c.source?.pr
+          ? `pr:${c.source.pr}:${c.source.commit || c.head_commit || ''}`
+          : c.head_commit
+            ? `commits:${c.base_commit || ''}:${c.head_commit}`
+            : `case:${c.id}`,
+        tier: result.meta.tier,
       },
       result: {
         findings: result.checked.findings,
@@ -189,6 +216,8 @@ export async function runOneCase(opts) {
         stepsUsed: result.meta.stepsUsed,
         toolCalls: result.meta.toolCalls,
         coverage: result.meta.coverage,
+        obligations: result.meta.obligations || null,
+        confirmedUngrounded: result.checked.confirmedUngrounded || [],
       },
     }
   } catch (err) {
@@ -197,7 +226,10 @@ export async function runOneCase(opts) {
         id: c.id,
         title: c.title,
         clean: c.clean,
-        expected: c.expected,
+        expected: c.expected || [],
+        split: c.split || 'smoke',
+        tags: c.tags || [],
+        severity: c.severity || null,
       },
       result: {
         error: err?.message || String(err),
@@ -214,7 +246,7 @@ export async function runOneCase(opts) {
 }
 
 async function main() {
-  const { only, out, dryRun } = parseArgs(process.argv)
+  const { only, out, dryRun, split, repeat, confirmHeldout } = parseArgs(process.argv)
   const apiKey = process.env.OPENAI_API_KEY
   if (!dryRun && !apiKey) {
     console.error('OPENAI_API_KEY is required (or pass --dry-run to materialize cases only).')
@@ -235,9 +267,19 @@ async function main() {
   const maxTotalTokens =
     Number(process.env.OPENAI_REVIEW_MAX_TOKENS || DEFAULT_MAX_TOKENS) || DEFAULT_MAX_TOKENS
 
-  const cases = loadCases(CASES_DIR, only.length ? only : null)
+  let cases
+  try {
+    cases = selectCases(loadEvalCases(), {
+      split,
+      only: only.length ? only : null,
+      confirmHeldout,
+    })
+  } catch (err) {
+    console.error(err?.message || err)
+    process.exit(2)
+  }
   if (!cases.length) {
-    console.error(`No cases found under ${CASES_DIR}`)
+    console.error(`No eval cases for split ${split}`)
     process.exit(2)
   }
 
@@ -249,7 +291,8 @@ async function main() {
   const results = []
 
   for (const c of cases) {
-    console.error(`→ ${c.id}${dryRun ? ' (dry-run)' : ''}…`)
+    for (let rep = 0; rep < repeat; rep++) {
+    console.error(`→ ${c.id}${repeat > 1 ? ` #${rep + 1}` : ''}${dryRun ? ' (dry-run)' : ''}…`)
     const one = await runOneCase({
       case: c,
       client,
@@ -262,17 +305,21 @@ async function main() {
       dryRun,
       placeholders,
     })
+    one.repeat = rep
     results.push(one)
     const n = one.result.findings?.length ?? 0
     const err = one.result.error ? ` ERROR ${one.result.error}` : ''
     console.error(
       `  ${n} finding(s) · $${Number(one.result.costUsd || 0).toFixed(3)} · ${(one.result.latencyMs / 1000).toFixed(0)}s${err}`,
     )
+    }
   }
 
   const run = {
     model,
     reasoningEffort,
+    split,
+    repeat,
     verifyReasoningEffort,
     maxSteps,
     maxTotalTokens,
@@ -286,7 +333,8 @@ async function main() {
   writeFileSync(out, `${JSON.stringify(run, null, 2)}\n`)
   writeFileSync(join(dirname(out), 'latest.json'), `${JSON.stringify(run, null, 2)}\n`)
 
-  const { scores, aggregate } = scoreRun(run)
+  const labelRows = loadLabels(LABELS_FILE)
+  const { scores, aggregate } = scoreRun(run, labelRows.length ? labelRows : null)
   const md = renderMarkdown(run, scores, aggregate)
   console.log(md)
   writeFileSync(out.replace(/\.json$/, '.md'), `${md}\n`)

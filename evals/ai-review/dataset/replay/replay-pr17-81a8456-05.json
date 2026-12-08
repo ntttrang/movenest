@@ -1,0 +1,38 @@
+{
+  "id": "replay-pr17-81a8456-05",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-17",
+    "medium",
+    "openai",
+    "large"
+  ],
+  "title": "Retry transient failures while reading the response body",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 17,
+    "commit": "81a845654d1510280f5e09a00315fda0ae73d85f",
+    "user": "github-actions[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "81a845654d1510280f5e09a00315fda0ae73d85f",
+  "pr": {
+    "title": "Replay of PR #17 at 81a8456",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "scripts/lib/openai-review/client.mjs",
+      "lines": [
+        94,
+        94
+      ],
+      "label": "Retry transient failures while reading the response body",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": []
+}

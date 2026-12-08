@@ -1,0 +1,44 @@
+{
+  "id": "replay-pr14-43e50e4-19",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-14",
+    "high",
+    "sourcery",
+    "large"
+  ],
+  "title": "Play boot continues after navigation",
+  "clean": false,
+  "severity": "high",
+  "source": {
+    "pr": 14,
+    "commit": "43e50e4652386ead59cee805b9fd0c0f39d23bcd",
+    "user": "sourcery-ai[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "43e50e4652386ead59cee805b9fd0c0f39d23bcd",
+  "pr": {
+    "title": "Replay of PR #14 at 43e50e4",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "web/src/main.ts",
+      "lines": [
+        964,
+        964
+      ],
+      "label": "Play boot continues after navigation",
+      "severity": "high"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "web/src/main.ts",
+      "line": 964,
+      "body": "**\ud83d\udfe0 High \u00b7 Play boot continues after navigation** When the user leaves a fixture play route while the initial play boot is waiting for auth, `ensurePlayBooted` resumes after `auth.currentSession()` and continues booting without checking the current route; with a fixture-camera query, its later `startFixture` starts the camera after the user has returned home. Cancel or invalidate pending play boots when the route changes, and verify the route is still play before starting activity or camera wo"
+    }
+  ]
+}

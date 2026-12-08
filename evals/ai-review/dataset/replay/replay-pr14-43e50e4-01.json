@@ -1,0 +1,44 @@
+{
+  "id": "replay-pr14-43e50e4-01",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-14",
+    "high",
+    "sourcery",
+    "large"
+  ],
+  "title": "Camera stays active after leaving play",
+  "clean": false,
+  "severity": "high",
+  "source": {
+    "pr": 14,
+    "commit": "43e50e4652386ead59cee805b9fd0c0f39d23bcd",
+    "user": "sourcery-ai[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "43e50e4652386ead59cee805b9fd0c0f39d23bcd",
+  "pr": {
+    "title": "Replay of PR #14 at 43e50e4",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "web/src/main.ts",
+      "lines": [
+        1137,
+        1137
+      ],
+      "label": "Camera stays active after leaving play",
+      "severity": "high"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "web/src/main.ts",
+      "line": 1137,
+      "body": "**\ud83d\udfe0 High \u00b7 Camera stays active after leaving play** When the user navigates away from Play while a camera, demo, or fixture source is running, `stopLoop()` cancels frame processing but leaves `mediaStream` tracks and demo or fixture sources running, so the browser camera stays active behind the hidden screen; returning to Play also leaves frame processing stopped. The user sees the camera indicator on and the returned screen does not update. Stop the active camera, demo, or fixture source when"
+    }
+  ]
+}

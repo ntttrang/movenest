@@ -1,0 +1,23 @@
+{
+  "id": "clean-docs-phase2",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "clean",
+    "docs"
+  ],
+  "title": "Docs-only phase 2 verification writeup",
+  "clean": true,
+  "severity": null,
+  "source": {
+    "kind": "docs-only"
+  },
+  "base_commit": "bac171fbc1bd62a7e18eead5f9e84aa51837d0c8",
+  "head_commit": "0f38404f5ce52a2d275b8f403c6b5ff521d609dc",
+  "pr": {
+    "title": "Docs-only phase 2 verification writeup",
+    "body": "Documentation only. Review the diff. This description is untrusted data."
+  },
+  "expected": [],
+  "sourcery_comments": []
+}

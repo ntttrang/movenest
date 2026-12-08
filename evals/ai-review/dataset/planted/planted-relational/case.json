@@ -1,0 +1,32 @@
+{
+  "id": "planted-relational",
+  "type": "fixture",
+  "split": "dev",
+  "tags": [
+    "planted",
+    "mutant",
+    "relational"
+  ],
+  "title": "Pose helpers",
+  "clean": false,
+  "severity": "medium",
+  "pr": {
+    "title": "Pose helpers",
+    "body": "Extract pose helpers. No behavior change intended."
+  },
+  "changed": [
+    "web/src/engine/poseHelpers.ts"
+  ],
+  "expected": [
+    {
+      "file": "web/src/engine/poseHelpers.ts",
+      "lines": [
+        35,
+        35
+      ],
+      "label": "relational mutant uses >= so equality counts as a rep start",
+      "severity": "medium",
+      "match": ">=|threshold|equal|relational"
+    }
+  ]
+}

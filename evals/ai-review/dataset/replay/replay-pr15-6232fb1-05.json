@@ -1,0 +1,45 @@
+{
+  "id": "replay-pr15-6232fb1-05",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-15",
+    "medium",
+    "sourcery",
+    "large"
+  ],
+  "title": "Blocked storage prevents onboarding",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 15,
+    "commit": "6232fb1c8a3996bfa006e15d0f89586aeb01cfd2",
+    "user": "sourcery-ai[bot]",
+    "note": "mapped from pre-rewrite review commits onto 6232fb1"
+  },
+  "base_commit": "566c7aa13bfa59b50e0c67b5b0cb7efa6ef99844",
+  "head_commit": "6232fb1c8a3996bfa006e15d0f89586aeb01cfd2",
+  "pr": {
+    "title": "Replay of PR #15 at 6232fb1",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "web/src/onboarding/privacy.ts",
+      "lines": [
+        7,
+        7
+      ],
+      "label": "Blocked storage prevents onboarding",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "web/src/onboarding/privacy.ts",
+      "line": 7,
+      "body": "**\ud83d\udfe1 Medium \u00b7 Blocked storage prevents onboarding** When the browser denies access to the `localStorage` property, `hasAcceptedPrivacy` and `acceptPrivacy` evaluate their default `localStorage` arguments before entering their `try` blocks; `createReadyCheck` or the privacy handler then throws, leaving onboarding unable to proceed. Resolve storage inside guarded code and handle unavailable storage without throwing. Also at `web/src/onboarding/privacy.ts:17`, `web/src/onboarding/readyCheck.ts:86"
+    }
+  ]
+}

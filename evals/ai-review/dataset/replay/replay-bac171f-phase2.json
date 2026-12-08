@@ -1,0 +1,64 @@
+{
+  "id": "replay-bac171f-phase2",
+  "type": "replay",
+  "split": "dev",
+  "tags": [
+    "real",
+    "bac171f",
+    "high"
+  ],
+  "title": "Phase 2 pre-fix defects (fixture squat, rule line, lazy chunks, round restart)",
+  "clean": false,
+  "severity": "high",
+  "source": {
+    "pr": null,
+    "commit": "8ade056cef6754a4585efd0a1ae072e451a42762",
+    "fix": "bac171fbc1bd62a7e18eead5f9e84aa51837d0c8",
+    "user": "phase2-verification"
+  },
+  "base_commit": "bac171fbc1bd62a7e18eead5f9e84aa51837d0c8",
+  "head_commit": "8ade056cef6754a4585efd0a1ae072e451a42762",
+  "pr": {
+    "title": "Replay of the pre-fix Phase 2 tree",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "web/src/engine/__fixtures__/squat-loop.ts",
+      "lines": [
+        42,
+        42
+      ],
+      "label": "fixture squat loop starts descending at t=0 so calibration never counts a rep",
+      "severity": "high"
+    },
+    {
+      "file": "web/src/activities/squatActivity.ts",
+      "lines": [
+        89,
+        89
+      ],
+      "label": "squat rule line uses 0.28 torso lengths but the counter threshold is 0.35",
+      "severity": "high"
+    },
+    {
+      "file": "web/vite.config.ts",
+      "lines": [
+        24,
+        26
+      ],
+      "label": "manualChunks pull activity chunks into the first-load graph",
+      "severity": "medium"
+    },
+    {
+      "file": "web/src/main.ts",
+      "lines": [
+        353,
+        353
+      ],
+      "label": "reset after a finished round does not restart the frame loop and can save twice",
+      "severity": "high"
+    }
+  ],
+  "sourcery_comments": []
+}

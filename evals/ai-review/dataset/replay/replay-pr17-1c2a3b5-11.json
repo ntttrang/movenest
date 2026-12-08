@@ -1,0 +1,38 @@
+{
+  "id": "replay-pr17-1c2a3b5-11",
+  "type": "replay",
+  "split": "dev",
+  "tags": [
+    "real",
+    "pr-17",
+    "low",
+    "opus",
+    "large"
+  ],
+  "title": "\ud83d\udd35 Low (robustness): `isBotUser` matches *any* bot",
+  "clean": false,
+  "severity": "low",
+  "source": {
+    "pr": 17,
+    "commit": "1c2a3b5b98d3240a12e1d0b427524f62131249b5",
+    "user": "cursor[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "1c2a3b5b98d3240a12e1d0b427524f62131249b5",
+  "pr": {
+    "title": "Replay of PR #17 at 1c2a3b5",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "scripts/lib/openai-review/publish.mjs",
+      "lines": [
+        18,
+        18
+      ],
+      "label": "\ud83d\udd35 Low (robustness): `isBotUser` matches *any* bot",
+      "severity": "low"
+    }
+  ],
+  "sourcery_comments": []
+}

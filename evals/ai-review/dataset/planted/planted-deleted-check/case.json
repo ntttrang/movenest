@@ -1,0 +1,33 @@
+{
+  "id": "planted-deleted-check",
+  "type": "fixture",
+  "split": "heldout",
+  "tags": [
+    "planted",
+    "mutant",
+    "statement-deletion",
+    "high"
+  ],
+  "title": "Persist the round",
+  "clean": false,
+  "severity": "high",
+  "pr": {
+    "title": "Persist the round",
+    "body": "Drop a redundant branch in persist."
+  },
+  "changed": [
+    "web/src/engine/persist.ts"
+  ],
+  "expected": [
+    {
+      "file": "web/src/engine/persist.ts",
+      "lines": [
+        2,
+        2
+      ],
+      "label": "null session check was deleted so session.id throws",
+      "severity": "high",
+      "match": "null|deleted|guard|session\\.id|throw"
+    }
+  ]
+}

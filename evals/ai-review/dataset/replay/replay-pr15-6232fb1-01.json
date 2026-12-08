@@ -1,0 +1,45 @@
+{
+  "id": "replay-pr15-6232fb1-01",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-15",
+    "high",
+    "sourcery",
+    "large"
+  ],
+  "title": "Two-player lobby never appears",
+  "clean": false,
+  "severity": "high",
+  "source": {
+    "pr": 15,
+    "commit": "6232fb1c8a3996bfa006e15d0f89586aeb01cfd2",
+    "user": "sourcery-ai[bot]",
+    "note": "mapped from pre-rewrite review commits onto 6232fb1"
+  },
+  "base_commit": "566c7aa13bfa59b50e0c67b5b0cb7efa6ef99844",
+  "head_commit": "6232fb1c8a3996bfa006e15d0f89586aeb01cfd2",
+  "pr": {
+    "title": "Replay of PR #15 at 6232fb1",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "web/src/onboarding/bootstrap.ts",
+      "lines": [
+        54,
+        54
+      ],
+      "label": "Two-player lobby never appears",
+      "severity": "high"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "web/src/onboarding/bootstrap.ts",
+      "line": 54,
+      "body": "**\ud83d\udfe0 High \u00b7 Two-player lobby never appears** When a caller expects Ready Check to support two players, `beginReadySession` sets `playersNeeded` to 1, so `tickReadyCheck` completes after the first player instead of entering the lobby; users cannot use the advertised two-player flow or slot assignment. Set `playersNeeded` from the requested session\u2019s player count. Also at `web/src/onboarding/bootstrap.ts:55`. \u2705 Addressed in b49185577301091bccd7de3aed39eb957b4b383f: The requested player count no"
+    }
+  ]
+}

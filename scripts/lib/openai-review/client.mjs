@@ -94,7 +94,8 @@ export function createOpenAIClient(opts) {
       input_tokens: 0,
       output_tokens: 0,
       total_tokens: 0,
-      input_tokens_details: { cached_tokens: 0 },
+      input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 },
+      cache_write_tokens: 0,
     }
     const addUsage = (u) => {
       if (!u) return
@@ -107,6 +108,11 @@ export function createOpenAIClient(opts) {
       usageAcc.input_tokens_details.cached_tokens += Number(
         u.input_tokens_details?.cached_tokens || 0,
       )
+      const writes = Number(
+        u.cache_write_tokens || u.input_tokens_details?.cache_write_tokens || 0,
+      )
+      usageAcc.cache_write_tokens += writes
+      usageAcc.input_tokens_details.cache_write_tokens += writes
     }
 
     for (let attempt = 1; ; attempt++) {
@@ -206,8 +212,10 @@ export function createOpenAIClient(opts) {
           input_tokens: usageAcc.input_tokens,
           output_tokens: usageAcc.output_tokens,
           total_tokens: usageAcc.total_tokens,
+          cache_write_tokens: usageAcc.cache_write_tokens,
           input_tokens_details: {
             cached_tokens: usageAcc.input_tokens_details.cached_tokens,
+            cache_write_tokens: usageAcc.input_tokens_details.cache_write_tokens,
           },
         },
       }

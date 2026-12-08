@@ -1,0 +1,38 @@
+{
+  "id": "replay-pr17-c0ae5da-05",
+  "type": "replay",
+  "split": "dev",
+  "tags": [
+    "real",
+    "pr-17",
+    "medium",
+    "openai",
+    "large"
+  ],
+  "title": "Pass the eval case selector as data rather than shell source",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 17,
+    "commit": "c0ae5da1781e1ba352e264cf80aa551e9a6f6bec",
+    "user": "github-actions[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "c0ae5da1781e1ba352e264cf80aa551e9a6f6bec",
+  "pr": {
+    "title": "Replay of PR #17 at c0ae5da",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": ".github/workflows/openai-review-eval.yml",
+      "lines": [
+        76,
+        76
+      ],
+      "label": "Pass the eval case selector as data rather than shell source",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": []
+}

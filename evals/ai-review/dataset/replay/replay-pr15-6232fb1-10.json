@@ -1,0 +1,45 @@
+{
+  "id": "replay-pr15-6232fb1-10",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-15",
+    "medium",
+    "sourcery",
+    "large"
+  ],
+  "title": "Framing guidance is asymmetric",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 15,
+    "commit": "6232fb1c8a3996bfa006e15d0f89586aeb01cfd2",
+    "user": "sourcery-ai[bot]",
+    "note": "mapped from pre-rewrite review commits onto 6232fb1"
+  },
+  "base_commit": "566c7aa13bfa59b50e0c67b5b0cb7efa6ef99844",
+  "head_commit": "6232fb1c8a3996bfa006e15d0f89586aeb01cfd2",
+  "pr": {
+    "title": "Replay of PR #15 at 6232fb1",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "web/src/onboarding/bootstrap.ts",
+      "lines": [
+        86,
+        86
+      ],
+      "label": "Framing guidance is asymmetric",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "web/src/onboarding/bootstrap.ts",
+      "line": 86,
+      "body": "**\ud83d\udfe1 Medium \u00b7 Framing guidance is asymmetric** When the video aspect ratio is not 1, `checkFraming` compares normalized `centerX` against thresholds scaled by the video aspect ratio. On common landscape video, the right-hand limit exceeds 1, so people far to the right are accepted while comparable left offsets are rejected; users get inconsistent framing guidance. Compare center and limits in the same coordinate space, or keep the normalized center limits independent of aspect ratio. \u2705 Address"
+    }
+  ]
+}

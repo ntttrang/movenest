@@ -1,0 +1,45 @@
+{
+  "id": "replay-pr15-6232fb1-09",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-15",
+    "medium",
+    "sourcery",
+    "large"
+  ],
+  "title": "Beginner framing remains strict",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 15,
+    "commit": "6232fb1c8a3996bfa006e15d0f89586aeb01cfd2",
+    "user": "sourcery-ai[bot]",
+    "note": "mapped from pre-rewrite review commits onto 6232fb1"
+  },
+  "base_commit": "566c7aa13bfa59b50e0c67b5b0cb7efa6ef99844",
+  "head_commit": "6232fb1c8a3996bfa006e15d0f89586aeb01cfd2",
+  "pr": {
+    "title": "Replay of PR #15 at 6232fb1",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "web/src/onboarding/bootstrap.ts",
+      "lines": [
+        53,
+        53
+      ],
+      "label": "Beginner framing remains strict",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "web/src/onboarding/bootstrap.ts",
+      "line": 53,
+      "body": "**\ud83d\udfe1 Medium \u00b7 Beginner framing remains strict** The bootstrap creates the Ready Check config without `beginner`, so `evaluateFraming` always takes the strict path and the claimed beginner relaxation for \u201cstep closer\u201d never applies in the running onboarding flow. Connect the beginner preset to the Ready Check config and pass it when creating a session. \u2705 Addressed in b49185577301091bccd7de3aed39eb957b4b383f: The bootstrap now explicitly sets `beginner: true` when creating the Ready Check config"
+    }
+  ]
+}

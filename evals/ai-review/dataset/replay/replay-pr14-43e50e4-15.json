@@ -1,0 +1,44 @@
+{
+  "id": "replay-pr14-43e50e4-15",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-14",
+    "medium",
+    "sourcery",
+    "large"
+  ],
+  "title": "Old filters overwrite current results",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 14,
+    "commit": "43e50e4652386ead59cee805b9fd0c0f39d23bcd",
+    "user": "sourcery-ai[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "43e50e4652386ead59cee805b9fd0c0f39d23bcd",
+  "pr": {
+    "title": "Replay of PR #14 at 43e50e4",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "web/src/main.ts",
+      "lines": [
+        848,
+        848
+      ],
+      "label": "Old filters overwrite current results",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "web/src/main.ts",
+      "line": 848,
+      "body": "**\ud83d\udfe1 Medium \u00b7 Old filters overwrite current results** When a filter changes again before an earlier store read resolves, `refreshLists()` starts asynchronous renders without ordering requests, so an earlier `renderLeaderboard()` can finish last and write results for stale filters into the current panel. Ignore results from stale refresh requests or serialize refreshes so only the latest filters are rendered. Also at `web/src/main.ts:849-850`. \u2705 Addressed in 9c0052595e4f560dd5bd3d7fcedf9a03cf1"
+    }
+  ]
+}

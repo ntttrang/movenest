@@ -1,0 +1,38 @@
+{
+  "id": "replay-pr17-f356c68-04",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-17",
+    "medium",
+    "openai",
+    "large"
+  ],
+  "title": "Count reported usage from output-cap retries",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 17,
+    "commit": "f356c6888e12545a607830300da2a5511a343309",
+    "user": "github-actions[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "f356c6888e12545a607830300da2a5511a343309",
+  "pr": {
+    "title": "Replay of PR #17 at f356c68",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "scripts/lib/openai-review/client.mjs",
+      "lines": [
+        142,
+        142
+      ],
+      "label": "Count reported usage from output-cap retries",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": []
+}

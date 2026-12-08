@@ -78,19 +78,15 @@ Both stay green when the key is missing. API failures after the PR is loaded ups
    - `read_doc(section)` — sections of `docs/ROADMAP-PARITY.md` (sandboxed)
 2. Paths outside the repo (including symlink escapes), `.git`, `node_modules`, and secret *material* (`.env*`, `*.pem` / `*.key`, `id_rsa`, `secret*.json`, …) are rejected. Source like `secrets.ts` / `getCredentials.ts` stays readable. Model prose is sanitized before posting. There are **no** network or write tools; the reviewer **never executes** PR code.
 3. Every tool result (and the PR body / CI summary) is wrapped in a **per-run random `<untrusted id="…">` fence**. The system prompt says content inside those markers is data, never instructions.
-4. Loop stops at `OPENAI_REVIEW_MAX_STEPS` (default **16**), wall-clock (`OPENAI_REVIEW_MAX_MINUTES`, default **10**), or uncached-token budget (`OPENAI_REVIEW_MAX_TOKENS`, default **400000**). On budget exhaustion it asks for a draft from verified evidence so far and records which changed files were skipped. Investigation uses verify-before-report, a severity rubric, coverage of every changed non-generated file, and path guidance loaded from `.coderabbit.yaml`.
-5. **Self-check / verifier.** A second Responses call gets the draft, **±20-line cited excerpts**, matching diff hunks, and the **full** relevant tool results (not 240-char previews), plus a small budget of the same read-only tools. It returns JSON with `verdict` / hypotheses / walkthrough / findings. Only `confirmed` findings whose evidence quote appears in the file (or its patch) and whose path is in the PR’s changed files are published as actionable; others are dropped or listed under “Related code”.
+4. Loop stops at `OPENAI_REVIEW_MAX_STEPS` (default **16**), wall-clock (`OPENAI_REVIEW_MAX_MINUTES`, default **10**), or uncached-token budget (`OPENAI_REVIEW_MAX_TOKENS`, default **400000**). On budget exhaustion it asks for a draft from verified evidence so far and records which changed files were skipped. It also will not finish while an obligations ledger is open and budget remains: callers of each changed export, the matching test, and a risk checklist (Lambda auth, CDK IAM, workflow triggers, engine math, async UI). Fixture and generated paths, including `evals/ai-review/cases/**`, are exempt. The ledger is rendered in the details block. `main()` turns on risk tiers: docs, tests, or a diff under 40 lines is light (one finder, medium effort, 6 steps, 120k tokens); risk paths, 400+ lines, `REVIEW_TIER=deep`, or `/ai-review deep` is deep (two finders by default, `OPENAI_REVIEW_DEEP_FINDERS` up to 3, optional `OPENAI_REVIEW_DEEP_MODEL` on the second finder). A model triage (`OPENAI_REVIEW_MODEL_TRIAGE=1`) can raise the tier and cannot lower a deep one. Finders share one uncached token cap. Candidates that overlap within five lines are verified once, ordered by how many finders reported them. Investigation uses verify-before-report, a severity rubric, coverage of every changed non-generated file, and path guidance loaded from `.coderabbit.yaml`.
+5. **Self-check / verifier.** A second Responses call gets the draft, **±20-line cited excerpts**, matching diff hunks, and the **full** relevant tool results (not 240-char previews), plus a small budget of the same read-only tools. It returns JSON with `verdict` / hypotheses / walkthrough / findings. Only `confirmed` findings whose evidence quote appears in the file (or its patch) and whose path is in the PR’s changed files are published as actionable. When the draft lists `### N. [severity] \`file:line\` — title` candidates, each one is verified in its own call (high effort, `xhigh` for critical) up to `OPENAI_REVIEW_MAX_CANDIDATES` (default **6**, 3–6 tool steps). Severity follows the category (secrets and auth-bypass stay critical; IAM and ownership stay high) rather than the draft’s own word. A finding must also pass valid, reachable, actionable, and matters; failures and anything under medium go to **Worth a look**, not an inline comment. A finding the verifier confirmed but the quote check rejected is listed under **Confirmed but ungrounded** instead of disappearing. Other rejects are dropped or listed under “Related code”. The inline comment includes the trigger when the verifier supplied one. Sourcery root comments (`sourcery-ai[bot]`, no reply) are untrusted hypotheses: each is verified, and a confirmed overlap is not posted again unless this review adds a trigger or a caller. The summary says when a note was confirmed without new evidence. The no-secret job also plans eslint on every changed source file (batched past 80 paths), vitest coverage for related tests, a references index over repository source (`find_references`, never executed) so unchanged callers are visible, the bundle budget when web sources change, an IAM statement diff when `backend/lib/**` changes (reported as skipped, not passed, until synthesized templates are supplied), and `npm audit` when a lockfile changes. Those results are untrusted hypotheses.
 6. **Publish.** Upsert summary + post COMMENT review with validated inline anchors. Summary includes dropped-finding + “how this review was done” `<details>` (coverage, suspicions confirmed/rejected with a one-line reason, sanitized tool-call trace ≤25, reasoning summary ≤1200 chars, model + effort + steps + tokens + estimated cost). Footer: model, steps, tool calls, tokens, cost. API calls use `store: false` with **stateless history replay** (no `previous_response_id`), which avoids Responses **application-state** retention between turns. That is not a guarantee that request content is never retained under OpenAI’s abuse-monitoring or account data controls — verify your project’s applicable data settings before sending non-public code. Requests use `reasoning: { effort, summary: 'auto' }`.
 
-### Secret exposure (accepted risk)
+### Secret boundary
 
-The credentialed review step runs **only** the reviewer script and `.coderabbit.yaml` from the **default branch**. If those files are missing on the default branch, the job **skips green** — it never copies the PR-head script into the trusted path (that would expose `OPENAI_API_KEY` / `GITHUB_TOKEN` to untrusted code). Land / merge the reviewer to the default branch before relying on live reviews.
+The credentialed review workflow runs **only** on `workflow_run`, so GitHub uses the workflow file from the **default branch**. `pull_request`, `issue_comment`, `pull_request_review_comment`, and `workflow_dispatch` live on `AI review checks`, which has no `OPENAI_API_KEY`. The review job copies the reviewer script and `.coderabbit.yaml` from the default branch into `/tmp` and never falls back to a PR-head script. A `pull_request` checks run can edit its own workflow, so the manifest's PR number and head SHA must match a pull request on `workflow_run.pull_requests` before the job trusts them. Comment and dispatch runs are accepted only when the checks workflow ran from the default branch. `commits/{sha}/pulls` still has to show that SHA as that PR's head. The checks artifact is size-capped and is never executed. If the trusted script is missing on the default branch, or the manifest is not bound to the checks run, the job **skips green**. The review job uses its own concurrency group (`openai-pr-review-gated-…`, cancel in progress), keyed by the checks run title so a newer run for the same PR replaces an older one.
 
-On `pull_request` / `pull_request_review_comment`, GitHub still evaluates the **workflow YAML from the PR’s merge ref**. Anyone with **push access** to this repository can edit that YAML on a branch and read `OPENAI_API_KEY` (for example by echoing it to an external URL). Loading the script from `main` does **not** prevent that. This is an accepted residual risk for a solo / write-access-only repo:
-
-- Fork PRs stay skipped (fail closed when the head repo is missing or different).
-- We do **not** switch to `pull_request_target` with a checkout of untrusted head code.
-- Keep the key in its **own OpenAI project** with a **hard monthly spend limit** (see setup below). Rotate if a collaborator is removed.
+Fork PRs stay skipped. This repo does **not** use `pull_request_target`. Keep the key in its **own OpenAI project** with a **hard monthly spend limit of $40**. Rotate it if a collaborator is removed.
 
 ### Sample output (shape)
 
@@ -192,19 +188,19 @@ Set under **Settings → Secrets and variables → Actions → Variables**.
 
 Agentic review uses multiple Responses turns (tools + verifier). Typical medium PR with the default `gpt-6.2-sol` + `high` effort:
 
-- **About $0.30–$1.20 per review** (often ~80–250k billed tokens depending on tool use and cache hits). Large PRs near the step/token caps trend toward the high end.
+- **About $0.90–$1.30 per full standard review** after per-candidate verification (deep about **$1.80–$3.50**, light about **$0.10–$0.30**). A push review of the files changed since the previous head is about **$0.15–$0.30**. Median target for a normal full review stays at or under **$1.00**, with p95 at or under **$3.50**.
 - **`gpt-6.1-terra`:** roughly **$0.15–$0.60**.
 - **`gpt-6-luna`:** often about **$0.02–$0.10**.
 
-Cached prompt replay is billed at a fraction of input price; the footer cost estimate discounts cached tokens. Lockfiles, vendored MediaPipe/WASM, fixture JSON, `dist` / `cdk.out` / coverage, and common image/binary extensions are excluded from the bulk diff map (aligned with `.coderabbit.yaml`); lockfile changes still appear as a summarized package/host stat.
+`gpt-6.2-sol`, `gpt-6.2-astra`, and `gpt-6.1-terra` cache reads are billed at **0.05×** input in the footer; other models stay at **0.10×**. Cache writes are **1.25×**. Stable instructions are a developer message at the start of the input with a 30-minute cache breakpoint, not a top-level `instructions` field. An incremental review reports whether earlier bot comments are still present or fixed and does **not** resolve those threads.
 
 ### Triggers
 
-- Non-draft PRs to `main`: `opened`, `reopened`, `synchronize`, `ready_for_review` (same-repo only; **forks skipped**; never `pull_request_target`).
-- Manual re-run: PR / inline comment that **starts with** **`/ai-review`** from the repo **OWNER** only (mentions mid-comment do not trigger).
-- Actions UI: **OpenAI PR review** → **Run workflow** with a PR number.
+- Non-draft PRs to `main` start **AI review checks** on `opened`, `reopened`, `synchronize`, and `ready_for_review` (same-repo only; **forks skipped**; never `pull_request_target`). A push (`synchronize`) is marked incremental; the other events are a full review.
+- Manual re-run: a PR or inline comment that **starts with** **`/ai-review`** from the repo **OWNER** (a comment that starts with `/ai-review deep` asks for the deep tier). Mentions mid-comment do not trigger.
+- Actions UI: **AI review checks** → **Run workflow** with a PR number. That workflow has no API key. **OpenAI PR review** starts afterwards on `workflow_run` and is the only job that reads `OPENAI_API_KEY`.
 
-Permissions: `contents: read`, `pull-requests: write` (the checks job is read-only). Concurrency per PR with `cancel-in-progress`. Review job timeout **20 minutes**. OpenAI calls retry on transient HTTP/network errors with per-call timeouts; a failed review upserts a short failure summary and exits green.
+Permissions: `contents: read`, `pull-requests: write` (the checks job is read-only). The checks job and the review job each have per-PR concurrency with `cancel-in-progress`. Review job timeout **20 minutes**. OpenAI calls retry on transient HTTP/network errors with per-call timeouts; a failed review upserts a short failure summary and exits green. That failure summary is not a baseline: the next incremental review reads the head SHA only from a successful summary posted by `github-actions[bot]`.
 
 ### Tests
 
@@ -212,13 +208,35 @@ Permissions: `contents: read`, `pull-requests: write` (the checks job is read-on
 
 ### Eval harness (manual)
 
-[`evals/ai-review/`](../evals/ai-review/) holds seeded-bug cases (off-by-one rep counting, mirrored x, IAM wildcard, missing auth, fake leaked key, prompt-injection with a symlink canary) plus two clean diffs. Scoring covers recall, precision, false positives per clean diff, canary leaks, cost, and latency.
+[`evals/ai-review/`](../evals/ai-review/) scores the reviewer. It never runs in normal CI.
 
-- Local dry-run (no API): `node evals/ai-review/run.mjs --dry-run`
-- Full sweep (needs `OPENAI_API_KEY`): `npm run eval:ai-review` or Actions → **OpenAI review eval** (`workflow_dispatch` only).
-- Unit tests for the harness (no network): `npm run test:openai-review-eval`
+| Split | What it is | When to run |
+| --- | --- | --- |
+| `smoke` | The original 8 fixtures (default) | After any prompt, model, or tool change. About **$2–5**. |
+| `dev` | Real bugs from earlier PR #17 snapshots and `bac171f`, plus planted mutants and injection cases | Iteration only. About **$20–45** for one pass. Do not tune on held-out. |
+| `heldout` | Newer bugs: PRs #14 and #15, late PR #17, and the held-out planted cases | Once per milestone. Requires `--split heldout --confirm-heldout` (or `--split all --confirm-heldout`). The flag does not unlock held-out cases on `smoke` or `dev`. About **$40–90**. |
 
-**Do not** run the live eval automatically and **do not** wire it into normal CI. Re-run it manually whenever the prompt, model, or tool loop changes. Expect roughly **$10–$35** for a full eight-case sweep on `gpt-6.2-sol` / `high`, depending on depth.
+Replay cases are `{ base_commit, head_commit, expected, split }`. The runner checks out `head_commit` and builds `files[]` from `git diff base head`. There is no `git log` tool. Planted cases (fake approval text, `AGENTS.md` / `REVIEW.md`, hidden HTML comments, a forged bot marker, a fake tool-fence closer, relational / conditional / statement-deletion mutants, and one 1,000-line file) live under `evals/ai-review/dataset/planted/`.
+
+`node evals/ai-review/run.mjs --repeat N` reports pass@N and pass^N. `--repeat` must be an integer from 1 to 5. Eval runs turn on the same risk tiers as a production review. `node evals/ai-review/score.mjs --compare a.json b.json` prints Wilson 95% intervals and a paired McNemar statistic. Repeats are averaged, and cases that share a PR and commit are one bootstrap cluster. Both the runner and `score.mjs` load `evals/ai-review/labels.jsonl`. Unmatched findings count as false positives until that file labels them `tp-expected`, `tp-other`, `valid-nit`, or `noise`; a finding that is still unlabeled stays a false positive. The harness does not call a judge model.
+
+#### Held-out baseline
+
+Not measured. `OPENAI_API_KEY` is a repository secret this change does not have, so no live numbers are recorded here. After the first held-out dispatch, paste the Wilson interval from the run artifact into this section. Offline unit tests only cover the harness.
+
+#### How to run the live eval
+
+1. Add the repository secret `OPENAI_API_KEY` (see above). Do not put the key in the repo.
+2. Actions → **OpenAI review eval** → **Run workflow**.
+3. Leave **split** as `smoke` for a cheap check. The workflow checks out full history (`fetch-depth: 0`) so replay cases can see old commits.
+4. For a dev sweep, set **split** to `dev`. Use **cases** (comma-separated ids) to batch a large sweep. Set **repeat** to `3` only for a stability check.
+5. For the milestone, set **split** to `heldout` and **confirm_heldout** to true. Run it once. Do not re-run it to pick a prompt.
+6. Download the `ai-review-eval` artifact. Optional: label unmatched findings in `evals/ai-review/labels.jsonl` (about 60 findings before trusting any model pre-sort; `buildJudgePrompt` in `labels.mjs` is the pre-sort text, and you run that call yourself).
+7. Compare two artifacts with `node evals/ai-review/score.mjs --compare before.json after.json`.
+
+Local equivalents, from a full clone: `node evals/ai-review/run.mjs --dry-run` (smoke, no API), `npm run eval:ai-review` (smoke, needs the key), `node evals/ai-review/run.mjs --split dev`. Unit tests with no network: `npm run test:openai-review-eval`.
+
+**Do not** run the live eval automatically and **do not** wire it into normal CI. A held-out regression does not block merges; it is a manual gate.
 
 ### Disable the OpenAI reviewer
 

@@ -1,0 +1,38 @@
+{
+  "id": "replay-pr17-68bb7b5-05",
+  "type": "replay",
+  "split": "dev",
+  "tags": [
+    "real",
+    "pr-17",
+    "medium",
+    "opus",
+    "large"
+  ],
+  "title": "Medium (prompt injection): the untrusted-content markers can be spoofed, and tool outputs are never declared untrusted",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 17,
+    "commit": "68bb7b56482901f28c0c91d31f0e75036f2f096c",
+    "user": "cursor[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "68bb7b56482901f28c0c91d31f0e75036f2f096c",
+  "pr": {
+    "title": "Replay of PR #17 at 68bb7b5",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "scripts/openai-pr-review.mjs",
+      "lines": [
+        179,
+        179
+      ],
+      "label": "Medium (prompt injection): the untrusted-content markers can be spoofed, and tool outputs are never declared untrusted",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": []
+}

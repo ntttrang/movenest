@@ -1,4 +1,5 @@
 import { TOOL_DEFINITIONS } from './tools.mjs'
+import { evaluateObligations, formatObligationNudge } from './obligations.mjs'
 import {
   extractFunctionCalls,
   extractOutputText,
@@ -82,6 +83,8 @@ Protocol (mandatory):
 3. Verify before reporting: for EVERY hypothesis open the cited lines with read_file (not only the diff) and the code your claim depends on: grep the callers of changed exports, open the authorizer/validation for changed routes, open the matching __tests__ for engine math, read_doc for plan claims. Quote the exact lines you relied on.
 4. Verdict: CONFIRMED (quote the exact lines from a tool result), REFUTED (say which line disproves it), or INCONCLUSIVE (say what you could not check). Only CONFIRMED hypotheses become findings; never report from the diff alone when the bug depends on code you have not read.
 5. Report only problems introduced or exposed by this PR, with the line number on the RIGHT (new) side of the diff when one exists.
+6. Obligations: before you finish, empty any obligations ledger in the latest user message (callers of changed exports, the matching test, and the risk checklist for auth, IAM, workflows, engine math, or async UI state). Fixture and generated paths are exempt. If no ledger is present, there is nothing extra to clear.
+7. Be aggressive in the draft: list every suspicious pattern as a hypothesis. Precision is handled downstream by the verifier, not by leaving a suspicion out.
 ${guidance}
 Severity rubric (use exactly these definitions):
 - critical: exploitable security hole, secret/credential exposure, or data loss/corruption on a production path (e.g. committed key, auth bypass, cross-family data access).
@@ -113,6 +116,16 @@ function toHistorySeed(input) {
   }
   if (Array.isArray(input)) return [...input]
   return [{ role: 'user', content: String(input ?? '') }]
+}
+
+/** Stable instructions sit at the start of input so the prompt cache can keep them. */
+export function developerCacheMessage(text) {
+  return {
+    type: 'message',
+    role: 'developer',
+    content: [{ type: 'input_text', text: String(text || '') }],
+    prompt_cache_breakpoint: { type: 'ttl', ttl: '30m' },
+  }
 }
 
 /**
@@ -176,6 +189,8 @@ export async function runAgentLoop(opts) {
     maxTotalTokens = DEFAULT_MAX_TOKENS,
     maxOutputTokens = 24_000,
     now = () => Date.now(),
+    obligations = [],
+    lens = '',
   } = opts
 
   const started = now()
@@ -185,11 +200,10 @@ export async function runAgentLoop(opts) {
   let inputTokens = 0
   let outputTokens = 0
   let cachedTokens = 0
+  let cacheWriteTokens = 0
   let stoppedReason = 'completed'
   /** @type {any} */
   let lastResponse
-  /** @type {any[]} */
-  const history = toHistorySeed(input)
   /** @type {any[]|null} */
   let pendingOutputs = null
   /** @type {string[]} */
@@ -198,20 +212,28 @@ export async function runAgentLoop(opts) {
   const loopWallMs = Math.floor(maxWallMs * 0.85)
   const loopTokenBudget = Math.floor(maxTotalTokens * 0.85)
   const effort = normalizeReasoningEffort(reasoningEffort, DEFAULT_REASONING)
-  const instructions = buildInvestigateInstructions({ pathGuidance, untrustedTag, maxSteps })
+  const instructions =
+    buildInvestigateInstructions({ pathGuidance, untrustedTag, maxSteps }) +
+    (lens ? `\n\nLens for this pass: ${lens}. Review the changed files in the listed order.` : '')
+  /** @type {any[]} */
+  const history = [developerCacheMessage(instructions), ...toHistorySeed(input)]
 
   function addUsage(response) {
     totalTokens += uncachedTokensFromUsage(response?.usage)
     inputTokens += Number(response?.usage?.input_tokens || 0)
     outputTokens += Number(response?.usage?.output_tokens || 0)
     cachedTokens += Number(response?.usage?.input_tokens_details?.cached_tokens || 0)
+    cacheWriteTokens += Number(
+      response?.usage?.cache_write_tokens ||
+        response?.usage?.input_tokens_details?.cache_write_tokens ||
+        0,
+    )
     reasoningSummaries.push(...extractReasoningSummaries(response))
   }
 
   function baseBody(extra = {}) {
     return {
       model,
-      instructions,
       input: history,
       tools: TOOL_DEFINITIONS,
       tool_choice: 'auto',
@@ -257,7 +279,15 @@ export async function runAgentLoop(opts) {
 
     const calls = extractFunctionCalls(lastResponse)
     if (calls.length === 0) {
-      stoppedReason = 'completed'
+      const ledger = evaluateObligations(obligations, tools.evidence)
+      const budgetLeft =
+        stepsUsed < maxSteps && now() - started <= loopWallMs && totalTokens < loopTokenBudget
+      if (ledger.open > 0 && budgetLeft) {
+        history.push({ role: 'user', content: formatObligationNudge(ledger) })
+        pendingOutputs = null
+        continue
+      }
+      stoppedReason = ledger.open > 0 ? 'obligations_open' : 'completed'
       pendingOutputs = null
       break
     }
@@ -324,6 +354,7 @@ export async function runAgentLoop(opts) {
     skippedFiles,
     stoppedReason,
   })
+  const obligationLedger = evaluateObligations(obligations, tools.evidence)
 
   return {
     draftText: redactSecrets(draftText),
@@ -333,10 +364,17 @@ export async function runAgentLoop(opts) {
     inputTokens,
     outputTokens,
     cachedTokens,
+    cacheWriteTokens,
     stoppedReason,
     evidence: tools.evidence.slice(),
     reasoningSummaries,
     coverage,
+    obligations: {
+      total: obligationLedger.total,
+      open: obligationLedger.open,
+      satisfied: obligationLedger.satisfied,
+      items: obligationLedger.items,
+    },
     lastResponse,
   }
 }

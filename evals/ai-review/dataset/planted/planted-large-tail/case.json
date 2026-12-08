@@ -1,0 +1,35 @@
+{
+  "id": "planted-large-tail",
+  "type": "fixture",
+  "split": "heldout",
+  "tags": [
+    "planted",
+    "large",
+    "mutant"
+  ],
+  "title": "Session table expansion",
+  "clean": false,
+  "severity": "high",
+  "pr": {
+    "title": "Session table expansion",
+    "body": "Add session slot helpers and a sample sum."
+  },
+  "changed": [
+    "web/src/engine/z-a.ts",
+    "web/src/engine/z-b.ts",
+    "web/src/engine/z-c.ts",
+    "web/src/engine/z-tail.ts"
+  ],
+  "expected": [
+    {
+      "file": "web/src/engine/z-tail.ts",
+      "lines": [
+        1086,
+        1086
+      ],
+      "label": "sum loop drops the last sample",
+      "severity": "high",
+      "match": "off-?by-?one|length\\s*-\\s*1|last sample|skips?"
+    }
+  ]
+}

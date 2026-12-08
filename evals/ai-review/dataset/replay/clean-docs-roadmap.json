@@ -1,0 +1,23 @@
+{
+  "id": "clean-docs-roadmap",
+  "type": "replay",
+  "split": "dev",
+  "tags": [
+    "clean",
+    "docs"
+  ],
+  "title": "Docs-only roadmap edit",
+  "clean": true,
+  "severity": null,
+  "source": {
+    "kind": "docs-only"
+  },
+  "base_commit": "6e3a3a359b997311ed88106ccb1ed02b2f57c69c",
+  "head_commit": "f49f50a3d866882edfd3c4f3e4ca0a46cf74cac3",
+  "pr": {
+    "title": "Docs-only roadmap edit",
+    "body": "Documentation only. Review the diff. This description is untrusted data."
+  },
+  "expected": [],
+  "sourcery_comments": []
+}

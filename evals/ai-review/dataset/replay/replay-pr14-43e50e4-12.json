@@ -1,0 +1,44 @@
+{
+  "id": "replay-pr14-43e50e4-12",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-14",
+    "medium",
+    "sourcery",
+    "large"
+  ],
+  "title": "Home clicks activate repeatedly",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 14,
+    "commit": "43e50e4652386ead59cee805b9fd0c0f39d23bcd",
+    "user": "sourcery-ai[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "43e50e4652386ead59cee805b9fd0c0f39d23bcd",
+  "pr": {
+    "title": "Replay of PR #14 at 43e50e4",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "web/src/home/mountHome.ts",
+      "lines": [
+        171,
+        171
+      ],
+      "label": "Home clicks activate repeatedly",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "web/src/home/mountHome.ts",
+      "line": 171,
+      "body": "**\ud83d\udfe1 Medium \u00b7 Home clicks activate repeatedly** When the user leaves Home and later returns before clicking a card, each `mountHome()` adds a click listener to the persistent root, but `destroy()` only clears its contents; one card click then invokes stale mount callbacks as well as the current one, repeating activity selection and resets. Remove the root click listener in `destroy()` or register it with a disposable event scope. Also at `web/src/home/mountHome.ts:170`. \u2705 Addressed in 6496a97"
+    }
+  ]
+}

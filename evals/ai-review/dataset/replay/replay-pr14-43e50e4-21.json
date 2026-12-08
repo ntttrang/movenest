@@ -1,0 +1,44 @@
+{
+  "id": "replay-pr14-43e50e4-21",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-14",
+    "medium",
+    "sourcery",
+    "large"
+  ],
+  "title": "Home shortcuts have no effect",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 14,
+    "commit": "43e50e4652386ead59cee805b9fd0c0f39d23bcd",
+    "user": "sourcery-ai[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "43e50e4652386ead59cee805b9fd0c0f39d23bcd",
+  "pr": {
+    "title": "Replay of PR #14 at 43e50e4",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "web/src/main.ts",
+      "lines": [
+        1072,
+        1072
+      ],
+      "label": "Home shortcuts have no effect",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "web/src/main.ts",
+      "line": 1072,
+      "body": "**\ud83d\udfe1 Medium \u00b7 Home shortcuts have no effect** When the user presses F or M on Home before entering Play, `mountHome()` dispatches `movenest:shell-action`, but its listener is installed only during `ensurePlayBooted()`; the shortcut therefore has no handler and produces no action. Register the shell-action listener before Home shortcuts can dispatch events. Also at `web/src/home/mountHome.ts:139`. \u2705 Addressed in 6496a97cfa0448f97c4fa93a259475f57cdadbb5: `wireShellActions()` is called during ap"
+    }
+  ]
+}

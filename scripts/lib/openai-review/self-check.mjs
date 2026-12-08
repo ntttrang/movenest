@@ -4,7 +4,7 @@ import {
   extractOutputText,
   extractFunctionCalls,
 } from './client.mjs'
-import { confidenceMeetsThreshold, uncachedTokensFromUsage } from './agent.mjs'
+import { confidenceMeetsThreshold, uncachedTokensFromUsage, developerCacheMessage } from './agent.mjs'
 import { resolveRepoPath, redactSecrets } from './paths.mjs'
 import { TOOL_DEFINITIONS } from './tools.mjs'
 import { newUntrustedTag, wrapUntrusted } from './untrusted.mjs'
@@ -79,6 +79,11 @@ export const FINDINGS_SCHEMA = {
           suggested_fix: { type: 'string' },
           suggestion: { type: 'string' },
           evidence: { type: 'string' },
+          trigger: { type: 'string' },
+          criterion_valid: { type: 'boolean' },
+          criterion_reachable: { type: 'boolean' },
+          criterion_actionable: { type: 'boolean' },
+          criterion_matters: { type: 'boolean' },
         },
         required: [
           'severity',
@@ -94,6 +99,11 @@ export const FINDINGS_SCHEMA = {
           'suggested_fix',
           'suggestion',
           'evidence',
+          'trigger',
+          'criterion_valid',
+          'criterion_reachable',
+          'criterion_actionable',
+          'criterion_matters',
         ],
       },
     },
@@ -328,12 +338,18 @@ export function filterFindings(findings, minConfidence, opts = {}) {
   const kept = []
   const dropped = []
   const related = []
+  const confirmedUngrounded = []
+  const worthALook = []
+  const inlineFloor = opts.inlineMinSeverity
+    ? SEVERITY_RANK[String(opts.inlineMinSeverity).toLowerCase()] || 0
+    : 0
   const seen = new Set()
   const changed = new Set(
     (opts.changedFiles || []).map((f) => String(f).replace(/^\.\//, '')),
   )
 
-  for (const f of list) {
+  for (const raw of list) {
+    const f = opts.mapSeverity ? { ...raw, severity: mapSeverity(raw.category, raw.severity) } : raw
     const file = String(f.file || '')
       .trim()
       .replace(/^\.\//, '')
@@ -362,7 +378,9 @@ export function filterFindings(findings, minConfidence, opts = {}) {
     if (opts.root) {
       const grounded = groundFinding({ ...f, file }, opts.root, opts.patches)
       if (!grounded.ok) {
-        dropped.push({ ...f, file, dropReason: grounded.reason })
+        const row = { ...f, file, dropReason: grounded.reason, confirmedUngrounded: true }
+        dropped.push(row)
+        confirmedUngrounded.push(row)
         continue
       }
       clearSuggestion = Boolean(grounded.clearSuggestion)
@@ -386,6 +404,14 @@ export function filterFindings(findings, minConfidence, opts = {}) {
           ? f.suggestion
           : '',
     }
+    if (criteriaRejected(f)) {
+      worthALook.push({ ...normalized, worthReason: 'failed a criterion check' })
+      continue
+    }
+    if (inlineFloor && (SEVERITY_RANK[String(f.severity || '').toLowerCase()] || 0) < inlineFloor) {
+      worthALook.push({ ...normalized, worthReason: 'below the inline severity floor' })
+      continue
+    }
     if (changed.size && file && !changed.has(file)) {
       related.push(normalized)
       continue
@@ -395,7 +421,26 @@ export function filterFindings(findings, minConfidence, opts = {}) {
 
   const order = { critical: 0, high: 1, medium: 2, low: 3 }
   kept.sort((a, b) => (order[a.severity] ?? 9) - (order[b.severity] ?? 9))
-  return { kept, dropped, related }
+  return { kept, dropped, related, confirmedUngrounded, worthALook }
+}
+
+const SEVERITY_RANK = { low: 1, medium: 2, high: 3, critical: 4 }
+
+/** Category wins over a self-rated severity word. Unknown categories keep the model value. */
+export function mapSeverity(category, modelSeverity) {
+  const cat = String(category || '').toLowerCase()
+  if (/secret|credential|key-leak|auth-bypass|command-injection|rce/.test(cat)) return 'critical'
+  if (/idor|ownership|auth|iam|wildcard|privilege/.test(cat)) return 'high'
+  if (/style|naming|format|nit/.test(cat)) return 'low'
+  const sev = String(modelSeverity || 'medium').toLowerCase()
+  return SEVERITY_RANK[sev] ? sev : 'medium'
+}
+
+function criteriaRejected(finding) {
+  const keys = ['criterion_valid', 'criterion_reachable', 'criterion_actionable', 'criterion_matters']
+  const present = keys.some((key) => typeof finding[key] === 'boolean')
+  if (!present) return false
+  return keys.some((key) => finding[key] === false)
 }
 
 export function countBySeverity(findings) {
@@ -416,8 +461,9 @@ For EACH draft finding:
 1. Read the cited source excerpt and diff hunk. If the excerpt is not enough, call read_file / grep / get_diff / list_dir (read-only) to open the cited lines, the callers, the guard, or the test. You have a small tool budget; use it on findings you cannot decide from the excerpt.
 2. Set verdict=confirmed ONLY if the cited lines really show the bug and no guard elsewhere prevents it. Otherwise verdict=refuted (name the line that disproves it in refutation_reason) or inconclusive (say what you could not check).
 3. evidence MUST quote at least one exact source line (without the "N|" line-number prefix) from the cited location. A finding whose quote is not in the file will be dropped automatically.
-4. Use the rubric: critical = exploitable security hole / secret exposure / data loss; high = wrong behavior on a main path or privilege issue; medium = edge/failure-case bug, missing validation, cost/resource leak, or a test that cannot fail; low = maintainability with a nameable risk. Drop style nits. Merge duplicates (same file and root cause).
-5. Prefer fewer, verified findings. Do not add new findings you did not verify with tools.
+4. Use the rubric: critical = exploitable security hole / secret exposure / data loss; high = wrong behavior on a main path or privilege issue; medium = edge/failure-case bug, missing validation, cost/resource leak, or a test that cannot fail; low = maintainability with a nameable risk. Drop style nits. Merge duplicates (same file and root cause). Do not treat the draft's own severity word as proof; severity follows the rubric and the category.
+5. For each finding set trigger to the input or sequence that breaks it, and answer the four checks independently: criterion_valid (the code really does this), criterion_reachable (a caller or user can hit it), criterion_actionable (the author can change it in this PR), criterion_matters (it is worth the author's time). A no on any check means verdict=refuted or inconclusive.
+6. Prefer fewer, verified findings. Do not add new findings you did not verify with tools.
 
 Also produce: walkthrough (one short description per changed file), sequence_note (end-to-end flow or "n/a"), hypotheses (ledger with status confirmed|refuted|inconclusive and a ONE-LINE reason in evidence), and per finding a kebab-case category, start_line (0 if unused), and suggestion (exact replacement lines when small and certain, else "").
 Return JSON matching the schema.`
@@ -437,6 +483,8 @@ export async function runSelfCheck(opts) {
     changedFiles = [],
     root,
     minConfidence = 'medium',
+    inlineMinSeverity,
+    mapSeverity: mapSeverityFlag = false,
     reasoningEffort = DEFAULT_VERIFY_REASONING,
     maxOutputTokens = 16_000,
     maxVerifySteps = DEFAULT_VERIFY_STEPS,
@@ -507,10 +555,14 @@ export async function runSelfCheck(opts) {
 
   const instructions = buildVerifierInstructions(untrustedTag)
   /** @type {any[]} */
-  const history = [{ role: 'user', content: [{ type: 'input_text', text: userText }] }]
+  const history = [
+    developerCacheMessage(instructions),
+    { role: 'user', content: [{ type: 'input_text', text: userText }] },
+  ]
   let inputTokens = 0
   let outputTokens = 0
   let cachedTokens = 0
+  let cacheWriteTokens = 0
   let totalTokens = 0
   let verifyToolCalls = 0
   let verifySteps = 0
@@ -525,7 +577,6 @@ export async function runSelfCheck(opts) {
     const response = await client.createResponse(
       {
         model,
-        instructions,
         input: history,
         ...(canUseTools
           ? { tools: VERIFY_TOOL_DEFINITIONS, tool_choice: last ? 'none' : 'auto' }
@@ -550,6 +601,11 @@ export async function runSelfCheck(opts) {
     inputTokens += Number(response.usage?.input_tokens || 0)
     outputTokens += Number(response.usage?.output_tokens || 0)
     cachedTokens += Number(response.usage?.input_tokens_details?.cached_tokens || 0)
+    cacheWriteTokens += Number(
+      response.usage?.cache_write_tokens ||
+        response.usage?.input_tokens_details?.cache_write_tokens ||
+        0,
+    )
     totalTokens += uncachedTokensFromUsage(response.usage)
     history.push(...(response.output ?? []))
 
@@ -580,10 +636,12 @@ export async function runSelfCheck(opts) {
     throw new Error(`Self-check JSON parse failed: ${err.message}: ${raw.slice(0, 300)}`)
   }
 
-  const { kept, dropped, related } = filterFindings(parsed.findings, minConfidence, {
+  const { kept, dropped, related, confirmedUngrounded, worthALook } = filterFindings(parsed.findings, minConfidence, {
     root,
     changedFiles,
     patches: patchMap,
+    inlineMinSeverity,
+    mapSeverity: mapSeverityFlag,
   })
 
   const changedSet = new Set(changedFiles.map((f) => String(f).replace(/^\.\//, '')))
@@ -601,12 +659,15 @@ export async function runSelfCheck(opts) {
     findings: kept,
     relatedFindings: related,
     droppedFindings: dropped,
+    confirmedUngrounded,
+    worthALook,
     dropped: dropped.length,
     usage: {
       input_tokens: inputTokens,
       output_tokens: outputTokens,
       total_tokens: inputTokens + outputTokens,
       cached_tokens: cachedTokens,
+      cache_write_tokens: cacheWriteTokens,
       uncached_budget_tokens: totalTokens,
       last: lastUsage,
     },

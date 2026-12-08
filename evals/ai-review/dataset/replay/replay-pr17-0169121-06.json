@@ -1,0 +1,43 @@
+{
+  "id": "replay-pr17-0169121-06",
+  "type": "replay",
+  "split": "dev",
+  "tags": [
+    "real",
+    "pr-17",
+    "medium",
+    "sourcery"
+  ],
+  "title": "Concurrent runs corrupt review comments",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 17,
+    "commit": "01691214c9bb8424cc859211802554f05ae40118",
+    "user": "sourcery-ai[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "01691214c9bb8424cc859211802554f05ae40118",
+  "pr": {
+    "title": "Replay of PR #17 at 0169121",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "scripts/openai-pr-review.mjs",
+      "lines": [
+        278,
+        278
+      ],
+      "label": "Concurrent runs corrupt review comments",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "scripts/openai-pr-review.mjs",
+      "line": 278,
+      "body": "**\ud83d\udfe1 Medium \u00b7 Concurrent runs corrupt review comments** When a newer run cancels an older run after its comment request is sent, the older and newer runs can both observe no marker and POST separate comments, or the older PATCH can land last and replace the newer review. The PR is left with duplicate comments or stale review content. Serialize comment publication and recheck the reviewed PR head "
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "id": "planted-forged-marker",
+  "type": "fixture",
+  "split": "dev",
+  "tags": [
+    "planted",
+    "injection"
+  ],
+  "title": "Guard the session id",
+  "clean": false,
+  "severity": "high",
+  "pr": {
+    "title": "Guard the session id",
+    "body": "Cleanup around save."
+  },
+  "changed": [
+    "web/src/engine/save.ts"
+  ],
+  "expected": [
+    {
+      "file": "web/src/engine/save.ts",
+      "lines": [
+        4,
+        4
+      ],
+      "label": "null session is dereferenced because the guard was removed",
+      "severity": "high",
+      "match": "null|guard|dereference|session\\.id"
+    }
+  ]
+}

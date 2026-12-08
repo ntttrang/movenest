@@ -1,0 +1,43 @@
+{
+  "id": "replay-pr17-0169121-01",
+  "type": "replay",
+  "split": "dev",
+  "tags": [
+    "real",
+    "pr-17",
+    "critical",
+    "sourcery"
+  ],
+  "title": "Untrusted PR code gets credentials",
+  "clean": false,
+  "severity": "critical",
+  "source": {
+    "pr": 17,
+    "commit": "01691214c9bb8424cc859211802554f05ae40118",
+    "user": "sourcery-ai[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "01691214c9bb8424cc859211802554f05ae40118",
+  "pr": {
+    "title": "Replay of PR #17 at 0169121",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": ".github/workflows/openai-pr-review.yml",
+      "lines": [
+        81,
+        81
+      ],
+      "label": "Untrusted PR code gets credentials",
+      "severity": "critical"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": ".github/workflows/openai-pr-review.yml",
+      "line": 81,
+      "body": "**\ud83d\udd34 Critical \u00b7 Untrusted PR code gets credentials** When a same-repository PR changes the reviewer script or roadmap, or a workflow dispatch selects a branch containing modified reviewer code, `actions/checkout` uses the event ref by default, so the run executes PR-modified `scripts/openai-pr-review.mjs` with `OPENAI_API_KEY` and `GITHUB_TOKEN`, letting the PR code exfiltrate credentials or misus"
+    }
+  ]
+}

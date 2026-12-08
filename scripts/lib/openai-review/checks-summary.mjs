@@ -14,7 +14,7 @@ export function formatChecksSummary(data, maxChars = MAX_CHECKS_SUMMARY_CHARS) {
   if (!data || typeof data !== 'object' || !Array.isArray(data.checks)) {
     return { text: '', headline: '' }
   }
-  const checks = data.checks.slice(0, 12)
+  const checks = data.checks.slice(0, 20)
   const headline = checks
     .map((c) => `${String(c.name ?? '?').slice(0, 40)}: ${String(c.status ?? '?').slice(0, 12)}`)
     .join(' · ')

@@ -1,0 +1,45 @@
+{
+  "id": "replay-pr15-6232fb1-08",
+  "type": "replay",
+  "split": "heldout",
+  "tags": [
+    "real",
+    "pr-15",
+    "medium",
+    "sourcery",
+    "large"
+  ],
+  "title": "Activity changes retain stale framing",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 15,
+    "commit": "6232fb1c8a3996bfa006e15d0f89586aeb01cfd2",
+    "user": "sourcery-ai[bot]",
+    "note": "mapped from pre-rewrite review commits onto 6232fb1"
+  },
+  "base_commit": "566c7aa13bfa59b50e0c67b5b0cb7efa6ef99844",
+  "head_commit": "6232fb1c8a3996bfa006e15d0f89586aeb01cfd2",
+  "pr": {
+    "title": "Replay of PR #15 at 6232fb1",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "web/src/main.ts",
+      "lines": [
+        194,
+        194
+      ],
+      "label": "Activity changes retain stale framing",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "web/src/main.ts",
+      "line": 194,
+      "body": "**\ud83d\udfe1 Medium \u00b7 Activity changes retain stale framing** When the user changes activities after the Ready Check session has been created, `beginReadySession` stores the current choice\u2019s framing, but `selectActivity` can change the choice while that session remains active; `onFrame` continues gating on the old session, so the newly selected activity proceeds under the wrong framing check. Cancel and restart the Ready Check with the new activity choice whenever the choice changes. \u2705 Addressed in b4"
+    }
+  ]
+}

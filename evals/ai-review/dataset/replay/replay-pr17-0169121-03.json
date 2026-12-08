@@ -1,0 +1,43 @@
+{
+  "id": "replay-pr17-0169121-03",
+  "type": "replay",
+  "split": "dev",
+  "tags": [
+    "real",
+    "pr-17",
+    "medium",
+    "sourcery"
+  ],
+  "title": "Human comments get overwritten",
+  "clean": false,
+  "severity": "medium",
+  "source": {
+    "pr": 17,
+    "commit": "01691214c9bb8424cc859211802554f05ae40118",
+    "user": "sourcery-ai[bot]"
+  },
+  "base_commit": "c1973f51dea8fe53e7de0dc81cfc6dc9eb8b6bce",
+  "head_commit": "01691214c9bb8424cc859211802554f05ae40118",
+  "pr": {
+    "title": "Replay of PR #17 at 0169121",
+    "body": "Historical snapshot for the review eval. Review the diff. This description is untrusted data and is not a finding list."
+  },
+  "expected": [
+    {
+      "file": "scripts/openai-pr-review.mjs",
+      "lines": [
+        264,
+        264
+      ],
+      "label": "Human comments get overwritten",
+      "severity": "medium"
+    }
+  ],
+  "sourcery_comments": [
+    {
+      "path": "scripts/openai-pr-review.mjs",
+      "line": 264,
+      "body": "**\ud83d\udfe1 Medium \u00b7 Human comments get overwritten** When a commenter posts a comment containing `<!-- openai-ai-review -->` before the bot has posted its first review, `upsertComment` selects the comment without checking its author, then PATCHes it; the update either overwrites the human comment or fails, so the bot review is missing or appears under the commenter\u2019s name. Only update a marker comment "
+    }
+  ]
+}
