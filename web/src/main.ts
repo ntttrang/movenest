@@ -20,6 +20,7 @@ import {
   stopStream,
   type CameraStatus,
 } from './camera/webcam'
+import { shouldProcessFrame } from './camera/frameGate'
 import {
   parseFixtureBlockMs,
   parseFixtureCameraParam,
@@ -737,13 +738,17 @@ function onFrame(now: number): void {
   if (!ctx || video.readyState < 2) return
   if (!fixtureCamera && !tracker) return
 
-  // Fixture streams may not advance currentTime; gate on rAF instead.
-  if (!fixtureCamera) {
-    if (video.currentTime === lastVideoTime) return
-    lastVideoTime = video.currentTime
-  } else if (now - lastTs < 8) {
-    // ~120 Hz cap is plenty; still allow timeScale catch-up via scaledNow
-  }
+  // Demo/fixture canvas.captureStream often leaves currentTime stuck (Safari).
+  // Gate those on rAF; live webcam still dedupes on currentTime.
+  const gate = shouldProcessFrame({
+    syntheticStream: !!(fixtureCamera || stopDemo),
+    videoCurrentTime: video.currentTime,
+    lastVideoTime,
+    nowMs: now,
+    lastTsMs: lastTs,
+  })
+  lastVideoTime = gate.nextLastVideoTime
+  if (!gate.process) return
 
   resizeOverlay()
 

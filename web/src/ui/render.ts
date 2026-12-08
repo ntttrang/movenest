@@ -8,7 +8,7 @@ function statusMessage(status: CameraStatus, detail?: string): string {
     case 'idle':
       return 'Allow the camera so MoveNest can see your movement.'
     case 'requesting':
-      return 'Waiting for camera permission…'
+      return detail ?? 'Waiting for camera permission…'
     case 'ready':
       return ''
     case 'denied':
