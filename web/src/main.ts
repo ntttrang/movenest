@@ -521,47 +521,32 @@ function launchCatalog(): void {
   catalogApi = null
   const gen = ++catalogGen
   const slots = defaultRuntimeSlots()
-  void import('./play/catalogSession')
-    .then(async (mod) => {
-      if (gen !== catalogGen) return
-      const blockMs = parseFixtureBlockMs()
-      const catchBot = fixtureCamera?.name === 'catch-bot' || fixtureName === 'catch-bot'
-      const dumpling = key === 'game:dumpling-catch'
-      if (dumpling) {
-        const { ensureDumplingAudio } = await import('./play/dumplingPreview')
-        await ensureDumplingAudio()
-        if (gen !== catalogGen) return
-      }
-      const api = await mod.attachCatalog({
-        key,
-        slots,
-        seed: catchBot ? 7 : undefined,
-        skipIntro: timeScale >= 4 || catchBot || demoMode,
-        practiceMs: catchBot || demoMode ? 0 : undefined,
-        introMs: catchBot || demoMode ? 0 : undefined,
-        ...(blockMs != null ? { blockMs } : {}),
-        onEvent: (event) => {
-          if (event.type === 'cue' && event.speak) audioBus.speak(event.cue)
-          if (event.type === 'sfx') audioBus.play(event.sound, { rate: event.rate })
-          if (dumpling && event.type === 'fx' && event.kind === 'spawn') {
-            void import('./play/dumplingPreview').then((p) => audioBus.music(p.DUMPLING_MUSIC))
-          }
-        },
-      })
-      if (gen !== catalogGen) {
-        api.abort()
-        return
-      }
-      catalogApi = api
-      catalogHold = false
-      sessionStartedAt = new Date().toISOString()
-    })
-    .catch((err) => {
-      if (gen === catalogGen) {
+  const catchBot = fixtureCamera?.name === 'catch-bot' || fixtureName === 'catch-bot'
+  const blockMs = parseFixtureBlockMs()
+  void import('./play/catalogLaunch').then((m) =>
+    m.runCatalogLaunch({
+      gen,
+      isCurrent: (g) => g === catalogGen,
+      key,
+      slots,
+      catchBot,
+      demoMode,
+      timeScale,
+      blockMs,
+      audioBus,
+      onReady: (api) => {
+        catalogApi = api
         catalogHold = false
-        console.warn('[catalog] launch failed', err)
-      }
-    })
+        sessionStartedAt = new Date().toISOString()
+      },
+      onAbort: () => {
+        catalogHold = false
+      },
+      onFail: () => {
+        catalogHold = false
+      },
+    }),
+  )
 }
 
 async function finishCatalog(): Promise<void> {
