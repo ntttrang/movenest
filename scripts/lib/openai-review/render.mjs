@@ -41,6 +41,7 @@ export function renderInlineComment({ finding, fingerprint }) {
   const badge = severityBadge(finding.severity)
   const title = sanitizeProse(finding.title, 200)
   const why = sanitizeProse(finding.why, 1500)
+  const trigger = finding.trigger ? sanitizeProse(finding.trigger, 400) : ''
   const evidence = finding.evidence
     ? sanitizeProse(finding.evidence, 800)
     : ''
@@ -49,6 +50,7 @@ export function renderInlineComment({ finding, fingerprint }) {
     `**[${badge}]** — ${title}`,
     '',
     why,
+    trigger ? `\n**Trigger:** ${trigger}` : '',
     evidence ? `\n_Evidence:_ ${evidence}` : '',
   ]
 
@@ -175,6 +177,7 @@ export function renderSummaryComment(opts) {
     skippedDupes = [],
     droppedFindings = [],
     confirmedUngrounded = [],
+    worthALook = [],
     coverage,
     hypotheses = [],
     evidence = [],
@@ -249,6 +252,18 @@ export function renderSummaryComment(opts) {
 
   const ungrounded = (confirmedUngrounded.length ? confirmedUngrounded : droppedFindings.filter((f) => f.confirmedUngrounded)).slice(0, 15)
   const otherDropped = droppedFindings.filter((f) => !f.confirmedUngrounded)
+  const worthBlock =
+    worthALook.length === 0
+      ? ''
+      : [
+          '### Worth a look',
+          'Not posted inline. Each item failed a criterion, sat under the inline floor, or was past the candidate cap.',
+          ...worthALook.slice(0, 12).map((f) => {
+            const loc = f.file ? `\`${escapePathForMarkdown(f.file)}${f.line ? `:${f.line}` : ''}\`` : ''
+            return `- ${loc} ${sanitizeProse(f.title || '(untitled)', 160)} — _${sanitizeProse(f.worthReason || 'not inlined', 140)}_`
+          }),
+        ].join('\n')
+
   const ungroundedBlock =
     ungrounded.length === 0
       ? ''
@@ -329,6 +344,7 @@ export function renderSummaryComment(opts) {
       : '',
     relatedBlocks,
     ungroundedBlock,
+    worthBlock,
     droppedBlock,
     how,
     '',

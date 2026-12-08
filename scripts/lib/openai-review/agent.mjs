@@ -84,6 +84,7 @@ Protocol (mandatory):
 4. Verdict: CONFIRMED (quote the exact lines from a tool result), REFUTED (say which line disproves it), or INCONCLUSIVE (say what you could not check). Only CONFIRMED hypotheses become findings; never report from the diff alone when the bug depends on code you have not read.
 5. Report only problems introduced or exposed by this PR, with the line number on the RIGHT (new) side of the diff when one exists.
 6. Obligations: before you finish, empty any obligations ledger in the latest user message (callers of changed exports, the matching test, and the risk checklist for auth, IAM, workflows, engine math, or async UI state). Fixture and generated paths are exempt. If no ledger is present, there is nothing extra to clear.
+7. Be aggressive in the draft: list every suspicious pattern as a hypothesis. Precision is handled downstream by the verifier, not by leaving a suspicion out.
 ${guidance}
 Severity rubric (use exactly these definitions):
 - critical: exploitable security hole, secret/credential exposure, or data loss/corruption on a production path (e.g. committed key, auth bypass, cross-family data access).

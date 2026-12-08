@@ -27,6 +27,11 @@ import {
   DEFAULT_VERIFY_STEPS,
 } from './lib/openai-review/self-check.mjs'
 import {
+  extractCandidates,
+  verifyCandidates,
+  DEFAULT_MAX_CANDIDATES,
+} from './lib/openai-review/candidates.mjs'
+import {
   newUntrustedTag,
   wrapUntrusted,
   truncatePrBody,
@@ -253,6 +258,7 @@ export async function runReview(opts) {
     reasoningEffort = DEFAULT_REASONING,
     verifyReasoningEffort = DEFAULT_VERIFY_REASONING,
     maxVerifySteps = DEFAULT_VERIFY_STEPS,
+    maxCandidates = DEFAULT_MAX_CANDIDATES,
     guidanceConfigPath,
     checksSummaryFile,
   } = opts
@@ -338,7 +344,7 @@ export async function runReview(opts) {
     obligations,
   })
 
-  const checked = await runSelfCheck({
+  const verifyOpts = {
     client,
     model,
     draftText: agent.draftText,
@@ -354,7 +360,13 @@ export async function runReview(opts) {
     withheldPaths: withheldFiles,
     untrustedTag,
     checksSummary: checks.text,
-  })
+    inlineMinSeverity: 'medium',
+    mapSeverity: true,
+  }
+  const candidates = extractCandidates(agent.draftText)
+  const checked = candidates.length
+    ? await verifyCandidates({ ...verifyOpts, candidates, maxCandidates })
+    : await runSelfCheck(verifyOpts)
 
   const inputTokens =
     Number(agent.inputTokens || 0) + Number(checked.usage?.input_tokens || 0)
@@ -398,6 +410,7 @@ export async function runReview(opts) {
       reasoningSummaries: agent.reasoningSummaries,
       droppedFindings: checked.droppedFindings,
       confirmedUngrounded: checked.confirmedUngrounded,
+      worthALook: checked.worthALook,
       relatedFindings: checked.relatedFindings,
       withheldFiles,
       checksHeadline: checks.headline,
@@ -452,6 +465,9 @@ export async function main(deps = {}) {
     'OPENAI_REVIEW_VERIFY_REASONING',
     DEFAULT_VERIFY_REASONING,
   )
+  const maxCandidates =
+    Number(process.env.OPENAI_REVIEW_MAX_CANDIDATES || DEFAULT_MAX_CANDIDATES) ||
+    DEFAULT_MAX_CANDIDATES
   const apiUrl = (process.env.GITHUB_API_URL || 'https://api.github.com').replace(
     /\/$/,
     '',
@@ -505,6 +521,7 @@ export async function main(deps = {}) {
       minConfidence,
       reasoningEffort,
       verifyReasoningEffort,
+      maxCandidates,
       guidanceConfigPath: process.env.REVIEW_GUIDANCE_FILE?.trim() || undefined,
       checksSummaryFile: process.env.CHECKS_SUMMARY_FILE?.trim() || undefined,
     })

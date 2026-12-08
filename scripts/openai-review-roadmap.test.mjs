@@ -11,7 +11,8 @@ import {
 import { runAgentLoop } from './lib/openai-review/agent.mjs'
 import { createToolRunner } from './lib/openai-review/tools.mjs'
 import { renderHowThisReviewWasDone, renderSummaryComment } from './lib/openai-review/render.mjs'
-import { filterFindings } from './lib/openai-review/self-check.mjs'
+import { filterFindings, mapSeverity } from './lib/openai-review/self-check.mjs'
+import { extractCandidates, verifyCandidates } from './lib/openai-review/candidates.mjs'
 
 function msg(text) {
   return {
@@ -60,6 +61,120 @@ describe('confirmed but ungrounded', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe('per-finding verification', () => {
+  it('maps severity from the category and keeps a failed criterion out of the inline set', () => {
+    assert.equal(mapSeverity('secret-exposure', 'low'), 'critical')
+    assert.equal(mapSeverity('iam-wildcard', 'low'), 'high')
+    assert.equal(mapSeverity('naming', 'high'), 'low')
+    const { kept, worthALook } = filterFindings(
+      [
+        {
+          severity: 'low',
+          confidence: 'high',
+          verdict: 'confirmed',
+          file: 'src/a.ts',
+          line: 1,
+          title: 'style only',
+          category: 'naming',
+          evidence: 'const n = 1',
+          criterion_valid: true,
+          criterion_reachable: true,
+          criterion_actionable: false,
+          criterion_matters: true,
+        },
+      ],
+      'medium',
+      {
+        root: '/tmp',
+        changedFiles: ['src/a.ts'],
+        patches: new Map([['src/a.ts', '@@ -1 +1 @@\n+const n = 1\n']]),
+        mapSeverity: true,
+        inlineMinSeverity: 'medium',
+      },
+    )
+    assert.equal(kept.length, 0)
+    assert.equal(worthALook.length, 1)
+    assert.match(worthALook[0].worthReason, /criterion/)
+  })
+
+  it('verifies each candidate on its own call and sends the rest to worth-a-look', async () => {
+    const calls = []
+    const client = {
+      async createResponse(body) {
+        calls.push(body)
+        return {
+          output: [
+            {
+              type: 'message',
+              content: [
+                {
+                  type: 'output_text',
+                  text: JSON.stringify({
+                    summary: 'ok',
+                    findings: [
+                      {
+                        severity: 'high',
+                        confidence: 'high',
+                        verdict: 'confirmed',
+                        file: 'src/a.ts',
+                        line: 1,
+                        title: 'real bug',
+                        category: 'crash',
+                        evidence: 'const n = 1',
+                        why: 'breaks',
+                        trigger: 'n is 0',
+                        criterion_valid: true,
+                        criterion_reachable: true,
+                        criterion_actionable: true,
+                        criterion_matters: true,
+                      },
+                    ],
+                  }),
+                },
+              ],
+            },
+          ],
+          usage: { input_tokens: 10, output_tokens: 5, input_tokens_details: { cached_tokens: 0 } },
+        }
+      },
+    }
+    const draft = [
+      '### 1. [high] `src/a.ts:1` — real bug',
+      '### 2. [low] `src/b.ts:2` — nit',
+      '### 3. [medium] `src/c.ts:3` — extra',
+    ].join('\n')
+    const candidates = extractCandidates(draft)
+    assert.equal(candidates.length, 3)
+    const checked = await verifyCandidates({
+      client,
+      model: 'gpt-6.2-sol',
+      candidates,
+      maxCandidates: 1,
+      draftText: draft,
+      evidence: [],
+      changedFiles: ['src/a.ts', 'src/b.ts', 'src/c.ts'],
+      root: '/tmp',
+      patches: new Map([['src/a.ts', '@@ -1 +1 @@\n+const n = 1\n']]),
+      minConfidence: 'medium',
+    })
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].reasoning.effort, 'high')
+    assert.equal(checked.findings.length, 1)
+    assert.equal(checked.worthALook.length, 2)
+    const critical = await verifyCandidates({
+      client,
+      model: 'gpt-6.2-sol',
+      candidates: extractCandidates('### 1. [critical] `src/a.ts:1` — leak'),
+      maxCandidates: 1,
+      evidence: [],
+      changedFiles: ['src/a.ts'],
+      root: '/tmp',
+      patches: new Map([['src/a.ts', '@@ -1 +1 @@\n+const n = 1\n']]),
+    })
+    assert.equal(critical && calls.at(-1).reasoning.effort, 'xhigh')
   })
 })
 
