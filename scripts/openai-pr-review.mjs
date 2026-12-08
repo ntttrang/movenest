@@ -49,6 +49,12 @@ import {
 import { estimateCostUsd } from './lib/openai-review/pricing.mjs'
 import { buildObligations } from './lib/openai-review/obligations.mjs'
 import {
+  changedLineCount,
+  resolveTier,
+  tierProfile,
+  dedupeCandidates,
+} from './lib/openai-review/tiers.mjs'
+import {
   publishReviewArtifacts,
   upsertSummaryComment,
 } from './lib/openai-review/publish.mjs'
@@ -259,6 +265,9 @@ export async function runReview(opts) {
     verifyReasoningEffort = DEFAULT_VERIFY_REASONING,
     maxVerifySteps = DEFAULT_VERIFY_STEPS,
     maxCandidates = DEFAULT_MAX_CANDIDATES,
+    tiering = false,
+    modelTriage = false,
+    tierHint = '',
     guidanceConfigPath,
     checksSummaryFile,
   } = opts
@@ -328,21 +337,87 @@ export async function runReview(opts) {
     root,
   })
 
-  const agent = await runAgentLoop({
-    client,
-    tools,
-    model,
-    input,
-    pathGuidance,
-    changedFiles,
-    skippedFiles,
-    untrustedTag,
-    reasoningEffort,
-    maxSteps,
-    maxWallMs,
-    maxTotalTokens,
-    obligations,
-  })
+  let reportedEffort = reasoningEffort
+  let reportedTier = 'standard'
+  const finderRuns = []
+  if (tiering) {
+    reportedTier = await resolveTier({
+      client,
+      changedFiles,
+      lineCount: changedLineCount(patches),
+      tierHint,
+      modelTriage,
+    })
+    const profile = tierProfile(reportedTier, process.env)
+    reportedEffort = profile.effort
+    const sharedCap = Math.min(maxTotalTokens, profile.maxTokens)
+    let spent = 0
+    for (let i = 0; i < profile.finders; i++) {
+      const remaining = sharedCap - spent
+      if (remaining < 20_000 && i > 0) break
+      const ordered = changedFiles.slice(i).concat(changedFiles.slice(0, i))
+      const finderModel =
+        i === 1 && process.env.OPENAI_REVIEW_DEEP_MODEL
+          ? process.env.OPENAI_REVIEW_DEEP_MODEL
+          : model
+      const listed = changedFiles.map((file) => `- ${file}`).join('\n')
+      const finderInput = listed
+        ? input.replace(listed, ordered.map((file) => `- ${file}`).join('\n'))
+        : input
+      finderRuns.push(
+        await runAgentLoop({
+          client,
+          tools,
+          model: finderModel,
+          input: finderInput,
+          pathGuidance,
+          changedFiles: ordered,
+          skippedFiles,
+          untrustedTag,
+          reasoningEffort: profile.effort,
+          maxSteps: Math.min(maxSteps, profile.maxSteps),
+          maxWallMs,
+          maxTotalTokens: remaining,
+          obligations,
+          lens: profile.lenses[i] || '',
+        }),
+      )
+      spent += finderRuns.at(-1).totalTokens || 0
+    }
+  } else {
+    finderRuns.push(
+      await runAgentLoop({
+        client,
+        tools,
+        model,
+        input,
+        pathGuidance,
+        changedFiles,
+        skippedFiles,
+        untrustedTag,
+        reasoningEffort,
+        maxSteps,
+        maxWallMs,
+        maxTotalTokens,
+        obligations,
+      }),
+    )
+  }
+
+  const agent = {
+    ...finderRuns[0],
+    draftText: finderRuns.map((run) => run.draftText).filter(Boolean).join('\n\n'),
+    stepsUsed: finderRuns.reduce((sum, run) => sum + (run.stepsUsed || 0), 0),
+    toolCalls: finderRuns.reduce((sum, run) => sum + (run.toolCalls || 0), 0),
+    totalTokens: finderRuns.reduce((sum, run) => sum + (run.totalTokens || 0), 0),
+    inputTokens: finderRuns.reduce((sum, run) => sum + (run.inputTokens || 0), 0),
+    outputTokens: finderRuns.reduce((sum, run) => sum + (run.outputTokens || 0), 0),
+    cachedTokens: finderRuns.reduce((sum, run) => sum + (run.cachedTokens || 0), 0),
+    evidence: tools.evidence.slice(),
+    reasoningSummaries: finderRuns.flatMap((run) => run.reasoningSummaries || []),
+    coverage: finderRuns.at(-1).coverage,
+    obligations: finderRuns.at(-1).obligations,
+  }
 
   const verifyOpts = {
     client,
@@ -363,7 +438,7 @@ export async function runReview(opts) {
     inlineMinSeverity: 'medium',
     mapSeverity: true,
   }
-  const candidates = extractCandidates(agent.draftText)
+  const candidates = dedupeCandidates(extractCandidates(agent.draftText))
   const checked = candidates.length
     ? await verifyCandidates({ ...verifyOpts, candidates, maxCandidates })
     : await runSelfCheck(verifyOpts)
@@ -388,7 +463,8 @@ export async function runReview(opts) {
     estimatedCostUsd,
     meta: {
       model,
-      reasoningEffort,
+      reasoningEffort: reportedEffort,
+      tier: reportedTier,
       headSha: pr.head?.sha,
       stoppedReason: agent.stoppedReason,
       stoppedNote: checked.stoppedNote,
@@ -522,6 +598,9 @@ export async function main(deps = {}) {
       reasoningEffort,
       verifyReasoningEffort,
       maxCandidates,
+      tiering: true,
+      modelTriage: process.env.OPENAI_REVIEW_MODEL_TRIAGE === '1',
+      tierHint: process.env.REVIEW_TIER?.trim() || '',
       guidanceConfigPath: process.env.REVIEW_GUIDANCE_FILE?.trim() || undefined,
       checksSummaryFile: process.env.CHECKS_SUMMARY_FILE?.trim() || undefined,
     })

@@ -53,7 +53,8 @@ function addUsage(into, usage) {
 export async function verifyCandidates(opts) {
   const { candidates = [], maxCandidates = DEFAULT_MAX_CANDIDATES, ...rest } = opts
   const ranked = [...candidates].sort(
-    (a, b) => (SEVERITY_RANK[b.severity] || 0) - (SEVERITY_RANK[a.severity] || 0),
+    (a, b) =>
+      (b.votes || 0) - (a.votes || 0) || (SEVERITY_RANK[b.severity] || 0) - (SEVERITY_RANK[a.severity] || 0),
   )
   const selected = ranked.slice(0, Math.max(0, maxCandidates))
   const overflow = ranked.slice(Math.max(0, maxCandidates))

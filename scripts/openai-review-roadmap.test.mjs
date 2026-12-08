@@ -13,6 +13,7 @@ import { createToolRunner } from './lib/openai-review/tools.mjs'
 import { renderHowThisReviewWasDone, renderSummaryComment } from './lib/openai-review/render.mjs'
 import { filterFindings, mapSeverity } from './lib/openai-review/self-check.mjs'
 import { extractCandidates, verifyCandidates } from './lib/openai-review/candidates.mjs'
+import { classifyRiskTier, clampTier, tierProfile, resolveTier, dedupeCandidates } from './lib/openai-review/tiers.mjs'
 
 function msg(text) {
   return {
@@ -175,6 +176,51 @@ describe('per-finding verification', () => {
       patches: new Map([['src/a.ts', '@@ -1 +1 @@\n+const n = 1\n']]),
     })
     assert.equal(critical && calls.at(-1).reasoning.effort, 'xhigh')
+  })
+})
+
+describe('risk tiers', () => {
+  it('keeps deep when the diff touches a risk path or the hint says deep, and light for docs or a small diff', () => {
+    assert.equal(classifyRiskTier({ changedFiles: ['backend/lib/stack.ts'], lineCount: 10 }), 'deep')
+    assert.equal(classifyRiskTier({ changedFiles: ['web/src/ui/a.ts'], lineCount: 10 }), 'deep')
+    assert.equal(classifyRiskTier({ changedFiles: ['docs/a.md'], tierHint: 'deep' }), 'deep')
+    assert.equal(classifyRiskTier({ changedFiles: ['src/a.ts'], lineCount: 400 }), 'deep')
+    assert.equal(classifyRiskTier({ changedFiles: ['docs/a.md'], lineCount: 80 }), 'light')
+    assert.equal(classifyRiskTier({ changedFiles: ['src/a.ts'], lineCount: 12 }), 'light')
+    assert.equal(classifyRiskTier({ changedFiles: ['src/a.ts'], lineCount: 80 }), 'standard')
+    assert.equal(tierProfile('light').effort, 'medium')
+    assert.equal(tierProfile('light').maxSteps, 6)
+    assert.equal(tierProfile('deep', { OPENAI_REVIEW_DEEP_FINDERS: '3' }).finders, 3)
+    assert.equal(tierProfile('deep').finders, 2)
+  })
+
+  it('does not let a model light answer lower a deterministic deep tier', async () => {
+    assert.equal(clampTier('deep', 'light'), 'deep')
+    assert.equal(clampTier('light', 'deep'), 'deep')
+    const client = {
+      async createResponse() {
+        return { output: [{ type: 'message', content: [{ type: 'output_text', text: 'light' }] }] }
+      },
+    }
+    const tier = await resolveTier({
+      client,
+      modelTriage: true,
+      changedFiles: ['.github/workflows/ci.yml'],
+      lineCount: 20,
+    })
+    assert.equal(tier, 'deep')
+  })
+
+  it('counts overlapping candidates once and orders by votes', () => {
+    const merged = dedupeCandidates([
+      { file: 'a.ts', line: 10, severity: 'medium', title: 'one', draft: 'a' },
+      { file: 'a.ts', line: 12, severity: 'high', title: 'two', draft: 'b' },
+      { file: 'b.ts', line: 1, severity: 'critical', title: 'three', draft: 'c' },
+    ])
+    assert.equal(merged.length, 2)
+    assert.equal(merged[0].votes, 2)
+    assert.equal(merged[0].severity, 'high')
+    assert.equal(merged[1].file, 'b.ts')
   })
 })
 

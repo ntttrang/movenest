@@ -180,6 +180,7 @@ export async function runAgentLoop(opts) {
     maxOutputTokens = 24_000,
     now = () => Date.now(),
     obligations = [],
+    lens = '',
   } = opts
 
   const started = now()
@@ -202,7 +203,9 @@ export async function runAgentLoop(opts) {
   const loopWallMs = Math.floor(maxWallMs * 0.85)
   const loopTokenBudget = Math.floor(maxTotalTokens * 0.85)
   const effort = normalizeReasoningEffort(reasoningEffort, DEFAULT_REASONING)
-  const instructions = buildInvestigateInstructions({ pathGuidance, untrustedTag, maxSteps })
+  const instructions =
+    buildInvestigateInstructions({ pathGuidance, untrustedTag, maxSteps }) +
+    (lens ? `\n\nLens for this pass: ${lens}. Review the changed files in the listed order.` : '')
 
   function addUsage(response) {
     totalTokens += uncachedTokensFromUsage(response?.usage)
