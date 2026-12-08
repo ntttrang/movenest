@@ -99,6 +99,14 @@ import { drawCountdownOverlay, drawFramingBanner } from './engine/draw'
 import { createIdentityTracker } from './engine/identity'
 import { checkFraming } from './engine/landmarks'
 import { PerfMonitor } from './engine/perf'
+/** Lazy Ready Check controller (loaded from onboarding/bootstrap). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ReadySession = {
+  getState: () => { baseline: { capturedAtMs: number } | null } | null
+  onFrame: (input: any) => boolean
+  handleKey: (key: string, code: string) => 'handled' | 'done' | 'ignore'
+  destroy: () => void
+}
 
 const MAX_PLAYERS = 2
 const DEMO_IMAGE = '/sample-pose.jpg'
@@ -167,11 +175,21 @@ let refreshChain: Promise<void> = Promise.resolve()
 let saveGen = 0
 let saveChain: Promise<void> = Promise.resolve()
 let shellActionsWired = false
+let sessionBaseline: { capturedAtMs: number } | null = null
+let readySession: ReadySession | null = null
+/** True while the Ready Check chunk is loading / mounting (blocks countdown). */
+let readyPending = false
+/** Bumps to cancel stale Ready Check imports. */
+let readyGen = 0
 const identity = createIdentityTracker(MAX_PLAYERS)
 const perf = new PerfMonitor()
 
 function stopPlaySources(): void {
   stopLoop()
+  readyGen += 1
+  readyPending = false
+  readySession?.destroy()
+  readySession = null
   stopStream(mediaStream)
   mediaStream = null
   stopDemo?.()
@@ -232,6 +250,57 @@ function wireFamilyPlayerControls(): void {
     })
   }
   void loadFamilyPlayers()
+}
+
+function startReadyCheckOrCountdown(): void {
+  readySession?.destroy()
+  readySession = null
+  const q = new URLSearchParams(location.search)
+  const force = q.get('ready') === '1'
+  // Skip Ready Check for the active fixture/demo stream only — not merely because
+  // the page was opened with ?camera=fixture:… (live camera after that should gate).
+  if (
+    q.get('ready') === '0' ||
+    q.get('skipReady') === '1' ||
+    (!force && (fixtureCamera || stopDemo)) ||
+    !appRoot
+  ) {
+    readyPending = false
+    beginCountdownThenActivity()
+    return
+  }
+  const host = appRoot
+  const gen = ++readyGen
+  readyPending = true
+  void import('./onboarding/bootstrap')
+    .then(async (m) => {
+      if (gen !== readyGen || !appRoot) return
+      const r = await m.beginReadySession({
+        host,
+        choice: activityChoice,
+        familyPlayers,
+        activePlayerId,
+        lastBaseline: sessionBaseline as import('./engine/types').Baseline | null,
+        hasFixture: !!fixtureCamera,
+        isDemo: !!stopDemo,
+      })
+      if (gen !== readyGen) {
+        r.session?.destroy()
+        return
+      }
+      readyPending = false
+      if (r.skipped) {
+        if (r.baseline) sessionBaseline = r.baseline
+        beginCountdownThenActivity()
+        return
+      }
+      readySession = r.session
+    })
+    .catch(() => {
+      if (gen !== readyGen) return
+      readyPending = false
+      beginCountdownThenActivity()
+    })
 }
 
 function $(id: string): HTMLElement {
@@ -343,8 +412,14 @@ async function refreshLists(): Promise<void> {
     } catch (err) {
       if (gen !== refreshGen) return
       const msg = err instanceof Error ? err.message : 'Could not load history'
-      historyEl.innerHTML = `<p class="panel-status">${msg}</p>`
-      leaderboardEl.innerHTML = `<p class="panel-status">${msg}</p>`
+      const paintErr = (host: HTMLElement) => {
+        const p = document.createElement('p')
+        p.className = 'panel-status'
+        p.textContent = msg
+        host.replaceChildren(p)
+      }
+      paintErr(historyEl)
+      paintErr(leaderboardEl)
       console.warn('refreshLists failed', err)
     }
   }
@@ -492,7 +567,8 @@ function openRoundSummary(): void {
 async function resetActivity(save = false): Promise<void> {
   if (save) await persistSessionSnapshot()
   hideRoundSummary(appRoot ?? document.body)
-  beginCountdownThenActivity()
+  // Re-run Ready Check so activity-specific framing applies; fresh baselines skip.
+  startReadyCheckOrCountdown()
   if (!rafId && cameraStatus === 'ready' && mediaStream) {
     rafId = requestAnimationFrame(onFrame)
   }
@@ -571,6 +647,37 @@ function onFrame(now: number): void {
   activePlayerCount = screenPoses.length
   if (identity.slotCount > sessionPlayerCount) {
     sessionPlayerCount = identity.slotCount
+  }
+
+  // Ready Check gate (before countdown): framing → calibrate → raise hand.
+  if (readySession || readyPending) {
+    drawSkeletons(
+      ctx,
+      canvas.width,
+      canvas.height,
+      screenPoses as Parameters<typeof drawSkeletons>[3],
+      [...connections],
+    )
+    if (readySession) {
+      const done = readySession.onFrame({
+        ctx,
+        width: canvas.width,
+        height: canvas.height,
+        video,
+        // Wall-clock only — fixture timeScale must not invent a "future" baseline.
+        nowMs: performance.now(),
+        poses: poseList as import('./logic/angles').LandmarkLike[][],
+        isFixture: !!fixtureCamera,
+      })
+      if (done) {
+        sessionBaseline = readySession.getState()?.baseline ?? sessionBaseline
+        readySession.destroy()
+        readySession = null
+        beginCountdownThenActivity()
+      }
+    }
+    syncHud()
+    return
   }
 
   // Countdown gate: freeze activity until Go!
@@ -692,7 +799,7 @@ async function bindStream(
   lastTs = 0
   identity.reset()
   updateStatus('ready', fixtureCamera ? `Fixture camera: ${fixtureCamera.name}` : undefined)
-  beginCountdownThenActivity()
+  startReadyCheckOrCountdown()
   rafId = requestAnimationFrame(onFrame)
 }
 
@@ -1143,7 +1250,7 @@ async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
     void (async () => {
       const activeFixture = fixtureCamera?.name
       if (cameraStatus === 'ready' && mediaStream) {
-        beginCountdownThenActivity()
+        startReadyCheckOrCountdown()
         if (!rafId) rafId = requestAnimationFrame(onFrame)
       } else if (activeFixture) {
         await startFixture(activeFixture)
@@ -1159,6 +1266,19 @@ async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
     if (appFrame && appFrame.playRoot.hidden) return
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
+    if (readySession && e.key !== 'Escape') {
+      if (e.key === 'Enter' || e.code === 'Space') {
+        e.preventDefault()
+        const result = readySession.handleKey(e.key, e.code)
+        if (result === 'done') {
+          sessionBaseline = readySession.getState()?.baseline ?? sessionBaseline
+          readySession.destroy()
+          readySession = null
+          beginCountdownThenActivity()
+        }
+      }
+      return
+    }
     if (e.code === 'Space') {
       e.preventDefault()
       if (cameraStatus === 'ready') void resetActivity(true)
@@ -1173,6 +1293,12 @@ async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
       audioBus.toggleMute()
       syncMuteButton()
     } else if (e.key === 'Escape') {
+      if (readySession) {
+        readyGen += 1
+        readyPending = false
+        readySession.destroy()
+        readySession = null
+      }
       if (bigScreen) toggleFullscreen()
       hideRoundSummary(root)
       navigate({ name: 'home' })

@@ -864,3 +864,99 @@ body.big-screen .brand {
 body.play-compact .panels {
   display: none;
 }
+
+/* —— Phase 3 Ready Check —— */
+.ready-check {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: end center;
+  padding: 1.25rem;
+  /* Block clicks to play controls underneath while gating. */
+  pointer-events: auto;
+  background: linear-gradient(
+    180deg,
+    rgba(10, 14, 28, 0.15) 0%,
+    rgba(10, 14, 28, 0.55) 55%,
+    rgba(10, 14, 28, 0.82) 100%
+  );
+}
+
+.ready-check[hidden] {
+  display: none !important;
+}
+
+.ready-card {
+  pointer-events: auto;
+  width: min(420px, 100%);
+  padding: 1.1rem 1.25rem 1.25rem;
+  border-radius: 16px;
+  background: rgba(18, 24, 42, 0.92);
+  border: 1px solid rgba(61, 214, 198, 0.35);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  color: #e8eef8;
+}
+
+.ready-brand {
+  margin: 0 0 0.35rem;
+  font-size: 1.15rem;
+}
+
+.ready-card h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+.ready-copy,
+.ready-status {
+  margin: 0 0 0.85rem;
+  color: #b7c2d6;
+  line-height: 1.45;
+}
+
+.ready-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.ready-checklist li {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  color: #8b97ad;
+  font-size: 0.92rem;
+}
+
+.ready-checklist li.is-ok {
+  color: #3dd6c6;
+}
+
+.ready-lobby {
+  margin-top: 0.85rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.ready-slot {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0.55rem 0.7rem;
+  border-radius: 10px;
+  border-left: 4px solid var(--slot, #3dd6c6);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ready-slot-name {
+  font-weight: 650;
+}
+
+.ready-slot-meta {
+  color: #8b97ad;
+  font-size: 0.85rem;
+}
