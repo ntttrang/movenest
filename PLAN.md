@@ -1,6 +1,6 @@
 # MoveNest plan: days 2–5 (AWS + Bedrock portfolio build)
 
-> **Current `main`:** The AWS day plan below is implemented in code. Feature parity **Phases 1–14** and the **OpenAI PR reviewer** (PR #17) are merged — see [README.md](./README.md) and [docs/ROADMAP-PARITY.md](./docs/ROADMAP-PARITY.md). Monthly cost estimate remains **≈ $3–7**. This file stays as the original architecture decisions log.
+> **Current `main`:** The AWS day plan below is implemented in code. Product phases **1–14** and the **OpenAI PR reviewer** (PR #17) are merged — see [README.md](./README.md). Inspiration naming map: [docs/DESIGN-NOTES.md](./docs/DESIGN-NOTES.md). Monthly cost estimate remains **≈ $3–7**. This file stays as the original architecture decisions log.
 
 **Goal.** Turn the day-1 browser prototype into a small, deployed, well-architected AWS app with a Bedrock AI coach. It should show recruiters and clients real AWS and GenAI engineering, not a hello-world. Budget is about 4.5 working days. There is no external deadline.
 

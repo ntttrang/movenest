@@ -4,23 +4,33 @@
 
 MoveNest is a browser app where a family plays games and works out by moving in front of a laptop webcam. There's nothing to install and no controller. Pose tracking runs entirely in the browser with MediaPipe. Laptop camera frames stay on the laptop; optional Phone Cam streams phone video over the local network to the laptop for inference and does **not** send video to AWS.
 
-It is a portfolio take on the idea behind Fire Motion: a real-time computer-vision front end plus hands-on **AWS serverless** and **Amazon Bedrock GenAI** engineering. Original names and art only (Kip, Pia, Tock, Chef Bao). Fire TV, Vega, Unity, and an Android companion are out of scope.
+It is a portfolio project: a real-time computer-vision front end plus hands-on **AWS serverless** and **Amazon Bedrock GenAI** engineering — original names, characters (Kip, Pia, Tock, Chef Bao), and procedurally generated art.
+
+**Credit.** Gameplay ideas inspired by [Fire Motion](https://devpost.com/software/fire-motion) (Devpost hackathon project, Fire TV). MoveNest is an independent, from-scratch web implementation with original code, names, characters and procedurally generated art, plus its own AWS + AI backend.
+
+## Highlights
+
+- **Serverless AWS** in CDK: Cognito, HTTP API, Lambda, DynamoDB, S3, CloudFront, CloudWatch (plus Budgets and Bedrock IAM)
+- **AI coach** on Amazon Bedrock (Claude Haiku 4.5) — async Converse tool loop, Plan Lab, offline eval harness (`npm run eval:coach`, 8/8 fixtures)
+- **In-browser pose engine** — MediaPipe, torso-length normalization (`L`), mirror-invariant pose matching, one-cue form coaching
+- **Phone Cam** — WebRTC from phone to laptop (STUN; no TURN); inference stays on the laptop
+- **Quality bar** — **609** unit tests (`npm test`), **55 kB** first-load gzip gate (`npm run budget`; measured **53.86 kB**), GitHub Actions CI + gated OIDC deploy
+- **AI PR-review agent** — OpenAI Responses loop with self-check, CodeRabbit / Sourcery alongside; eval harness under `evals/ai-review/`
+- **Cost** — about **$3–7 / month** for light demo use ([PLAN.md](./PLAN.md#6-cost-estimate-estimate-not-a-quote))
 
 ## Status
 
-**Phases 1–14 are on `main`** ([PR #18](https://github.com/ntttrang/movenest/pull/18) and earlier). The agentic **OpenAI PR reviewer** is on `main` too ([PR #17](https://github.com/ntttrang/movenest/pull/17)).
+Product UI, offline backend, and CI are green on `main`. Guest mode needs no AWS. Deploy waits on your account steps in [docs/SETUP-AWS.md](./docs/SETUP-AWS.md). How it was built with AI: [docs/AI-WORKFLOW.md](./docs/AI-WORKFLOW.md). Observability: [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md).
 
-| Layer | What’s in the tree | Deploy |
-| --- | --- | --- |
-| Product | Nest Party, Breathe & Bend, Nest Gym, Rooftop Rush, Comet Patrol, Bedrock coach / Plan Lab, Phone Cam (QR), Ready Check, carousel home | Guest mode works offline |
-| AWS | CDK: Cognito, HTTP API, Lambda, DynamoDB, S3, Bedrock, CloudFront, CloudWatch | Needs your account — [docs/SETUP-AWS.md](./docs/SETUP-AWS.md) |
-| CI | Unit + e2e + bundle gate + CDK synth; CodeRabbit + Sourcery + OpenAI reviewer on PRs | Deploy workflow gated until `AWS_DEPLOY_ENABLED=true` |
-
-How it was built with AI: [docs/AI-WORKFLOW.md](./docs/AI-WORKFLOW.md). Observability: [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md).
+| Layer | In the tree |
+| --- | --- |
+| Product | Nest Party, Breathe & Bend, Nest Gym, Rooftop Rush, Comet Patrol, Bedrock coach / Plan Lab, Phone Cam (QR), Ready Check, carousel home |
+| AWS | CDK stack above; deploy gated until `AWS_DEPLOY_ENABLED=true` |
+| CI | Unit + e2e + bundle gate + CDK synth; CodeRabbit + Sourcery + OpenAI reviewer on same-repo non-draft PRs |
 
 ## What you can play
 
-Every inventory row and the PR that landed it: **[docs/ROADMAP-PARITY.md](./docs/ROADMAP-PARITY.md#23-inventory-table)**. Demo beats: [docs/DEMO-SCRIPT.md](./docs/DEMO-SCRIPT.md).
+Demo beats: [docs/DEMO-SCRIPT.md](./docs/DEMO-SCRIPT.md). Design notes (inspiration → MoveNest names): [docs/DESIGN-NOTES.md](./docs/DESIGN-NOTES.md).
 
 | Kind | In the catalog |
 | --- | --- |
@@ -79,7 +89,7 @@ web/        Vite app: camera, pose, engine, activities, home, Phone Cam, auth UI
 backend/    CDK stack + Lambda api / coachWorker + coach evals
 scripts/    AWS setup, bundle budget, MediaPipe vendor, OpenAI PR reviewer
 evals/      OpenAI reviewer eval harness (manual; not normal CI)
-docs/       Setup, parity roadmap, ADRs, demo script, reviews, observability
+docs/       Setup, design notes, ADRs, demo script, reviews, observability
 .github/    CI, deploy (gated), CodeRabbit trigger, OpenAI review (+ eval)
 ```
 
@@ -167,13 +177,13 @@ Estimate for light demo use (details in [PLAN.md](./PLAN.md#6-cost-estimate-esti
 
 | Doc | Contents |
 | --- | --- |
-| [docs/ROADMAP-PARITY.md](./docs/ROADMAP-PARITY.md) | Fire Motion → MoveNest inventory and phase plan |
-| [docs/DEMO-SCRIPT.md](./docs/DEMO-SCRIPT.md) | ~3 min cut-line + full-parity demo beats |
+| [docs/DESIGN-NOTES.md](./docs/DESIGN-NOTES.md) | Inspiration → MoveNest naming / design mapping |
+| [docs/DEMO-SCRIPT.md](./docs/DEMO-SCRIPT.md) | ~3 min demo script and extra beats |
 | [docs/reviews/](./docs/reviews/) | Phase notes and AI-review roadmap |
 | [docs/SETUP-AWS.md](./docs/SETUP-AWS.md) | Account, Bedrock, CDK, OIDC, seed family |
 | [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md) | Dashboard, alarms, Powertools |
 | [docs/AI-REVIEW.md](./docs/AI-REVIEW.md) | CodeRabbit + OpenAI reviewer |
-| [PLAN.md](./PLAN.md) | Original AWS day plan, decisions, cost table |
+| [PLAN.md](./PLAN.md) | Architecture decisions and cost table |
 
 ## Known limitations
 
