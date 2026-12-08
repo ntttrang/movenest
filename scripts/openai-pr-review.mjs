@@ -5,7 +5,7 @@
  * Tool loop → self-check → CodeRabbit-style summary comment + COMMENT review
  * with inline notes on changed lines.
  */
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, extname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createOpenAIClient } from './lib/openai-review/client.mjs'
@@ -45,6 +45,7 @@ import { loadChecksSummary } from './lib/openai-review/checks-summary.mjs'
 import {
   COMMENT_MARKER,
   renderFailureComment,
+  extractHeadFromSummary,
 } from './lib/openai-review/render.mjs'
 import { estimateCostUsd } from './lib/openai-review/pricing.mjs'
 import { buildObligations } from './lib/openai-review/obligations.mjs'
@@ -55,6 +56,7 @@ import {
   dedupeCandidates,
 } from './lib/openai-review/tiers.mjs'
 import { sourceryCandidates, parseSourceryComments, suppressSourceryEcho } from './lib/openai-review/sourcery.mjs'
+import { listChangedSince, selectIncrementalFiles, classifyBotComments } from './lib/openai-review/incremental.mjs'
 import {
   publishReviewArtifacts,
   upsertSummaryComment,
@@ -287,12 +289,44 @@ export async function runReview(opts) {
     modelTriage = false,
     tierHint = '',
     sourceryComments = [],
+    reviewMode = 'full',
+    previousHeadSha = '',
+    priorComments = [],
     guidanceConfigPath,
     checksSummaryFile,
   } = opts
 
+  let modeUsed = reviewMode === 'incremental' ? 'incremental' : 'full'
+  let incrementalNote = ''
+  let scopedFiles = files
+  if (modeUsed === 'incremental') {
+    const names = previousHeadSha ? listChangedSince(root, previousHeadSha) : null
+    if (!names) {
+      modeUsed = 'full'
+      incrementalNote = 'Previous head was unavailable, so this is a full review.'
+    } else {
+      const selected = new Set(
+        selectIncrementalFiles(
+          files.map((file) => file.filename),
+          names,
+        ),
+      )
+      scopedFiles = files.filter((file) => selected.has(file.filename))
+      incrementalNote = scopedFiles.length
+        ? `Incremental review of ${scopedFiles.length} file(s) changed since ${String(previousHeadSha).slice(0, 7)}.`
+        : 'No files changed since the previous review.'
+    }
+  }
+  const priorFindings = classifyBotComments(priorComments, (file) => {
+    try {
+      return readFileSync(join(root, file), 'utf8')
+    } catch {
+      return ''
+    }
+  })
+
   const { patches, skipped, skippedFiles, withheldFiles, truncated, summary } = buildDiffMap(
-    files,
+    scopedFiles,
     maxDiffChars,
   )
   const tools = createToolRunner({
@@ -305,7 +339,7 @@ export async function runReview(opts) {
     filePatches: patches,
     withheldPaths: withheldFiles,
   })
-  const changedFiles = files.map((f) => f.filename)
+  const changedFiles = scopedFiles.map((f) => f.filename)
   const guidanceFile =
     (guidanceConfigPath && existsSync(guidanceConfigPath) && guidanceConfigPath) ||
     join(root, '.coderabbit.yaml')
@@ -494,6 +528,9 @@ export async function runReview(opts) {
       model,
       reasoningEffort: reportedEffort,
       tier: reportedTier,
+      reviewMode: modeUsed,
+      incrementalNote,
+      priorFindings,
       headSha: pr.head?.sha,
       stoppedReason: agent.stoppedReason,
       stoppedNote: checked.stoppedNote,
@@ -617,6 +654,21 @@ export async function main(deps = {}) {
     } catch (err) {
       notice(`Could not load review comments (${err.message}); continuing without Sourcery notes.`)
     }
+    let previousHeadSha = ''
+    try {
+      const issueComments = await gh(
+        `/repos/${owner}/${repo}/issues/${prNumber}/comments?per_page=100`,
+        { token, apiUrl },
+      )
+      if (Array.isArray(issueComments)) {
+        for (const comment of issueComments) {
+          const head = extractHeadFromSummary(comment.body)
+          if (head && head !== 'unknown') previousHeadSha = head
+        }
+      }
+    } catch (err) {
+      notice(`Could not read the previous summary (${err.message}); a push review will be full.`)
+    }
     const client = createOpenAIClient({ apiKey, ...(deps.clientOptions || {}) })
 
     const result = await runReview({
@@ -637,6 +689,9 @@ export async function main(deps = {}) {
       modelTriage: process.env.OPENAI_REVIEW_MODEL_TRIAGE === '1',
       tierHint: process.env.REVIEW_TIER?.trim() || '',
       sourceryComments: reviewComments,
+      reviewMode: process.env.REVIEW_MODE === 'incremental' ? 'incremental' : 'full',
+      previousHeadSha,
+      priorComments: reviewComments,
       guidanceConfigPath: process.env.REVIEW_GUIDANCE_FILE?.trim() || undefined,
       checksSummaryFile: process.env.CHECKS_SUMMARY_FILE?.trim() || undefined,
     })

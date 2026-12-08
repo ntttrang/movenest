@@ -4,7 +4,7 @@ import {
   extractOutputText,
   extractFunctionCalls,
 } from './client.mjs'
-import { confidenceMeetsThreshold, uncachedTokensFromUsage } from './agent.mjs'
+import { confidenceMeetsThreshold, uncachedTokensFromUsage, developerCacheMessage } from './agent.mjs'
 import { resolveRepoPath, redactSecrets } from './paths.mjs'
 import { TOOL_DEFINITIONS } from './tools.mjs'
 import { newUntrustedTag, wrapUntrusted } from './untrusted.mjs'
@@ -555,7 +555,10 @@ export async function runSelfCheck(opts) {
 
   const instructions = buildVerifierInstructions(untrustedTag)
   /** @type {any[]} */
-  const history = [{ role: 'user', content: [{ type: 'input_text', text: userText }] }]
+  const history = [
+    developerCacheMessage(instructions),
+    { role: 'user', content: [{ type: 'input_text', text: userText }] },
+  ]
   let inputTokens = 0
   let outputTokens = 0
   let cachedTokens = 0
@@ -573,7 +576,6 @@ export async function runSelfCheck(opts) {
     const response = await client.createResponse(
       {
         model,
-        instructions,
         input: history,
         ...(canUseTools
           ? { tools: VERIFY_TOOL_DEFINITIONS, tool_choice: last ? 'none' : 'auto' }

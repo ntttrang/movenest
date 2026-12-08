@@ -15,6 +15,8 @@ import { filterFindings, mapSeverity } from './lib/openai-review/self-check.mjs'
 import { extractCandidates, verifyCandidates } from './lib/openai-review/candidates.mjs'
 import { classifyRiskTier, clampTier, tierProfile, resolveTier, dedupeCandidates } from './lib/openai-review/tiers.mjs'
 import { parseSourceryComments, suppressSourceryEcho } from './lib/openai-review/sourcery.mjs'
+import { classifyPriorFinding, selectIncrementalFiles, classifyBotComments } from './lib/openai-review/incremental.mjs'
+import { estimateCostUsd } from './lib/openai-review/pricing.mjs'
 import { diffIamStatements } from './lib/openai-review/iam-diff.mjs'
 import { buildReferenceIndex } from './openai-review-evidence.mjs'
 
@@ -295,6 +297,72 @@ describe('checks evidence', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe('incremental re-review', () => {
+  it('classifies a prior quote as still present or fixed and does not treat that as resolving the thread', () => {
+    assert.equal(
+      classifyPriorFinding({ quote: 'return n - 1', fileText: 'export function f() {\n  return n - 1\n}\n' }),
+      'still_present',
+    )
+    assert.equal(
+      classifyPriorFinding({ quote: 'return n - 1', fileText: 'export function f() {\n  return n\n}\n' }),
+      'fixed',
+    )
+    assert.equal(classifyPriorFinding({ quote: '', fileText: 'return n' }), 'unknown')
+    const comments = classifyBotComments(
+      [
+        {
+          user: { login: 'github-actions[bot]' },
+          path: 'src/a.ts',
+          line: 2,
+          body: '_Evidence:_ return n - 1',
+        },
+        { user: { login: 'cursor[bot]' }, path: 'src/a.ts', line: 2, body: '_Evidence:_ return n - 1' },
+      ],
+      () => 'return n - 1\n',
+    )
+    assert.equal(comments.length, 1)
+    assert.equal(comments[0].status, 'still_present')
+    const html = renderSummaryComment({
+      model: 'gpt-6.2-sol',
+      headSha: 'abc',
+      summary: 's',
+      findings: [],
+      priorFindings: comments,
+      incrementalNote: 'Incremental review of 1 file(s).',
+    })
+    assert.match(html, /still present/)
+    assert.match(html, /Threads are left open/)
+    assert.doesNotMatch(html, /resolved the thread/i)
+  })
+
+  it('keeps only the files that changed since the previous head', () => {
+    assert.deepEqual(selectIncrementalFiles(['a.ts', 'b.ts', 'c.ts'], ['b.ts']), ['b.ts'])
+  })
+
+  it('bills gpt-6.2 cache reads at 0.05x and cache writes at 1.25x', () => {
+    const full = estimateCostUsd('gpt-6.2-sol', { input_tokens: 1_000_000, output_tokens: 0 })
+    const reads = estimateCostUsd('gpt-6.2-sol', {
+      input_tokens: 1_000_000,
+      output_tokens: 0,
+      cached_tokens: 1_000_000,
+    })
+    const writes = estimateCostUsd('gpt-6.2-sol', {
+      input_tokens: 1_000_000,
+      output_tokens: 0,
+      cache_write_tokens: 1_000_000,
+    })
+    const other = estimateCostUsd('gpt-5-mini', {
+      input_tokens: 1_000_000,
+      output_tokens: 0,
+      cached_tokens: 1_000_000,
+    })
+    assert.equal(full, 2)
+    assert.ok(Math.abs(reads - 0.1) < 1e-9)
+    assert.ok(Math.abs(writes - 2.5) < 1e-9)
+    assert.ok(Math.abs(other - 0.025) < 1e-9)
   })
 })
 

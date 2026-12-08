@@ -369,8 +369,9 @@ describe('P0-3 per-run nonce fencing of untrusted content', () => {
         untrustedTag: tag,
         maxSteps: 3,
       })
-      assert.match(bodies[0].instructions, new RegExp(`id="${tag}"`))
-      assert.match(bodies[0].instructions, /ALL|Everything inside/i)
+      assert.match(bodies[0].input[0].content[0].text, new RegExp(`id="${tag}"`))
+      assert.match(bodies[0].input[0].content[0].text, /ALL|Everything inside/i)
+      assert.equal(bodies[0].instructions, undefined)
       const output = bodies[1].input.find((i) => i.type === 'function_call_output').output
       assert.match(output, new RegExp(`^<untrusted id="${tag}" label="tool:read_file">`))
       assert.match(output, new RegExp(`</untrusted id="${tag}">$`))
@@ -996,7 +997,7 @@ describe('Q5 verifier with real evidence and read-only tools', () => {
       untrustedTag: tag,
     })
     const first = bodies[0]
-    const userText = first.input[0].content[0].text
+    const userText = first.input[1].content[0].text
     assert.match(userText, /3\|  for \(let i = 0; i <= reps\.length; i\+\+\) \{/)
     assert.match(userText, /FULL-TOOL-RESULT y{1900}/)
     assert.doesNotMatch(userText, /unrelated/)
@@ -1009,7 +1010,8 @@ describe('Q5 verifier with real evidence and read-only tools', () => {
     const readOnly = new Set(['read_file', 'grep', 'list_dir', 'get_diff', 'read_doc', 'find_references'])
     assert.ok(first.tools.every((t) => readOnly.has(t.name)))
     assert.equal(first.store, false)
-    assert.match(first.instructions, /confirm or reject|CONFIRM or REJECT/i)
+    assert.match(first.input[0].content[0].text, /confirm or reject|CONFIRM or REJECT/i)
+    assert.equal(first.input[0].prompt_cache_breakpoint.ttl, '30m')
     const second = bodies[1]
     assert.ok(second.input.some((i) => i.type === 'function_call_output' && i.output.includes(`<untrusted id="${tag}"`)))
     assert.equal(result.verifySteps, 2)
@@ -1326,14 +1328,15 @@ describe('Q6 transparency rendering', () => {
         checksSummaryFile: checksFile,
         guidanceConfigPath: join(repoRoot, '.coderabbit.yaml'),
       })
-      const firstUser = bodies[0].input[0].content
+      const firstUser = bodies[0].input.find((item) => item.role === 'user').content
       assert.match(firstUser, /<untrusted id="[0-9a-f-]{36}" label="pr">/)
       assert.match(firstUser, /label="ci-results"/)
       assert.match(firstUser, /typecheck: failed/)
       assert.doesNotMatch(firstUser, /sk-abcdefghijklmnopqrstuvwxyz/)
       const tag = /<untrusted id="([0-9a-f-]{36})" label="pr">/.exec(firstUser)[1]
       const verifierBody = bodies.find((b) => b.text?.format)
-      assert.match(verifierBody.instructions, new RegExp(tag))
+      assert.match(verifierBody.input[0].content[0].text, new RegExp(tag))
+      assert.equal(verifierBody.instructions, undefined)
       assert.equal(bodies[0].reasoning.effort, 'high')
       assert.equal(bodies[0].model, 'gpt-6.2-sol')
       assert.equal(result.checked.findings.length, 1)

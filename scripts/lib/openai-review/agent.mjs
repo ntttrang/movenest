@@ -118,6 +118,16 @@ function toHistorySeed(input) {
   return [{ role: 'user', content: String(input ?? '') }]
 }
 
+/** Stable instructions sit at the start of input so the prompt cache can keep them. */
+export function developerCacheMessage(text) {
+  return {
+    type: 'message',
+    role: 'developer',
+    content: [{ type: 'input_text', text: String(text || '') }],
+    prompt_cache_breakpoint: { type: 'ttl', ttl: '30m' },
+  }
+}
+
 /**
  * Which changed files did the investigation actually open? Only exact-path
  * get_diff / read_file calls count; a grep over a directory is not inspection.
@@ -193,8 +203,6 @@ export async function runAgentLoop(opts) {
   let stoppedReason = 'completed'
   /** @type {any} */
   let lastResponse
-  /** @type {any[]} */
-  const history = toHistorySeed(input)
   /** @type {any[]|null} */
   let pendingOutputs = null
   /** @type {string[]} */
@@ -206,6 +214,8 @@ export async function runAgentLoop(opts) {
   const instructions =
     buildInvestigateInstructions({ pathGuidance, untrustedTag, maxSteps }) +
     (lens ? `\n\nLens for this pass: ${lens}. Review the changed files in the listed order.` : '')
+  /** @type {any[]} */
+  const history = [developerCacheMessage(instructions), ...toHistorySeed(input)]
 
   function addUsage(response) {
     totalTokens += uncachedTokensFromUsage(response?.usage)
@@ -218,7 +228,6 @@ export async function runAgentLoop(opts) {
   function baseBody(extra = {}) {
     return {
       model,
-      instructions,
       input: history,
       tools: TOOL_DEFINITIONS,
       tool_choice: 'auto',

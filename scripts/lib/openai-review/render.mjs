@@ -178,6 +178,8 @@ export function renderSummaryComment(opts) {
     droppedFindings = [],
     confirmedUngrounded = [],
     worthALook = [],
+    priorFindings = [],
+    incrementalNote = '',
     coverage,
     hypotheses = [],
     evidence = [],
@@ -252,6 +254,21 @@ export function renderSummaryComment(opts) {
 
   const ungrounded = (confirmedUngrounded.length ? confirmedUngrounded : droppedFindings.filter((f) => f.confirmedUngrounded)).slice(0, 15)
   const otherDropped = droppedFindings.filter((f) => !f.confirmedUngrounded)
+  const priorBlock =
+    priorFindings.length === 0
+      ? ''
+      : [
+          '### Previous inline comments',
+          incrementalNote,
+          'Threads are left open. This list says whether the quoted evidence is still in the file.',
+          ...priorFindings.slice(0, 20).map((item) => {
+            const label = item.status === 'still_present' ? 'still present' : item.status === 'fixed' ? 'fixed' : 'unknown'
+            return `- \`${escapePathForMarkdown(item.path)}${item.line ? `:${item.line}` : ''}\` ${label}`
+          }),
+        ]
+          .filter(Boolean)
+          .join('\n')
+
   const worthBlock =
     worthALook.length === 0
       ? ''
@@ -345,6 +362,7 @@ export function renderSummaryComment(opts) {
     relatedBlocks,
     ungroundedBlock,
     worthBlock,
+    priorBlock,
     droppedBlock,
     how,
     '',

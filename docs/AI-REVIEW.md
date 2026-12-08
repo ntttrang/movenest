@@ -188,11 +188,11 @@ Set under **Settings → Secrets and variables → Actions → Variables**.
 
 Agentic review uses multiple Responses turns (tools + verifier). Typical medium PR with the default `gpt-6.2-sol` + `high` effort:
 
-- **About $0.30–$1.20 per review** (often ~80–250k billed tokens depending on tool use and cache hits). Large PRs near the step/token caps trend toward the high end.
+- **About $0.90–$1.30 per full standard review** after per-candidate verification (deep about **$1.80–$3.50**, light about **$0.10–$0.30**). A push review of the files changed since the previous head is about **$0.15–$0.30**. Median target for a normal full review stays at or under **$1.00**, with p95 at or under **$3.50**.
 - **`gpt-6.1-terra`:** roughly **$0.15–$0.60**.
 - **`gpt-6-luna`:** often about **$0.02–$0.10**.
 
-Cached prompt replay is billed at a fraction of input price; the footer cost estimate discounts cached tokens. Lockfiles, vendored MediaPipe/WASM, fixture JSON, `dist` / `cdk.out` / coverage, and common image/binary extensions are excluded from the bulk diff map (aligned with `.coderabbit.yaml`); lockfile changes still appear as a summarized package/host stat.
+`gpt-6.2-sol`, `gpt-6.2-astra`, and `gpt-6.1-terra` cache reads are billed at **0.05×** input in the footer; other models stay at **0.10×**. Cache writes are **1.25×**. Stable instructions are a developer message at the start of the input with a 30-minute cache breakpoint, not a top-level `instructions` field. An incremental review reports whether earlier bot comments are still present or fixed and does **not** resolve those threads.
 
 ### Triggers
 
