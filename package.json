@@ -18,6 +18,7 @@
     "eval:coach": "npm run eval:coach -w @movenest/backend",
     "eval:motion": "npm run eval:motion -w @movenest/web",
     "budget": "node scripts/bundle-budget.mjs",
+    "bake:kenney": "node scripts/kenney/bake.mjs",
     "vendor:mediapipe": "node scripts/vendor-mediapipe.mjs",
     "test:e2e": "npm run test:e2e -w @movenest/web",
     "lint": "npm run build -w @movenest/shared && npm run typecheck --workspaces --if-present",

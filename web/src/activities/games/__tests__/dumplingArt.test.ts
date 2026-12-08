@@ -1,8 +1,15 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { DUMPLING_SPRITE_IDS, DUMPLING_SVGS } from '../dumpling/art'
+import { DUMPLING_SPRITE_IDS } from '../dumpling/art'
+import atlasJson from '../../../assets/kenney/dumpling/atlas.json'
+import particlesJson from '../../../assets/kenney/shared/particles.json'
+import { DUMPLING_SAMPLES } from '../../../play/dumplingAudio'
 
-describe('dumpling art', () => {
-  it('defines every sprite id in the asset table', () => {
+const ROOT = join(process.cwd())
+
+describe('dumpling Kenney art', () => {
+  it('defines every sprite id the game draws', () => {
     const required = [
       'bao-idle',
       'bao-throw',
@@ -23,16 +30,41 @@ describe('dumpling art', () => {
       'mitt-pia',
       'bg-frame',
     ]
-    expect(DUMPLING_SPRITE_IDS.sort()).toEqual([...required].sort())
+    expect([...DUMPLING_SPRITE_IDS].sort()).toEqual([...required].sort())
   })
 
-  it('parses each SVG in happy-dom', () => {
+  it('has every drawable sprite in the atlas or particles sheet', () => {
+    const atlasIds = new Set([
+      ...Object.keys(atlasJson.frames),
+      ...Object.keys(atlasJson.aliases ?? {}),
+    ])
+    const particleIds = new Set(Object.keys(particlesJson.frames))
     for (const id of DUMPLING_SPRITE_IDS) {
-      const svg = DUMPLING_SVGS[id]
-      expect(svg).toContain('<svg')
-      const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
-      expect(doc.querySelector('parsererror')).toBeNull()
-      expect(doc.documentElement.tagName.toLowerCase()).toBe('svg')
+      if (id === 'bg-frame') continue
+      if (id === 'steam' || id === 'sparkle' || id === 'chili-spark') {
+        expect(particleIds.has(id) || atlasIds.has(id)).toBe(true)
+        continue
+      }
+      expect(atlasIds.has(id)).toBe(true)
     }
+  })
+
+  it('maps every sfx name to a committed audio file', () => {
+    for (const [name, url] of Object.entries(DUMPLING_SAMPLES)) {
+      expect(url.startsWith('/audio/dumpling/')).toBe(true)
+      const file = join(ROOT, 'public', url.replace(/^\//, ''))
+      const buf = readFileSync(file)
+      expect(buf.byteLength, name).toBeGreaterThan(100)
+    }
+    // Music loop stays the hand-authored night-market track.
+    const music = readFileSync(join(ROOT, 'public/audio/dumpling/night-market.ogg'))
+    expect(music.byteLength).toBeGreaterThan(1000)
+  })
+
+  it('keeps the dumpling atlas under the per-game budget', () => {
+    const atlas = readFileSync(join(ROOT, 'src/assets/kenney/dumpling/atlas.webp'))
+    expect(atlas.byteLength / 1024).toBeLessThanOrEqual(40)
+    const bg = readFileSync(join(ROOT, 'src/assets/kenney/dumpling/bg.webp'))
+    expect(bg.byteLength / 1024).toBeLessThanOrEqual(60)
   })
 })

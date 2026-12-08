@@ -23,7 +23,6 @@ import {
   parseFixtureBlockMs,
   parseFixtureCameraParam,
   parseFixturePhoneQr,
-  parseSlowDetectMs,
   parseTimeScale,
 } from './camera/fixtureQuery'
 import type { FixtureCamera } from './camera/fixture'
@@ -149,7 +148,6 @@ let lastSlottedPoses: Array<Array<{ x: number; y: number; visibility?: number }>
 let lastScreenPoses: Array<Array<{ x: number; y: number; visibility?: number }>> = []
 let lastConnections: ReadonlyArray<{ start: number; end: number }> = []
 let pointerTarget = { x: 0.5, y: 0.62 }
-const slowDetectMs = parseSlowDetectMs(location.search)
 
 let activityChoice: ActivityChoice = { id: 'squat' }
 let activity: ActivityModule<unknown> = getActivity(activityChoice)
@@ -523,35 +521,32 @@ function launchCatalog(): void {
   catalogApi = null
   const gen = ++catalogGen
   const slots = defaultRuntimeSlots()
-  void import('./play/catalogSession').then(async (mod) => {
-    if (gen !== catalogGen) return
-    const blockMs = parseFixtureBlockMs()
-    if (key === 'game:dumpling-catch') {
-      const preview = await import('./play/dumplingPreview')
-      await preview.ensureDumplingAudio()
-    }
-    const catchBot = fixtureCamera?.name === 'catch-bot' || fixtureName === 'catch-bot'
-    catalogApi = await mod.attachCatalog({
+  const catchBot = fixtureCamera?.name === 'catch-bot' || fixtureName === 'catch-bot'
+  const blockMs = parseFixtureBlockMs()
+  void import('./play/catalogLaunch').then((m) =>
+    m.runCatalogLaunch({
+      gen,
+      isCurrent: (g) => g === catalogGen,
       key,
       slots,
-      seed: catchBot ? 7 : undefined,
-      skipIntro: timeScale >= 4 || catchBot || demoMode,
-      practiceMs: catchBot || demoMode ? 0 : undefined,
-      introMs: catchBot || demoMode ? 0 : undefined,
-      ...(blockMs != null ? { blockMs } : {}),
-      onEvent: (event) => {
-        if (event.type === 'cue' && event.speak) audioBus.speak(event.cue)
-        if (event.type === 'sfx') {
-          audioBus.play(event.sound, { rate: event.rate })
-        }
-        if (event.type === 'fx' && event.kind === 'spawn' && key === 'game:dumpling-catch') {
-          void import('./play/dumplingPreview').then((p) => audioBus.music(p.DUMPLING_MUSIC))
-        }
+      catchBot,
+      demoMode,
+      timeScale,
+      blockMs,
+      audioBus,
+      onReady: (api) => {
+        catalogApi = api
+        catalogHold = false
+        sessionStartedAt = new Date().toISOString()
       },
-    })
-    catalogHold = false
-    sessionStartedAt = new Date().toISOString()
-  })
+      onAbort: () => {
+        catalogHold = false
+      },
+      onFail: () => {
+        catalogHold = false
+      },
+    }),
+  )
 }
 
 async function finishCatalog(): Promise<void> {
@@ -606,10 +601,10 @@ async function finishCatalog(): Promise<void> {
       (catalogApi?.hud() ?? []).map((h) => ({
         label: h.label,
         primary: h.primary,
-        detail: skipSave ? `${h.detail ?? ''} · practice (not saved)` : h.detail,
+        detail: skipSave ? `${h.detail ?? ''} · preview` : h.detail,
         color: h.color,
       })),
-      skipSave ? 'Preview complete' : 'Round complete',
+      skipSave ? 'Preview done' : 'Round complete',
     )
   }
   audioBus.play('fanfare')
@@ -832,7 +827,6 @@ function poseHost() {
     perf,
     debugPerf,
     timeScale,
-    slowDetectMs,
   }
 }
 
@@ -975,16 +969,15 @@ function isDumplingRoute(): boolean {
 async function startDemo(): Promise<void> {
   setBusy(true)
   if (isDumplingRoute()) {
-    updateStatus('requesting', 'Loading demo…')
     demoMode = true
-    setDemoBanner(true, 'Preview: Kip is playing. Press Start camera to play yourself.')
     try {
-      const { openCatchBotFixture } = await import('./play/dumplingControls')
-      const fixture = await openCatchBotFixture(7)
+      const ctl = await import('./play/dumplingControls')
+      setDemoBanner(true, ctl.DUMPLING_DEMO_BANNER)
+      updateStatus('requesting', ctl.DUMPLING_DEMO_STATUS)
+      const fixture = await ctl.openCatchBotFixture(7)
       await bindStream(fixture.stream, fixture.stop, { fixture })
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Demo failed'
-      updateStatus('error', message)
+      updateStatus('error', err instanceof Error ? err.message : 'Demo failed')
       demoMode = false
       setDemoBanner(false)
     } finally {
@@ -999,8 +992,7 @@ async function startDemo(): Promise<void> {
     const demo = await createImageDemoStream(DEMO_IMAGE)
     await bindStream(demo.stream, demo.stop, { synthetic: true })
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Demo failed'
-    updateStatus('error', message)
+    updateStatus('error', err instanceof Error ? err.message : 'Demo failed')
   } finally {
     setBusy(false)
   }
@@ -1010,15 +1002,14 @@ async function startPointerPlay(): Promise<void> {
   if (!isDumplingRoute()) return
   setBusy(true)
   demoMode = true
-  setDemoBanner(true, 'Practice: move with mouse or arrow keys. Scores are not saved.')
-  updateStatus('requesting', 'Starting pointer play…')
   try {
-    const { openPointerFixture } = await import('./play/dumplingControls')
-    const fixture = await openPointerFixture(() => pointerTarget, $('stage'), pointerTarget)
+    const ctl = await import('./play/dumplingControls')
+    setDemoBanner(true, ctl.DUMPLING_POINTER_BANNER)
+    updateStatus('requesting', ctl.DUMPLING_POINTER_STATUS)
+    const fixture = await ctl.openPointerFixture(() => pointerTarget, $('stage'), pointerTarget)
     await bindStream(fixture.stream, fixture.stop, { fixture })
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Pointer play failed'
-    updateStatus('error', message)
+    updateStatus('error', err instanceof Error ? err.message : 'Pointer play failed')
     demoMode = false
     setDemoBanner(false)
   } finally {
@@ -1032,9 +1023,9 @@ async function startFixture(name: string): Promise<void> {
   try {
     if (name === 'catch-bot') {
       demoMode = true
-      setDemoBanner(true, 'Preview: Kip is playing. Press Start camera to play yourself.')
-      const { openCatchBotFixture } = await import('./play/dumplingControls')
-      const fixture = await openCatchBotFixture(7)
+      const ctl = await import('./play/dumplingControls')
+      setDemoBanner(true, ctl.DUMPLING_DEMO_BANNER)
+      const fixture = await ctl.openCatchBotFixture(7)
       await bindStream(fixture.stream, fixture.stop, { fixture })
       return
     }
@@ -1543,11 +1534,14 @@ async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
   $maybe('btn-pointer')?.addEventListener('click', () => void startPointerPlay())
   $('btn-reset').addEventListener('click', () => void resetActivity(true))
 
-  const syncDemoButtons = () => {
+  const syncDemoButtons = async () => {
     const demoBtn = $('btn-demo') as HTMLButtonElement
     const pointerBtn = $maybe('btn-pointer') as HTMLButtonElement | null
-    if (isDumplingRoute()) {
-      demoBtn.textContent = 'Watch a demo'
+    const dumpling = isDumplingRoute()
+    if (dumpling) {
+      const ctl = await import('./play/dumplingControls')
+      if (!isDumplingRoute()) return
+      demoBtn.textContent = ctl.DUMPLING_WATCH_LABEL
       demoBtn.classList.add('compact')
       if (pointerBtn) pointerBtn.hidden = false
     } else {
@@ -1555,7 +1549,7 @@ async function ensurePlayBooted(choice: ActivityChoice): Promise<void> {
       if (pointerBtn) pointerBtn.hidden = true
     }
   }
-  syncDemoButtons()
+  void syncDemoButtons()
 
   if (choice.id === 'catalog') {
     const opt = document.createElement('option')
