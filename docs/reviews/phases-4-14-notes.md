@@ -93,7 +93,7 @@ Substitutions and deferrals made while implementing the roadmap. Each phase appe
 ## Phase 14 — docs and the parity table
 
 - **Inventory.** Every row in roadmap §2.3 links to the pull request that landed it. Phases 4–13 point at PR #18 plus the phase commit. Earlier rows point at PRs #3, #5, #6, #8, #14, and #15. Floor push-up, plank, and glute bridge are listed as the standing substitutions.
-- **README.** The parity table covers party, yoga, gym, Rooftop Rush, Comet Patrol, the coach, and Phone Cam. The architecture diagram shows the phone stream staying on the laptop. Unit tests: **515** (`shared` 40, `web` 392, `backend` 83), above the 500 target. Playwright fixture smokes are separate.
+- **README.** The parity table covers party, yoga, gym, Rooftop Rush, Comet Patrol, the coach, and Phone Cam. The architecture diagram shows the phone stream staying on the laptop. Unit tests at Phase 14 land: **515** (`shared` 40, `web` 392, `backend` 83), above the 500 target. Playwright fixture smokes are separate. Later `main` (OpenAI reviewer + a few more web tests) is higher — see the README for the re-measured `npm test` total.
 - **Cost.** `PLAN.md` keeps the ≈ $3–7 monthly estimate. Phone Cam adds no TURN and no WebSocket API. The token alarm is the $1/day guard already priced from Haiku 4.5 input tokens.
 - **Demo.** `docs/DEMO-SCRIPT.md` adds the full-parity beats. A family camera recording was not produced here. The fixture screenshots are the stand-in.
 - **Bundle.** Unchanged from Phase 13: **53.73 kB gzip**. This commit is documentation only.

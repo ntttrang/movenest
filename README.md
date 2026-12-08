@@ -2,96 +2,43 @@
 
 **Your body is the controller.**
 
-MoveNest is a browser app where a family plays games and works out by moving in front of a laptop webcam. There's nothing to install and no controller. Pose tracking runs entirely in the browser with MediaPipe, so camera frames never leave the device.
+MoveNest is a browser app where a family plays games and works out by moving in front of a laptop webcam. There's nothing to install and no controller. Pose tracking runs entirely in the browser with MediaPipe. Laptop camera frames stay on the laptop; optional Phone Cam streams phone video over the local network to the laptop for inference and does **not** send video to AWS.
 
-It is a slim take on the idea behind Fire Motion, built as a portfolio project to show hands-on **AWS serverless** and **Amazon Bedrock GenAI** engineering on top of a real-time computer-vision front end.
+It is a portfolio take on the idea behind Fire Motion: a real-time computer-vision front end plus hands-on **AWS serverless** and **Amazon Bedrock GenAI** engineering. Original names and art only (Kip, Pia, Tock, Chef Bao). Fire TV, Vega, Unity, and an Android companion are out of scope.
 
 ## Status
 
-| Day | Scope | State |
+**Phases 1–14 are on `main`** ([PR #18](https://github.com/ntttrang/movenest/pull/18) and earlier). The agentic **OpenAI PR reviewer** is on `main` too ([PR #17](https://github.com/ntttrang/movenest/pull/17)).
+
+| Layer | What’s in the tree | Deploy |
 | --- | --- | --- |
-| 1 | Webcam + MediaPipe pose (2 people), skeleton overlay, FPS, squat counter with smoothing + hysteresis, local session storage, unit tests | Done |
-| 2–5 | AWS backend (CDK, Cognito, API Gateway, Lambda, DynamoDB, S3, CloudFront), Bedrock AI coach, minigames, yoga, leaderboard, history, coach/Plan Lab UI, Amplify Auth wiring, CI/CD via OIDC | Product UI + offline backend green. **P9** skeleton recordings (presigned S3 upload + History replay) and **P10** CloudWatch dashboard/alarms/Powertools logs are in code — see [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md). Deploy waits on your AWS steps in [docs/SETUP-AWS.md](./docs/SETUP-AWS.md). How it was built with AI: [docs/AI-WORKFLOW.md](./docs/AI-WORKFLOW.md). |
+| Product | Nest Party, Breathe & Bend, Nest Gym, Rooftop Rush, Comet Patrol, Bedrock coach / Plan Lab, Phone Cam (QR), Ready Check, carousel home | Guest mode works offline |
+| AWS | CDK: Cognito, HTTP API, Lambda, DynamoDB, S3, Bedrock, CloudFront, CloudWatch | Needs your account — [docs/SETUP-AWS.md](./docs/SETUP-AWS.md) |
+| CI | Unit + e2e + bundle gate + CDK synth; CodeRabbit + Sourcery + OpenAI reviewer on PRs | Deploy workflow gated until `AWS_DEPLOY_ENABLED=true` |
 
-## Parity
+How it was built with AI: [docs/AI-WORKFLOW.md](./docs/AI-WORKFLOW.md). Observability: [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md).
 
-Original names and art only (Kip, Pia, Tock, Chef Bao). Fire TV, Vega, Unity, and an Android app are out of scope. Every row in [the roadmap inventory](./docs/ROADMAP-PARITY.md#23-inventory-table) links to the pull request that landed it. Phases 4–14 are [PR #18](https://github.com/ntttrang/movenest/pull/18).
+## What you can play
 
-**Tests:** 515 unit tests (`shared` 40, `web` 392, `backend` 83), plus Playwright fixture smokes. The target was at least 500.
+Every inventory row and the PR that landed it: **[docs/ROADMAP-PARITY.md](./docs/ROADMAP-PARITY.md#23-inventory-table)**. Demo beats: [docs/DEMO-SCRIPT.md](./docs/DEMO-SCRIPT.md).
 
-| Kind | What you can play | Commit |
-| --- | --- | --- |
-| Party | Nest Party, 3, 5, or 9 rounds. Dumpling Catch, Jelly Bonk, Statue Stop, Rain Maker, Pancake Stack, Dragon Paddle, Lantern Keeper, Chef's Order, UFO Weave. Touch Targets and Duck & Jump stay in the 3- and 5-round mix | `08d295b`, `a4f7ba1` |
-| Yoga | 28 poses and 9 sessions, including Moon Breath and Starlight Rest. The outline turns green limb by limb | `ed7ce63`, `13280b6` |
-| Gym | Ten exercises. Floor push-up, plank, and glute bridge are the standing wall push-up, standing plank, and standing hip hinge. Wake-Up Five, Leg Day Lite, Cardio Burst, Core Builder, and a two-player Family Circuit. Blocks use the catalog minutes | `58c9f8a`, `13280b6` |
-| Arcade | Rooftop Rush (Tock fills the empty lane) and Comet Patrol | `7444d90`, `484297b` |
-| Coach | Catalog, program, and match-history tools. A plan that misstates a workout’s minutes is dropped | `172cc71` |
-| Phone | Phone Cam. The laptop shows a scannable QR plus a 6-digit code and URL; the phone sends video over STUN. Inference stays on the laptop | `2372112` |
+| Kind | In the catalog |
+| --- | --- |
+| **Nest Party** | Seeded 3 / 5 / 9 rounds. Marathon pool of nine: Dumpling Catch, Jelly Bonk, Statue Stop, Rain Maker, Pancake Stack, Dragon Paddle, Lantern Keeper, Chef's Order, UFO Weave. Touch Targets and Duck & Jump stay in the 3- and 5-round mix |
+| **Breathe & Bend** | 28 poses and 9 sessions (including Moon Breath and Starlight Rest). Ghost outline turns green limb by limb; holds need match + stillness |
+| **Nest Gym** | 10 exercises (floor push-up / plank / glute bridge → standing wall push-up, standing plank, standing hip hinge). Workouts: Wake-Up Five, Leg Day Lite, Cardio Burst, Core Builder, Family Circuit (2P). One cue at a time |
+| **Arcade** | Rooftop Rush (Tock runs the empty lane; Three.js lazy) and Comet Patrol (step to aim, auto-fire, jog to recharge) |
+| **Coach** | Async Bedrock Converse tool loop over sessions, catalog, programs, and match history. Plans that misstate catalog minutes are dropped. Plan Lab ranks alternatives via the deployed Bedrock coach (sign-in required) |
+| **Phone Cam** | Signed-in laptop shows a scannable QR + 6-digit code; phone sends video to the laptop over WebRTC (STUN for ICE; no TURN). Inference stays on the laptop |
 
-```mermaid
-flowchart LR
-  phone[Phone camera] -->|STUN on the LAN| cam[Laptop webcam or phone stream]
-  cam --> pose[MediaPipe on the laptop]
-  pose --> runtime[Activity runtime]
-  runtime --> party[Nest Party]
-  runtime --> yoga[Breathe and Bend]
-  runtime --> gym[Nest Gym]
-  runtime --> rush[Rooftop Rush]
-  runtime --> comet[Comet Patrol]
-  runtime --> api[HTTP API]
-  api --> db[(DynamoDB)]
-  api --> coach[Bedrock coach]
-```
-
-Phone video does not go to AWS. Pairing is a few HTTP polls. Decisions: [docs/adr](./docs/adr). Demo beats: [docs/DEMO-SCRIPT.md](./docs/DEMO-SCRIPT.md). Sizes: [docs/PERF.md](./docs/PERF.md). Notes: [docs/reviews/phases-4-14-notes.md](./docs/reviews/phases-4-14-notes.md).
-
-## Run it locally
-
-Requires Node.js 20.19+ or 22.12+ and a desktop browser with a webcam (Chrome or Edge recommended).
-
-```bash
-npm install
-npm run build -w @movenest/shared
-npm run dev          # http://localhost:5173 (guest / local storage)
-npm test             # shared + web + backend unit tests
-npm run build        # shared, web, backend
-npm run synth        # CDK synth (no AWS credentials required)
-npm run eval:coach   # coach eval harness against a mocked Bedrock client
-```
-
-AWS account setup (Identity Center, Bedrock Haiku 4.5, CDK bootstrap, OIDC deploy, demo family): **[docs/SETUP-AWS.md](./docs/SETUP-AWS.md)** — prefer `npm run setup:aws` after `aws sso login --profile movenest` (see `scripts/`).
-
-Click **Start camera** and allow access. Stand back far enough that hips, knees and ankles are visible; up to two people are tracked, each with their own color and rep counter. **Try demo pose** runs the pipeline on a bundled photo when no webcam is available. **Reset reps** saves the current session and starts a new one.
-
-Camera access needs a secure context: `localhost` works for development, and any deployed copy must be served over HTTPS.
-
-## How it works (day 1)
-
-```
-src/
-  camera/webcam.ts           getUserMedia with mapped permission/busy/missing errors; demo stream from an image
-  pose/landmarker.ts         MediaPipe Pose Landmarker (lite model, VIDEO mode, numPoses = 2)
-  pose/drawSkeleton.ts       per-player skeleton on a canvas aligned with the mirrored video
-  logic/angles.ts            pure: joint angle, EMA smoothing, knee angle from hip-knee-ankle
-  logic/squatCounter.ts      pure: rep state machine (standing ↔ down) with hysteresis
-  storage/                   SessionStore interface + localStorage and in-memory implementations
-  ui/render.ts               large-type HUD: rep count, "Go lower" / "Good rep!" cues, status
-  main.ts                    wiring: camera → pose → counters → HUD → SessionStore
-```
-
-- **Squat detection.** The knee angle is the hip–knee–ankle angle, averaged over the sides whose landmarks are visible, then smoothed with an exponential moving average. A rep starts when the smoothed angle drops below 100° and counts when it rises back above 155°. The gap between the two thresholds stops jitter from double counting.
-- **Pure logic first.** Angle math and the rep state machine have no DOM or MediaPipe dependency and are covered by Vitest.
-- **Storage seam.** Sessions go through `SessionStore` (`save`, `list`, `get`, `clear`). Guest mode uses localStorage; after Cognito sign-in the app swaps in `ApiSessionStore` without branching game code on the store type.
-- **Activities.** Squats, Touch Targets, yoga (tree / warrior II / chair) and Duck & Jump share one `ActivityModule` registry. History, leaderboard, coach and Plan Lab panels sit below the stage.
-
-## Target architecture (days 2–5)
+## Architecture
 
 ```mermaid
 flowchart LR
   subgraph Browser
     Phone[Phone Cam STUN] --> Cam[Webcam or phone stream]
     Cam --> MP["MediaPipe Pose<br/>on-device"]
-    MP --> Acts["Activities<br/>party · gym · yoga · rooftop"]
+    MP --> Acts["Activities<br/>party · gym · yoga · rooftop · comet"]
     Acts --> Store[SessionStore]
   end
   Browser -->|HTTPS| CF[CloudFront] --> Web[(S3 web bucket)]
@@ -103,51 +50,139 @@ flowchart LR
   Fn -->|async| W[Lambda coachWorker]
   W -->|Converse + tools| BR[Amazon Bedrock]
   W --> DDB
+  Fn --> CW[CloudWatch<br/>dashboard + alarms]
+  W --> CW
   GH[GitHub Actions] -->|OIDC| CDK[AWS CDK deploy]
 ```
 
-Key decisions, each with its reasoning and rejected alternatives in [PLAN.md](./PLAN.md):
+Phone video stays on the LAN peer connection — it is not uploaded. Pairing is a few HTTP polls that exchange SDP (which can include ICE/network-address metadata) with a short TTL. Key decisions and rejected alternatives: [PLAN.md](./PLAN.md). ADRs: [docs/adr](./docs/adr).
 
-- **AWS CDK (TypeScript)** for all infrastructure, so every IAM policy and resource is reviewable code.
-- **Pose inference stays in the browser.** Only sessions, scores, landmark recordings and coach requests reach AWS.
-- **Bedrock AI coach** as an async job: a hand-written Converse tool-use loop over the family's session history returns a structured report and weekly plan, checked by schema, groundedness and safety evals.
-- **Plan Lab** (stretch): generate three alternative weekly plans, verify them with deterministic checks, and let an evaluator model rank them against the player's history.
-- **Guardrails**: Cognito JWT auth, API throttling, a per-family coach quota, Lambda reserved concurrency, an AWS Budgets alert, and least-privilege IAM.
-- **CI/CD**: GitHub Actions deploys through OIDC, so no long-lived AWS keys are stored.
+- **Pose stays in the browser.** Cloud sync (when signed in) stores sessions, scores, player names, match records, landmark recordings, coach jobs, and short-lived Phone Cam pairing payloads — never video frames.
+- **CDK (TypeScript)** owns Cognito, the HTTP API, Lambdas, DynamoDB, S3 (web + recordings), CloudFront, Bedrock IAM, Budgets, and CloudWatch.
+- **Bedrock AI coach** is an async job with schema / groundedness / safety evals (`npm run eval:coach`).
+- **Guardrails:** Cognito JWT, API throttling, per-family coach quota, Lambda reserved concurrency, $10/month Budgets **email** alerts, least-privilege IAM, Bedrock token **alarm** (notify; they do not hard-stop spend by themselves).
 
-## Roadmap
+## Tech stack
 
-Full phase plan, with dependency graph, pass/fail checks, cut-lines and cost estimate: **[PLAN.md](./PLAN.md)**.
-
-- **Day 2** – CDK foundation: S3 + CloudFront hosting, Budgets alert, GitHub OIDC deploy role; CI/CD; Cognito + HTTP API + Lambda + DynamoDB with an API-backed `SessionStore`.
-- **Day 3** – Bedrock AI coach (tool use, structured output, async jobs, quota) with an eval harness; family leaderboard and history.
-- **Day 4** – Activity registry, Touch Targets minigame, three yoga poses scored by joint angles; **CloudWatch dashboard and alarms (done in code)**; **skeleton recordings to S3 + History replay (done in code)**.
-- **Day 5** – Plan Lab if on schedule, the portfolio package (README showcase, ADRs, diagrams, 2–3 min demo video, LinkedIn post) and buffer.
-
-## Coach eval results
-
-Offline harness (`npm run eval:coach`) runs the Bedrock tool loop against a rule-based stand-in and checks schema, groundedness, rest-day and safety rules on five family fixtures from [PLAN.md](./PLAN.md):
-
-| Fixture | Result (offline) |
+| Area | Choice (resolved in this checkout) |
 | --- | --- |
-| `new` | PASS |
-| `consistent` | PASS |
-| `lapsed` | PASS |
-| `child` | PASS |
-| `two-player` | PASS |
+| Runtime | Node.js ≥ 20.19 (CI uses 22); TypeScript 5.9; Vite 6.4; Vitest 3.2 |
+| Front end | MediaPipe Pose Landmarker 0.10.35 (vendored WASM, CDN fallback); Amplify Auth 6.22; Three.js 0.170 (Rooftop Rush only); zod 4.x |
+| AWS | CDK 2.27x / CLI 2.1149; API Gateway HTTP API; Lambda (Powertools); DynamoDB; S3; Cognito; CloudFront; Bedrock Claude Haiku 4.5; CloudWatch |
+| Region | `ap-southeast-1` (Singapore); CloudFront global |
 
-Last offline run in this checkout: **5/5** passed; p95 latency **5 ms** (budget 25 000 ms); highest input token use **2852** on `consistent` (budget 15 000). Live Bedrock is opt-in: `npm run eval:coach -- --live` after [SETUP-AWS.md](./docs/SETUP-AWS.md).
+## Repo layout
 
-Unit tests in the same checkout: **113** passing (`shared` 12, `web` 35, `backend` 66).
+```
+shared/     Domain, catalog, recordings, leaderboard ranking (workspace package)
+web/        Vite app: camera, pose, engine, activities, home, Phone Cam, auth UI
+backend/    CDK stack + Lambda api / coachWorker + coach evals
+scripts/    AWS setup, bundle budget, MediaPipe vendor, OpenAI PR reviewer
+evals/      OpenAI reviewer eval harness (manual; not normal CI)
+docs/       Setup, parity roadmap, ADRs, demo script, reviews, observability
+.github/    CI, deploy (gated), CodeRabbit trigger, OpenAI review (+ eval)
+```
+
+## Run locally
+
+Requires Node.js 20.19+ or 22.12+ and a desktop browser with a webcam (Chrome or Edge recommended).
+
+```bash
+npm install
+npm run build -w @movenest/shared
+npm run vendor:mediapipe # optional; web prebuild also vendors WASM for offline/CDN-free loads
+npm run dev              # http://127.0.0.1:5173 (guest / localStorage)
+npm test                 # shared + web + backend + OpenAI reviewer unit tests
+npm run build            # shared, web, backend
+npm run budget           # first-load gzip gate (needs web build)
+npm run synth            # CDK synth (no AWS credentials)
+npm run eval:coach       # coach harness vs mocked Bedrock
+npm run eval:motion      # motion primitive evals
+npx playwright install chromium
+npm run test:e2e         # Playwright fixture smokes (CI sets RUN_E2E=1)
+```
+
+AWS account setup (Identity Center, Bedrock Haiku 4.5, CDK bootstrap, OIDC deploy, demo family): **[docs/SETUP-AWS.md](./docs/SETUP-AWS.md)**.
+
+```bash
+aws sso login --profile movenest
+npm run setup:aws              # or step through:
+npm run setup:aws:preflight
+npm run setup:aws:bedrock
+npm run setup:aws:bootstrap
+npm run setup:aws:deploy
+npm run setup:aws:seed
+npm run setup:aws:github
+npm run teardown:aws           # destroy when finished
+```
+
+Camera access needs a secure context (`localhost` or HTTPS). **Try demo pose** / `?camera=fixture:*` exercise the pipeline without a webcam.
+
+### Environment and secrets
+
+Local setup copies [`.env.example`](./.env.example) → `.env.local` (gitignored) for non-secret values such as `BUDGET_EMAIL`. **No secrets belong in the README or in git.**
+
+| Name | Where | Purpose |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | GitHub **repository secret** (owner adds) | OpenAI PR reviewer (skips green if unset) and the **manual** `openai-review-eval` / `eval:ai-review` harness (requires the key; fails if missing). See [docs/AI-REVIEW.md](./docs/AI-REVIEW.md) |
+| `CODERABBIT_TRIGGER_TOKEN` | Optional repo secret | Human-authored `@coderabbitai review` trigger |
+| `AWS_DEPLOY_ENABLED` | Repo **variable** | Must be `true` before the deploy workflow touches AWS |
+| Deploy role / account IDs | Secrets/vars from SETUP-AWS | OIDC deploy only; no long-lived AWS access keys |
+
+## CI and AI review
+
+| Workflow / bot | Role |
+| --- | --- |
+| [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) | `npm ci` → shellcheck → `npm test` → web build → **`npm run budget`** → backend build → CDK synth → Playwright |
+| [`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml) | OIDC `cdk deploy` on `main`, gated by `AWS_DEPLOY_ENABLED` |
+| **CodeRabbit** | GitHub App + [`.coderabbit.yaml`](./.coderabbit.yaml); [coderabbit-trigger.yml](./.github/workflows/coderabbit-trigger.yml) posts `@coderabbitai review` |
+| **Sourcery** | Free GitHub App on public PRs (inline findings; no config in this repo) |
+| **OpenAI PR reviewer** ([PR #17](https://github.com/ntttrang/movenest/pull/17)) | Agentic Responses loop → self-check → COMMENT-only review on **same-repo, non-draft** PRs to `main` when `OPENAI_API_KEY` is set (forks/drafts skipped). Manual eval: `openai-review-eval.yml` / `npm run eval:ai-review` (key required) |
+
+Details, risk notes, and key setup: [docs/AI-REVIEW.md](./docs/AI-REVIEW.md). Roadmap toward a stronger reviewer: [docs/reviews/ai-review-10-of-10.md](./docs/reviews/ai-review-10-of-10.md).
+
+## Tests, bundle, coach eval
+
+Measured in this checkout (build shared first, same order as CI):
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Unit tests | `npm test` | **609** passing — shared 40, web 396, backend 83, OpenAI reviewer 77, reviewer-eval 13 |
+| First-load JS | `npm run build -w @movenest/web && npm run budget` | **53.86 kB** gzip (entry 27.28 + zod 26.58); gate **≤ 55 kB** |
+| Coach eval | `npm run eval:coach` | **8/8** offline fixtures PASS; p95 latency 5 ms (budget 25 000 ms) |
+
+Chunk history: [docs/PERF.md](./docs/PERF.md). Live Bedrock is opt-in after SETUP-AWS — forward the flag into the workspace script:
+
+```bash
+npm run eval:coach -w @movenest/backend -- --live
+```
+
+(`npm run eval:coach -- --live` from the root does **not** pass `--live` through today.)
+
+## Cost
+
+Estimate for light demo use (details in [PLAN.md](./PLAN.md#6-cost-estimate-estimate-not-a-quote)): **≈ $3–7 / month**, mostly Bedrock tokens, covered by sign-up credits when present. Phone Cam adds no TURN and no WebSocket API. A $10 Budgets alert and a daily Bedrock input-token alarm **notify** (email/SNS); quotas and throttling are the hard spend bounds.
+
+## Docs
+
+| Doc | Contents |
+| --- | --- |
+| [docs/ROADMAP-PARITY.md](./docs/ROADMAP-PARITY.md) | Fire Motion → MoveNest inventory and phase plan |
+| [docs/DEMO-SCRIPT.md](./docs/DEMO-SCRIPT.md) | ~3 min cut-line + full-parity demo beats |
+| [docs/reviews/](./docs/reviews/) | Phase notes and AI-review roadmap |
+| [docs/SETUP-AWS.md](./docs/SETUP-AWS.md) | Account, Bedrock, CDK, OIDC, seed family |
+| [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md) | Dashboard, alarms, Powertools |
+| [docs/AI-REVIEW.md](./docs/AI-REVIEW.md) | CodeRabbit + OpenAI reviewer |
+| [PLAN.md](./PLAN.md) | Original AWS day plan, decisions, cost table |
 
 ## Known limitations
 
-- Verified in a cloud VM with a still photo, both through demo mode and through Chrome's fake camera. It has not yet been tested with a real webcam and a person squatting; rep counting and yoga holds are covered by unit tests plus demo/fake-camera UI checks.
-- Frame rate in the VM was 2–4 FPS on software WebGL; real laptops with GPU acceleration should be much faster, but this is unmeasured.
-- Multi-person identity is by detection order, so players can swap counters if they cross paths.
-- The MediaPipe WASM runtime and model load from public CDNs (jsDelivr, Google Cloud Storage) at startup.
-- `public/sample-pose.jpg` comes from MediaPipe's public test assets; confirm its license before a public launch or replace it.
-- Cognito sign-in, cloud session sync, live coach and Plan Lab need a deployed stack and `config.json` from CDK; guest mode keeps working without them.
+- **No live Bedrock check in this environment** — offline coach eval is green; `--live` needs your account.
+- **No real-phone test yet** — Phone Cam signaling, QR, and expiry are covered by unit/Playwright fixtures; a second device on Wi-Fi was not attached here.
+- **No demo video yet** — [docs/DEMO-SCRIPT.md](./docs/DEMO-SCRIPT.md) and fixture Playwright shots stand in.
+- Verified with demo pose / Chrome fake camera / fixtures more than with a person on a real webcam; GPU FPS on a laptop is unmeasured here.
+- MediaPipe prefers vendored WASM under `web/public/vendor/mediapipe/`; CDN (jsDelivr / Google Storage) is the runtime fallback.
+- Cognito, cloud sync, live coach, and Plan Lab need a deployed stack and `config.json`; guest mode works without them.
 
 ## License
 

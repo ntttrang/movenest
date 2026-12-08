@@ -1,11 +1,11 @@
 # MoveNest roadmap: Fire Motion feature parity (browser edition)
 
-**Status:** Phase 1 **done** (PR #3 merged). Owner decisions recorded 2026-12-07 (section 10). Next: Phase 2 engine foundations.
-**Baseline:** `main` after PR #3 (parity Phase 1) and PR #4 (this roadmap). Earlier: PR #1 AWS setup scripts, PR #2 skeleton recordings + CloudWatch.
+**Status:** Phases 1–14 **done** on `main` ([PR #18](https://github.com/ntttrang/movenest/pull/18) and earlier). Owner decisions recorded 2026-12-07 (section 10). OpenAI PR reviewer: [PR #17](https://github.com/ntttrang/movenest/pull/17).
+**Baseline:** Originally written against `main` after PR #3 (parity Phase 1) and PR #4 (this roadmap). Earlier: PR #1 AWS setup scripts, PR #2 skeleton recordings + CloudWatch.
 **Goal:** full feature parity with [Fire Motion](https://devpost.com/software/fire-motion) ([demo video](https://www.youtube.com/watch?v=TqMNeyZ2qWg)) **except** the Fire TV / Unity / Android-companion platform. MoveNest stays a single browser tab with a laptop webcam, on-device MediaPipe, and the AWS + Bedrock backend that already exists.
 **Ground rule:** MoveNest uses its own names, characters and art. Nothing is copied from Fire Motion except the *mechanics*, which are generic (catch, dodge, freeze, squat, hold a pose).
 
-> **Phase 1 (PR #3) is merged:** gap-review bugs and top-5 gaps — per-obstacle dodge hits, Tree pose fix, targets pixel-space hit test, left-to-right 2P identity, rules drawn on canvas for existing activities, Web Audio SFX + `speechSynthesis` cues, player picker via `/players`, coach polling, `confirmSignUp`, token refresh, leaderboard yoga poses, fullscreen + 3-2-1 countdown + round summary, and minimal `web/src/engine/` motion/audio/draw/countdown helpers. This roadmap continues at **Phase 2** and says where each Phase 1 foundation gets extended (section 9).
+> **Phase 1 (PR #3) through Phase 14 are merged.** Phase 1 covered gap-review bugs and top-5 gaps; Phases 2–14 extended the engine, catalog, Nest Party / Gym / Breathe & Bend, Rooftop Rush, Comet Patrol, recordings, Phone Cam, and the portfolio docs. Section 9 still explains how Phase 1 foundations were extended. The inventory table in §2.3 is the live parity checklist.
 
 ---
 
@@ -25,6 +25,8 @@
 ---
 
 ## 1. Where main stands today
+
+> Historical snapshot. For current counts, bundle size, and status, use [README.md](../README.md). Phases 1–14 are merged; the inventory in §2.3 is the live checklist.
 
 The Gemini review (`main` @ `e83f173`) was re-checked against `main` @ `6e3a3a3` on 2026-12-07 after `npm ci`.
 
@@ -117,7 +119,7 @@ Devpost names **four** minigame mechanics: catch eggs in a held basket, pop bubb
 | Torso-length normalization + shoulder fallback | Everything measured in `L` (torso length); squat and lunge fall back to shoulders when hips are cropped | `BodyFrame`, `hipDrop` / `shoulderDrop` | done | [PR #8](https://github.com/ntttrang/movenest/pull/8) |
 | Left player is P1 | Left-to-right at round start, then a temporal identity lock | `identity.ts` | done | [PR #6](https://github.com/ntttrang/movenest/pull/6) |
 | Phone as camera | **Phone Cam**: optional WebRTC page; the phone streams video to the laptop tab, and inference stays on the laptop | WebRTC + signaling via existing HTTP API | done | [PR #18](https://github.com/ntttrang/movenest/pull/18) (`2372112`) |
-| 500+ automated tests | Golden fixture tests per primitive and activity; target ≥ 500 tests | test harness | 515 unit tests | [PR #18](https://github.com/ntttrang/movenest/pull/18) |
+| 500+ automated tests | Golden fixture tests per primitive and activity; target ≥ 500 tests | test harness | 609 via `npm test` (shared 40, web 396, backend 83, OpenAI reviewer 90) | [PR #18](https://github.com/ntttrang/movenest/pull/18), [PR #17](https://github.com/ntttrang/movenest/pull/17) |
 | Fire TV / Vega / Unity / Android app | **Out of scope** by owner decision | — | out of scope | [PR #5](https://github.com/ntttrang/movenest/pull/5) |
 | Local-only, no account | MoveNest keeps guest mode local-only; signed-in families add the AWS features (MoveNest goes further here) | — | done | [PR #3](https://github.com/ntttrang/movenest/pull/3) |
 
