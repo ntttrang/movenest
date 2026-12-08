@@ -1,0 +1,527 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Kenney bake</title>
+<style>body{margin:0;background:#111;color:#eee;font:14px sans-serif}#status{padding:8px}</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/node_modules/three/build/three.module.js",
+    "three/addons/": "/node_modules/three/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="status">baking…</div>
+<script type="module">
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+
+const params = new URLSearchParams(location.search)
+const manifestUrl = params.get('manifest') || '/art/kenney/dumpling.bake.json'
+const status = document.getElementById('status')
+const log = (m) => { status.textContent = m }
+
+const SZ = 256
+const gl = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true })
+gl.setSize(SZ, SZ)
+gl.setPixelRatio(1)
+gl.outputColorSpace = THREE.SRGBColorSpace
+gl.toneMapping = THREE.NoToneMapping
+
+const loader = new GLTFLoader()
+const loadGlb = (url) => new Promise((res, rej) => loader.load(url, (g) => res(g.scene), undefined, rej))
+const loadImg = (url) => new Promise((res, rej) => {
+  const i = new Image()
+  i.onload = () => res(i)
+  i.onerror = () => rej(new Error('img ' + url))
+  i.src = url
+})
+
+function makeScene() {
+  const s = new THREE.Scene()
+  s.add(new THREE.HemisphereLight(0xffffff, 0x8a7f99, 1.6))
+  const key = new THREE.DirectionalLight(0xffffff, 1.9)
+  key.position.set(-2, 4, 3)
+  s.add(key)
+  return s
+}
+
+function bake(obj, { elev = 0.55, yaw = 0.0, pad = 1.15, tint = null, map = null, hide = [] } = {}) {
+  const s = makeScene()
+  const root = obj.clone(true)
+  if (hide.length) {
+    root.traverse((n) => {
+      if (hide.includes(n.name)) n.visible = false
+    })
+  }
+  if (tint) {
+    root.traverse((m) => {
+      if (!m.isMesh) return
+      m.material = m.material.clone()
+      m.material.color = new THREE.Color(tint.color)
+      m.material.emissive = new THREE.Color(tint.emissive ?? 0)
+      m.material.emissiveIntensity = tint.ei ?? 0.25
+      m.material.metalness = tint.metal ?? 0
+      m.material.roughness = tint.rough ?? 1
+    })
+  }
+  if (map) {
+    root.traverse((m) => {
+      if (!m.isMesh) return
+      m.material = m.material.clone()
+      m.material.map = map
+      m.material.needsUpdate = true
+    })
+  }
+  root.rotation.y = yaw
+  s.add(root)
+  const box = new THREE.Box3().setFromObject(root)
+  const c = box.getCenter(new THREE.Vector3())
+  const r = box.getBoundingSphere(new THREE.Sphere()).radius || 0.5
+  const cam = new THREE.PerspectiveCamera(20, 1, 0.01, 100)
+  const d = (r * pad) / Math.sin(THREE.MathUtils.degToRad(10))
+  cam.position.set(c.x, c.y + d * Math.sin(elev), c.z + d * Math.cos(elev))
+  cam.lookAt(c)
+  gl.setClearColor(0x000000, 0)
+  gl.render(s, cam)
+  const cv = document.createElement('canvas')
+  cv.width = cv.height = SZ
+  cv.getContext('2d').drawImage(gl.domElement, 0, 0)
+  return cv
+}
+
+function canvasToBlob(cv, type, quality) {
+  return new Promise((resolve) => cv.toBlob((b) => resolve(b), type, quality))
+}
+
+async function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader()
+    fr.onload = () => resolve(fr.result)
+    fr.onerror = reject
+    fr.readAsDataURL(blob)
+  })
+}
+
+try {
+  const manifest = await (await fetch(manifestUrl)).json()
+  const root = '/' + (manifest.sourceRoot || 'art/kenney/source').replace(/^\//, '')
+  const FOOD = root + '/food-kit/Models/GLB format/'
+
+  log('loading colormap…')
+  const cmImg = await loadImg(FOOD + 'Textures/colormap.png')
+  const cmTex = new THREE.Texture(cmImg)
+  cmTex.colorSpace = THREE.SRGBColorSpace
+  cmTex.magFilter = THREE.NearestFilter
+  cmTex.flipY = false
+  cmTex.needsUpdate = true
+  const cmCtx = (() => {
+    const c = document.createElement('canvas')
+    c.width = cmImg.width
+    c.height = cmImg.height
+    const x = c.getContext('2d')
+    x.drawImage(cmImg, 0, 0)
+    return x
+  })()
+  const cmPx = cmCtx.getImageData(0, 0, cmImg.width, cmImg.height).data
+
+  function swatchUV(hex) {
+    const n = parseInt(hex.slice(1), 16)
+    const [tr, tg, tb] = [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+    let best = 1e9, bu = 0, bv = 0
+    for (let y = 4; y < cmImg.height; y += 8) {
+      for (let x = 4; x < cmImg.width; x += 8) {
+        const i = (y * cmImg.width + x) * 4
+        if (cmPx[i + 3] < 250) continue
+        const dd = (cmPx[i] - tr) ** 2 + (cmPx[i + 1] - tg) ** 2 + (cmPx[i + 2] - tb) ** 2
+        if (dd < best) { best = dd; bu = (x + 0.5) / cmImg.width; bv = (y + 0.5) / cmImg.height }
+      }
+    }
+    return [bu, bv]
+  }
+
+  const cmMat = new THREE.MeshStandardMaterial({
+    map: cmTex,
+    flatShading: true,
+    roughness: 1,
+    metalness: 0,
+  })
+
+  function part(geo, hex) {
+    const g = geo.toNonIndexed()
+    const [u, v] = swatchUV(hex)
+    const uv = new Float32Array(g.attributes.position.count * 2)
+    for (let i = 0; i < uv.length; i += 2) { uv[i] = u; uv[i + 1] = v }
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+    g.computeVertexNormals()
+    return new THREE.Mesh(g, cmMat)
+  }
+
+  function chefBao(mood) {
+    const g = new THREE.Group()
+    const body = part(new THREE.SphereGeometry(0.5, 10, 7), '#f3e3c8')
+    body.scale.set(1, 0.78, 0.92)
+    g.add(body)
+    for (let i = 0; i < 6; i++) {
+      const p = part(new THREE.ConeGeometry(0.07, 0.22, 5), '#e8d3b0')
+      const a = (i / 6) * Math.PI * 2
+      p.position.set(Math.cos(a) * 0.12, 0.38, Math.sin(a) * 0.12)
+      p.rotation.set(Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5)
+      g.add(p)
+    }
+    const band = part(new THREE.CylinderGeometry(0.27, 0.3, 0.14, 10), '#ffffff')
+    band.position.y = 0.46
+    g.add(band)
+    for (const [x, z] of [[0, 0], [-0.16, 0.05], [0.16, 0.05], [0, -0.12]]) {
+      const puff = part(new THREE.IcosahedronGeometry(0.2, 0), '#ffffff')
+      puff.position.set(x, 0.66, z)
+      g.add(puff)
+    }
+    const eyeY = mood === 'oops' ? 0.02 : 0.06
+    for (const x of [-0.15, 0.15]) {
+      const e = part(new THREE.SphereGeometry(0.055, 6, 5), '#3b3346')
+      e.position.set(x, eyeY, 0.44)
+      g.add(e)
+      const ch = part(new THREE.SphereGeometry(0.07, 6, 4), '#f29b8f')
+      ch.scale.set(1, 0.6, 0.4)
+      ch.position.set(x * 1.7, -0.05, 0.4)
+      g.add(ch)
+    }
+    const m = part(new THREE.TorusGeometry(0.07, 0.022, 4, 8, Math.PI), '#3b3346')
+    m.position.set(0, -0.06, 0.45)
+    m.rotation.z = mood === 'oops' ? 0 : Math.PI
+    g.add(m)
+    for (const s of [-1, 1]) {
+      const arm = part(new THREE.SphereGeometry(0.12, 6, 5), '#f3e3c8')
+      arm.scale.set(1, 0.7, 0.8)
+      const throwLift = mood === 'throw' ? 0.35 : mood === 'cheer' ? 0.25 : -0.1
+      arm.position.set(s * 0.5, throwLift, 0.1)
+      if (mood === 'throw' && s < 0) arm.position.set(-0.55, 0.4, 0.15)
+      g.add(arm)
+    }
+    return g
+  }
+
+  function lantern() {
+    const g = new THREE.Group()
+    const body = part(new THREE.SphereGeometry(0.4, 10, 8), '#e0443a')
+    body.scale.set(1, 0.85, 1)
+    g.add(body)
+    for (const y of [0.33, -0.33]) {
+      const cap = part(new THREE.CylinderGeometry(0.17, 0.17, 0.08, 8), '#f5c242')
+      cap.position.y = y
+      g.add(cap)
+    }
+    for (let i = 0; i < 5; i++) {
+      const t = part(new THREE.CylinderGeometry(0.015, 0.015, 0.28, 4), '#f5c242')
+      t.position.set(Math.cos(i * 1.25) * 0.06, -0.5, Math.sin(i * 1.25) * 0.06)
+      g.add(t)
+    }
+    return g
+  }
+
+  function chiliFallback() {
+    const g = new THREE.Group()
+    // Curved chili from tapered capsules along a bend
+    for (let i = 0; i < 7; i++) {
+      const t = i / 6
+      const seg = part(new THREE.SphereGeometry(0.18 - t * 0.08, 8, 6), '#c62828')
+      const a = t * 1.1
+      seg.position.set(Math.sin(a) * 0.35, t * 0.9 - 0.35, 0)
+      seg.scale.set(1, 1.2, 0.9)
+      g.add(seg)
+    }
+    const stem = part(new THREE.CylinderGeometry(0.04, 0.05, 0.18, 6), '#3d7a3a')
+    stem.position.set(0, 0.62, 0)
+    g.add(stem)
+    const leaf = part(new THREE.SphereGeometry(0.08, 6, 4), '#4caf50')
+    leaf.scale.set(1.6, 0.4, 0.8)
+    leaf.position.set(0.1, 0.58, 0)
+    g.add(leaf)
+    return g
+  }
+
+  function mitt(colorHex) {
+    const g = new THREE.Group()
+    const palm = part(new THREE.SphereGeometry(0.35, 10, 8), colorHex)
+    palm.scale.set(1.1, 0.7, 0.9)
+    g.add(palm)
+    for (let i = 0; i < 4; i++) {
+      const f = part(new THREE.SphereGeometry(0.1, 6, 5), colorHex)
+      f.position.set(-0.22 + i * 0.15, 0.28, 0.05)
+      f.scale.set(0.7, 1.1, 0.7)
+      g.add(f)
+    }
+    return g
+  }
+
+  const chiliMap = (() => {
+    const c = document.createElement('canvas')
+    c.width = cmImg.width
+    c.height = cmImg.height
+    const t = c.getContext('2d')
+    t.drawImage(cmImg, 0, 0)
+    // Swap orange-red column (x 480-512) with deep-red column (x 448-480)
+    t.drawImage(cmImg, 448, 256, 32, 128, 480, 256, 32, 128)
+    const tex = new THREE.CanvasTexture(c)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.flipY = false
+    tex.magFilter = THREE.NearestFilter
+    return tex
+  })()
+
+  const glbCache = new Map()
+  async function getModel(rel) {
+    if (!glbCache.has(rel)) glbCache.set(rel, loadGlb('/' + rel.replace(/^\//, '')).catch(() => loadGlb(root + '/' + rel)))
+    return glbCache.get(rel)
+  }
+
+  const baked = {}
+  for (const frame of manifest.frames) {
+    log('bake ' + frame.id)
+    let obj
+    if (frame.fallback === 'chefBao') obj = chefBao(frame.mood || 'idle')
+    else if (frame.fallback === 'lantern') obj = lantern()
+    else if (frame.fallback === 'chili') obj = chiliFallback()
+    else if (frame.fallback === 'mitt') obj = mitt(frame.color || '#3dd6c6')
+    else {
+      const rel = (manifest.sourceRoot || 'art/kenney/source') + '/' + frame.model
+      obj = await getModel(rel)
+    }
+    const map = frame.paletteSwap === 'chili-red' ? chiliMap : null
+    baked[frame.id] = bake(obj, {
+      elev: frame.elev,
+      yaw: frame.yaw ?? 0,
+      pad: frame.pad ?? 1.15,
+      tint: frame.tint ?? null,
+      map,
+      hide: frame.hide ?? [],
+    })
+  }
+
+  // Chili pick: paprika (chili) vs pepper vs fallback — prefer paprika if opaque area looks elongated
+  function opaqueScore(cv) {
+    const x = cv.getContext('2d')
+    const d = x.getImageData(0, 0, SZ, SZ).data
+    let n = 0
+    let minX = SZ, maxX = 0, minY = SZ, maxY = 0
+    for (let y = 0; y < SZ; y++) {
+      for (let x0 = 0; x0 < SZ; x0++) {
+        const a = d[(y * SZ + x0) * 4 + 3]
+        if (a > 20) {
+          n++
+          if (x0 < minX) minX = x0
+          if (x0 > maxX) maxX = x0
+          if (y < minY) minY = y
+          if (y > maxY) maxY = y
+        }
+      }
+    }
+    const w = Math.max(1, maxX - minX)
+    const h = Math.max(1, maxY - minY)
+    return { n, aspect: h / w, w, h }
+  }
+  const chiliCandidateIds = ['chili', 'chili-paprika', 'chili-pepper', 'chili-fallback'].filter((id) => baked[id])
+  const chiliCandidates = chiliCandidateIds.map((id) => ({ id, score: opaqueScore(baked[id]) }))
+  // Prefer elongated (chili-like) silhouette with decent coverage
+  chiliCandidates.sort((a, b) => (b.score.aspect * Math.min(1, b.score.n / 8000)) - (a.score.aspect * Math.min(1, a.score.n / 8000)))
+  // Runtime chili is already locked in bake.json; keep scoring for the preview strip only.
+  const chiliPick = baked.chili ? 'chili' : chiliCandidates[0]?.id || 'chili'
+
+  const runtimeIds = manifest.frames.filter((f) => !f.previewOnly && !f.bakeOnly).map((f) => f.id)
+  // Pack atlas (exclude preview-only chili variants from runtime sheet)
+  const cols = 4
+  const rows = Math.ceil(runtimeIds.length / cols)
+  const atlas = document.createElement('canvas')
+  atlas.width = cols * SZ
+  atlas.height = rows * SZ
+  const ax = atlas.getContext('2d')
+  const framesJson = { cell: SZ, cols, rows, image: 'atlas.webp', frames: {}, aliases: manifest.aliases || {}, chiliPick }
+  runtimeIds.forEach((id, i) => {
+    const col = i % cols
+    const row = Math.floor(i / cols)
+    ax.drawImage(baked[id], col * SZ, row * SZ)
+    framesJson.frames[id] = { x: col * SZ, y: row * SZ, w: SZ, h: SZ }
+  })
+  for (const [alias, target] of Object.entries(manifest.aliases || {})) {
+    framesJson.frames[alias] = { ...framesJson.frames[target], aliasOf: target }
+  }
+
+  // Contact sheet preview including chili candidates
+  const previewIds = [...runtimeIds.filter((id) => id !== 'chili'), 'chili', ...chiliCandidateIds.filter((id) => id !== 'chili')]
+  const pcols = 5
+  const prows = Math.ceil(previewIds.length / pcols)
+  const preview = document.createElement('canvas')
+  preview.width = pcols * 128
+  preview.height = prows * 128 + 40
+  const px = preview.getContext('2d')
+  px.fillStyle = '#15122b'
+  px.fillRect(0, 0, preview.width, preview.height)
+  px.fillStyle = '#ffe08a'
+  px.font = '14px sans-serif'
+  px.fillText('chili pick: ' + chiliPick, 8, 20)
+  previewIds.forEach((id, i) => {
+    const col = i % pcols
+    const row = Math.floor(i / pcols)
+    const src = baked[id]
+    if (!src) return
+    px.drawImage(src, col * 128, 32 + row * 128, 128, 128)
+    px.fillStyle = '#e8e4ff'
+    px.font = '11px sans-serif'
+    px.fillText(id, col * 128 + 4, 32 + row * 128 + 120)
+  })
+
+  // Shared particles atlas (128 cells)
+  const PC = 128
+  const partFrames = {}
+  const partCanvas = document.createElement('canvas')
+  const pCount = manifest.particles.length
+  const pcols2 = 4
+  const prows2 = Math.ceil(pCount / pcols2)
+  partCanvas.width = pcols2 * PC
+  partCanvas.height = prows2 * PC
+  const pcx = partCanvas.getContext('2d')
+  for (let i = 0; i < manifest.particles.length; i++) {
+    const p = manifest.particles[i]
+    const img = await loadImg(root + '/' + p.file)
+    const col = i % pcols2
+    const row = Math.floor(i / pcols2)
+    pcx.drawImage(img, col * PC, row * PC, PC, PC)
+    partFrames[p.id] = { x: col * PC, y: row * PC, w: PC, h: PC }
+  }
+
+  // Shared UI atlas — pack at native-ish sizes into 512 grid cells of 128
+  const uiCanvas = document.createElement('canvas')
+  const ucols = 3
+  const urows = Math.ceil(manifest.ui.length / ucols)
+  uiCanvas.width = ucols * 160
+  uiCanvas.height = urows * 160
+  const ucx = uiCanvas.getContext('2d')
+  const uiFrames = {}
+  for (let i = 0; i < manifest.ui.length; i++) {
+    const u = manifest.ui[i]
+    const img = await loadImg(root + '/' + u.file)
+    const col = i % ucols
+    const row = Math.floor(i / ucols)
+    const max = 150
+    const scale = Math.min(max / img.width, max / img.height)
+    const w = Math.round(img.width * scale)
+    const h = Math.round(img.height * scale)
+    const x = col * 160 + Math.floor((160 - w) / 2)
+    const y = row * 160 + Math.floor((160 - h) / 2)
+    ucx.drawImage(img, x, y, w, h)
+    uiFrames[u.id] = { x, y, w, h }
+  }
+
+  // Background composition (match mockup)
+  const bgCfg = manifest.background
+  const W = bgCfg.width
+  const H = bgCfg.height
+  const bg = document.createElement('canvas')
+  bg.width = W
+  bg.height = H
+  const bx = bg.getContext('2d')
+  function tinted(img, color, w = img.width, h = img.height) {
+    const c = document.createElement('canvas')
+    c.width = w
+    c.height = h
+    const t = c.getContext('2d')
+    t.drawImage(img, 0, 0, w, h)
+    t.globalCompositeOperation = 'source-in'
+    t.fillStyle = color
+    t.fillRect(0, 0, w, h)
+    return c
+  }
+  function put(img, cx, cy, w, h = w * (img.height / img.width), { rot = 0, alpha = 1, add = false } = {}) {
+    bx.save()
+    bx.translate(cx, cy)
+    bx.rotate(rot)
+    bx.globalAlpha = alpha
+    if (add) bx.globalCompositeOperation = 'lighter'
+    bx.drawImage(img, -w / 2, -h / 2, w, h)
+    bx.restore()
+  }
+  const moon = await loadImg(root + '/' + bgCfg.moon)
+  const cloud = await loadImg(root + '/' + bgCfg.cloud)
+  const house = await loadImg(root + '/' + bgCfg.house)
+  const magic = baked.lantern ? null : null
+  const magicImg = await loadImg(root + '/particle-pack/PNG/magic_04.png')
+  const spark = await loadImg(root + '/particle-pack/PNG/star_04.png')
+  const sky = bx.createLinearGradient(0, 0, 0, H)
+  sky.addColorStop(0, '#1b1640')
+  sky.addColorStop(0.6, '#3a2c66')
+  sky.addColorStop(1, '#5b3d6e')
+  bx.fillStyle = sky
+  bx.fillRect(0, 0, W, H)
+  put(tinted(magicImg, 'rgba(255,230,160,0.5)'), 1060, 130, 330, 330, { add: true, alpha: 0.6 })
+  put(moon, 1060, 130, 150)
+  for (const [cx, cy, w, a] of [[220, 120, 260, 0.18], [820, 70, 200, 0.14], [1180, 250, 220, 0.12]]) {
+    put(tinted(cloud, '#c9c2ff'), cx, cy, w, undefined, { alpha: a })
+  }
+  for (let i = 0; i < 40; i++) {
+    const sx = (i * 397) % W
+    const sy = (i * 131) % 330
+    put(spark, sx, sy, 18 + (i % 3) * 8, undefined, { add: true, alpha: 0.5 })
+  }
+  const sil = tinted(house, '#241c46')
+  for (let i = 0; i < 9; i++) put(sil, 70 + i * 150, 560 - (i % 2) * 16, 190 + (i % 3) * 20)
+  bx.fillStyle = '#241c46'
+  bx.fillRect(0, 590, W, 130)
+  for (let i = 0; i < 5; i++) put(baked.lights, 128 + i * 256, 205, 280, 280)
+  for (const lx of [110, 380, 900, 1170]) {
+    put(tinted(magicImg, 'rgba(255,120,80,0.6)'), lx, 250, 150, 150, { add: true, alpha: 0.5 })
+    put(baked.lantern, lx, 250, 120)
+  }
+  const counter = bx.createLinearGradient(0, 610, 0, H)
+  counter.addColorStop(0, '#b07a4a')
+  counter.addColorStop(1, '#7a4f2e')
+  bx.fillStyle = counter
+  bx.fillRect(0, 618, W, 102)
+  bx.fillStyle = '#d39a62'
+  bx.fillRect(0, 610, W, 12)
+  put(baked.bowl, 120, 640, 150)
+  put(baked.bowl, 1160, 640, 150)
+
+  const atlasWebp = await canvasToBlob(atlas, 'image/webp', 0.9)
+  const bgWebp = await canvasToBlob(bg, 'image/webp', 0.82)
+  const partWebp = await canvasToBlob(partCanvas, 'image/webp', 0.9)
+  const uiWebp = await canvasToBlob(uiCanvas, 'image/webp', 0.9)
+  const previewPng = await canvasToBlob(preview, 'image/png')
+
+  window.__bakeResult = {
+    chiliPick,
+    chiliScores: chiliCandidates,
+    atlasJson: framesJson,
+    particlesJson: { cell: PC, image: 'particles.webp', frames: partFrames },
+    uiJson: { image: 'ui.webp', frames: uiFrames },
+    files: {
+      'atlas.webp': await blobToDataUrl(atlasWebp),
+      'atlas.json': JSON.stringify(framesJson, null, 2),
+      'atlas-preview.png': await blobToDataUrl(previewPng),
+      'bg.webp': await blobToDataUrl(bgWebp),
+      'particles.webp': await blobToDataUrl(partWebp),
+      'particles.json': JSON.stringify({ cell: PC, image: 'particles.webp', frames: partFrames }, null, 2),
+      'ui.webp': await blobToDataUrl(uiWebp),
+      'ui.json': JSON.stringify({ image: 'ui.webp', frames: uiFrames }, null, 2),
+    },
+    sizes: {
+      atlasWebp: atlasWebp.size,
+      bgWebp: bgWebp.size,
+      particlesWebp: partWebp.size,
+      uiWebp: uiWebp.size,
+    },
+  }
+  window.__done = true
+  log('done chili=' + chiliPick + ' atlas=' + atlasWebp.size)
+} catch (err) {
+  console.error(err)
+  window.__bakeError = String(err && err.stack || err)
+  window.__done = true
+  log('ERROR ' + window.__bakeError)
+}
+</script>
+</body>
+</html>

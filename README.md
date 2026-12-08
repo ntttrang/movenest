@@ -4,9 +4,9 @@
 
 MoveNest is a browser app where a family plays games and works out by moving in front of a laptop webcam. There's nothing to install and no controller. Pose tracking runs entirely in the browser with MediaPipe. Laptop camera frames stay on the laptop; optional Phone Cam streams phone video over the local network to the laptop for inference and does **not** send video to AWS.
 
-It is a portfolio project: a real-time computer-vision front end plus hands-on **AWS serverless** and **Amazon Bedrock GenAI** engineering — original names, characters (Kip, Pia, Tock, Chef Bao), and procedurally generated art.
+It is a portfolio project: a real-time computer-vision front end plus hands-on **AWS serverless** and **Amazon Bedrock GenAI** engineering — original names, characters (Kip, Pia, Tock, Chef Bao), Kenney (CC0) game art, and procedural fallback sprites.
 
-**Credit.** Gameplay ideas inspired by [Fire Motion](https://devpost.com/software/fire-motion) (Devpost hackathon project, Fire TV). MoveNest is an independent, from-scratch web implementation with original code, names, characters and procedurally generated art, plus its own AWS + AI backend.
+**Credit.** Gameplay ideas inspired by [Fire Motion](https://devpost.com/software/fire-motion) (Devpost hackathon project, Fire TV). MoveNest is an independent, from-scratch web implementation with original code, names, characters, plus its own AWS + AI backend.
 
 ## Highlights
 
@@ -205,6 +205,10 @@ Estimate for light demo use (details in [PLAN.md](./PLAN.md#6-cost-estimate-esti
 - Verified with demo pose / Chrome fake camera / fixtures more than with a person on a real webcam; GPU FPS on a laptop is unmeasured here.
 - MediaPipe prefers vendored WASM under `web/public/vendor/mediapipe/`; CDN (jsDelivr / Google Storage) is the runtime fallback.
 - Cognito, cloud sync, live coach, and Plan Lab need a deployed stack and `config.json`; guest mode works without them.
+
+## Credits
+
+Art and sound: [Kenney](https://kenney.nl) (CC0) — Food Kit, Particle Pack, UI Pack, Holiday Kit, Background Elements Redux, Interface Sounds, Impact Sounds, Music Jingles. Pack `License.txt` files live under `art/kenney/source/`. Fallback Chef Bao / lantern / chili models and procedural sprites are original MoveNest work (MIT). Dumpling Catch keeps the hand-authored `night-market.ogg` music loop.
 
 ## License
 

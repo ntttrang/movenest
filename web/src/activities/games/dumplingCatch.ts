@@ -6,7 +6,7 @@ import { handsSpan } from '../../motion/handsSpan'
 import { crossesBasket, rememberBasket, type BasketMemory } from '../party/kit/basket'
 import { buildSchedule, laneX, type ScheduledDrop } from '../party/kit/schedule'
 import { pointsScore } from '../party/kit/scoring'
-import { loadDumplingArt, peekDumplingArt, type DumplingArt } from './dumpling/art'
+import { loadDumplingArt, peekDumplingArt, peekDumplingAssets, type DumplingArt } from './dumpling/art'
 import {
   basketScale,
   createFx,
@@ -15,6 +15,7 @@ import {
   type DumplingFx,
 } from './dumpling/fx'
 import { drawHowToCard, practiceHint } from './dumpling/howTo'
+import { drawComboStar, drawScorePill, drawTimerBadge } from '../../render/hud'
 
 const KEY = 'game:dumpling-catch' as ActivityKey
 const Y0 = -0.18
@@ -364,12 +365,13 @@ export const dumplingCatch: ActivityDefinition<State, DumplingCfg> = {
         w: r.w,
         h: r.h,
       })
+    } else {
+      const ctx2 = r.ctx
+      ctx2.save()
+      ctx2.fillStyle = 'rgba(29,24,56,0.55)'
+      ctx2.fillRect(0, 0, r.w, r.h)
+      ctx2.restore()
     }
-    const ctx2 = r.ctx
-    ctx2.save()
-    ctx2.fillStyle = 'rgba(29,24,56,0.28)'
-    ctx2.fillRect(0, 0, r.w, r.h)
-    ctx2.restore()
 
     const baoId =
       state.fx.baoMood === 'cheer'
@@ -405,15 +407,17 @@ export const dumplingCatch: ActivityDefinition<State, DumplingCfg> = {
         color: 'rgba(255,255,255,0.25)',
         width: 2,
       })
+      // Baked lighting breaks if sprites spin freely — keep a soft wobble.
+      const rot = Math.max(-0.3, Math.min(0.3, item.rot))
       if (art && r.image) {
         r.image(art[sprite as keyof DumplingArt], toIso({ x: item.x, y: item.y }, aspect), {
           scale: item.kind === 'gold' ? 0.95 : 0.85,
-          rot: item.rot,
+          rot,
         })
       } else {
         r.sprite(item.kind === 'bad' ? 'chili' : 'dumpling', toIso({ x: item.x, y: item.y }, aspect), {
           scale: 0.9,
-          rot: item.rot,
+          rot,
         })
       }
     }
@@ -428,6 +432,13 @@ export const dumplingCatch: ActivityDefinition<State, DumplingCfg> = {
       const valid = b?.valid ?? true
       const tilt = b?.tilt ?? 0
       const alpha = valid ? 1 : 0.45
+      const assets = peekDumplingAssets()
+      if (assets?.particles.has('circle') && r.image) {
+        r.image(assets.particles.bitmap('circle'), toIso({ x, y: y + 0.02 }, aspect), {
+          scale: 1.35,
+          alpha: 0.28 * alpha,
+        })
+      }
       if (art && r.image) {
         const id = state.fx.basketSquash > 0 ? 'basket-squash' : 'basket-idle'
         r.image(art[id], toIso({ x, y }, aspect), {
@@ -468,23 +479,27 @@ export const dumplingCatch: ActivityDefinition<State, DumplingCfg> = {
   drawOverlay(state, frame, r) {
     if (frame.runtimePhase === 'practice' || frame.runtimePhase === 'intro') return
     const aspect = frame.aspect
+    const assets = peekDumplingAssets()
+    const ui = assets?.ui ?? null
+    const font = assets?.fontFamily
     for (const slot of state.slots) {
-      const x = slot === 0 ? 0.12 : 0.88
-      r.text(`${state.points[slot]}`, toIso({ x, y: 0.08 }, aspect), {
-        size: 36,
-        color: state.colors[slot],
-        align: slot === 0 ? 'left' : 'right',
+      const x = slot === 0 ? 0.14 : 0.86
+      const label = `${state.names[slot] ?? (slot === 0 ? 'P1' : 'P2')}  ${state.points[slot]}`
+      drawScorePill(r, ui, toIso({ x, y: 0.08 }, aspect), label, {
+        color: '#ffffff',
+        fontFamily: font,
+        width: 230,
       })
+      if (slot === 0) {
+        drawComboStar(r, ui, toIso({ x: x + 0.14, y: 0.08 }, aspect), state.combo[slot], {
+          fontFamily: font,
+        })
+      }
     }
     const left = Math.max(0, state.durationMs - (state.nowMs - state.startedAt))
-    const progress = 1 - left / Math.max(1, state.durationMs)
-    r.ring(toIso({ x: 0.92, y: 0.1 }, aspect), 0.045, progress, {
-      color: left < 5000 ? '#e5484d' : '#ffc857',
-      width: 5,
-    })
-    r.text(`${Math.ceil(left / 1000)}`, toIso({ x: 0.92, y: 0.1 }, aspect), {
-      size: 18,
-      color: '#eef0ff',
+    drawTimerBadge(r, ui, toIso({ x: 0.5, y: 0.92 }, aspect), Math.ceil(left / 1000), {
+      warn: left < 5000,
+      fontFamily: font,
     })
   },
   hud(state) {

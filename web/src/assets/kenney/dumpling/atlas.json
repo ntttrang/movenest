@@ -1,0 +1,101 @@
+{
+  "cell": 256,
+  "cols": 4,
+  "rows": 3,
+  "image": "atlas.webp",
+  "frames": {
+    "dumpling": {
+      "x": 0,
+      "y": 0,
+      "w": 256,
+      "h": 256
+    },
+    "dumpling-gold": {
+      "x": 256,
+      "y": 0,
+      "w": 256,
+      "h": 256
+    },
+    "chili": {
+      "x": 512,
+      "y": 0,
+      "w": 256,
+      "h": 256
+    },
+    "basket-idle": {
+      "x": 768,
+      "y": 0,
+      "w": 256,
+      "h": 256
+    },
+    "basket-squash": {
+      "x": 0,
+      "y": 256,
+      "w": 256,
+      "h": 256
+    },
+    "bao-idle": {
+      "x": 256,
+      "y": 256,
+      "w": 256,
+      "h": 256
+    },
+    "bao-throw": {
+      "x": 512,
+      "y": 256,
+      "w": 256,
+      "h": 256
+    },
+    "bao-cheer": {
+      "x": 768,
+      "y": 256,
+      "w": 256,
+      "h": 256
+    },
+    "bao-oops": {
+      "x": 0,
+      "y": 512,
+      "w": 256,
+      "h": 256
+    },
+    "mitt-kip": {
+      "x": 256,
+      "y": 512,
+      "w": 256,
+      "h": 256
+    },
+    "mitt-pia": {
+      "x": 512,
+      "y": 512,
+      "w": 256,
+      "h": 256
+    },
+    "dumpling-surprised": {
+      "x": 0,
+      "y": 0,
+      "w": 256,
+      "h": 256,
+      "aliasOf": "dumpling"
+    },
+    "dumpling-happy": {
+      "x": 0,
+      "y": 0,
+      "w": 256,
+      "h": 256,
+      "aliasOf": "dumpling"
+    },
+    "chili-angry": {
+      "x": 512,
+      "y": 0,
+      "w": 256,
+      "h": 256,
+      "aliasOf": "chili"
+    }
+  },
+  "aliases": {
+    "dumpling-surprised": "dumpling",
+    "dumpling-happy": "dumpling",
+    "chili-angry": "chili"
+  },
+  "chiliPick": "chili"
+}
