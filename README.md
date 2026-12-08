@@ -130,7 +130,7 @@ Camera access needs a secure context (`localhost` or HTTPS). **Try demo pose** /
 
 ### Phone Cam on your Wi-Fi (no AWS)
 
-Guest mode can pair a phone without Cognito or a deployed API. The laptop is the signaling point. Video stays peer-to-peer (STUN only, no TURN). When `config.json` has an API URL and a Cognito pool, the laptop keeps using the AWS `/pair` routes instead.
+Guest mode can pair a phone without Cognito or a deployed API. The laptop is the signaling point. Video stays peer-to-peer (STUN only, no TURN). When `config.json` has `apiBaseUrl`, `userPoolId`, and `userPoolClientId`, the laptop keeps using the AWS `/pair` routes. If any of those is missing, pairing stays on the laptop.
 
 ```bash
 npm install
@@ -138,7 +138,7 @@ npm run build -w @movenest/shared
 npm run dev:phone          # https://localhost:5173 and https://<lan-ip>:5173
 ```
 
-On the laptop, open that URL and press **Use phone camera**. One QR and a 6-digit code appear. The QR points at the laptop's LAN address, not `localhost`, so the phone can open it. Scan it (or type the address under the code). On the phone, tap **Start phone camera** and leave the page open. Both devices need the same Wi-Fi.
+On the laptop, open that URL, open an activity such as Squats (the home screen does not show the button), and press **Use phone camera**. One QR and a 6-digit code appear. The QR points at the laptop's LAN address, not `localhost`, so the phone can open it. Scan it (or type the address under the code). On the phone, tap **Start phone camera** and leave the page open. Both devices need the same Wi-Fi.
 
 `npm run dev` stays on `http://127.0.0.1:5173` for the laptop webcam and does not advertise a LAN address. A phone cannot use that loopback URL. `npm run preview:phone` serves a production build the same way (`npm run build` first). If the laptop joins a different Wi-Fi, stop the server and start it again so the certificate includes the new address.
 

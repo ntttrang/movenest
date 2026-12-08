@@ -5,8 +5,8 @@ const ARTIFACTS = '/opt/cursor/artifacts'
 
 /**
  * Guest preview has no config.json cloud ids, so Use phone camera talks to
- * the local /pair middleware. Both pages stay on 127.0.0.1 (a secure context);
- * the QR itself uses the LAN address, covered by the smoke assertion.
+ * the local /pair middleware. Playwright binds loopback, so the QR stays on
+ * 127.0.0.1. LAN address selection is covered in signal.test.mjs.
  */
 test('laptop and phone page exchange a camera offer over local signaling', async ({ browser }) => {
   const laptopContext = await browser.newContext()
