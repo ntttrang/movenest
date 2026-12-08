@@ -78,7 +78,18 @@ export function loadActivity(choice: ActivityChoice): Promise<ActivityModule<unk
 
 /** Fire-and-forget prefetch for card/select focus. */
 export function prefetchActivity(choice: ActivityChoice): void {
-  void loadActivity(choice)
+  if (choice.id === 'catalog') {
+    // Catalog games use the activity runtime, not legacy loadActivity().
+    void import('./catalogManifest')
+      .then((m) => m.loadDefinitionByKey(choice.key))
+      .catch(() => {
+        /* ignore prefetch failures */
+      })
+    return
+  }
+  void loadActivity(choice).catch(() => {
+    /* ignore prefetch failures */
+  })
 }
 
 /** Prefetch every playable activity chunk (safe to call on select focus). */

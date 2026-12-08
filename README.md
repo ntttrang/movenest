@@ -128,6 +128,18 @@ npm run teardown:aws           # destroy when finished
 
 Camera access needs a secure context (`localhost` or HTTPS). **Try demo pose** / `?camera=fixture:*` exercise the pipeline without a webcam.
 
+### Troubleshooting
+
+**`Cannot find module @rollup/rollup-darwin-arm64` (Apple Silicon / other OS)** — npm can prune platform optionalDependencies from `package-lock.json` when the lockfile is regenerated with `node_modules` already present ([npm/cli#4828](https://github.com/npm/cli/issues/4828)). Prefer `npm ci` from a clean tree. If `npm run dev` still fails after a pull:
+
+```bash
+rm -rf node_modules package-lock.json
+npx npm@11 install          # rewrite the lock with every OS/CPU optional package
+npm ci                      # or npm install
+```
+
+`npm test` runs `scripts/check-lockfile-platforms.mjs` so the darwin/linux/win rollup and esbuild entries cannot disappear unnoticed.
+
 ### Environment and secrets
 
 Local setup copies [`.env.example`](./.env.example) → `.env.local` (gitignored) for non-secret values such as `BUDGET_EMAIL`. **No secrets belong in the README or in git.**
