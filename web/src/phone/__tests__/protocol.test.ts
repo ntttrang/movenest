@@ -188,20 +188,22 @@ describe('phone cam screens', () => {
     const streams: MediaStream[] = []
     let closed = false
     let peerClosed = false
-    let trackListener: ((event: { streams: MediaStream[] }) => void) | null = null
+    const track = {
+      fire: null as null | ((event: { streams: MediaStream[] }) => void),
+    }
     const remote = { id: 'phone-remote', getTracks: () => [{ stop() {} }] } as unknown as MediaStream
 
     const Peer = class {
       iceGatheringState: RTCIceGatheringState = 'complete'
       localDescription: { sdp: string } | null = null
       connectionState: RTCPeerConnectionState = 'connected'
-      addEventListener(type: string, listener: (event: { streams: MediaStream[] }) => void) {
-        if (type === 'track') trackListener = listener
+      addEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+        if (type === 'track') {
+          track.fire = listener as unknown as (event: { streams: MediaStream[] }) => void
+        }
       }
       removeEventListener() {}
-      async setRemoteDescription() {
-        queueMicrotask(() => trackListener?.({ streams: [remote] }))
-      }
+      async setRemoteDescription() {}
       async createAnswer() {
         return { type: 'answer' as const, sdp: 'answer-sdp' }
       }
@@ -218,6 +220,7 @@ describe('phone cam screens', () => {
       baseUrl: '',
       local: true,
       pairTtlMs: 60_000,
+      origin: 'https://movenest.example',
       getToken: async () => null,
       onStream: (stream) => streams.push(stream),
       onClose: () => {
@@ -225,7 +228,7 @@ describe('phone cam screens', () => {
       },
       onLost: () => undefined,
       transport: {
-        createPair: async () => ({ code: '424242', pairId: 'p' }),
+        createPair: async () => ({ code: '424242', pairId: 'p', origin: 'https://movenest.example' }),
         putOffer: async () => undefined,
         getOffer: async () => 'offer-sdp',
         putAnswer: async () => undefined,
@@ -233,6 +236,15 @@ describe('phone cam screens', () => {
       },
     })
 
+    await vi.waitFor(() => {
+      expect(host.querySelector('.phone-dialog')).toBeTruthy()
+      expect(host.querySelector('svg.phone-qr-svg')).toBeTruthy()
+      expect(track.fire).not.toBeNull()
+    })
+    expect(streams).toEqual([])
+    expect(host.querySelector('.phone-dialog')).toBeTruthy()
+
+    track.fire!({ streams: [remote] })
     await vi.waitFor(() => {
       expect(streams).toEqual([remote])
     })
@@ -284,6 +296,7 @@ describe('phone cam screens', () => {
       baseUrl: '',
       local: true,
       pairTtlMs: 60_000,
+      origin: 'https://movenest.example',
       getToken: async () => null,
       onStream: () => undefined,
       onClose: () => {
@@ -293,7 +306,7 @@ describe('phone cam screens', () => {
       },
       onLost: () => undefined,
       transport: {
-        createPair: async () => ({ code: '555555', pairId: 'p' }),
+        createPair: async () => ({ code: '555555', pairId: 'p', origin: 'https://movenest.example' }),
         putOffer: async () => undefined,
         getOffer: async () => null,
         putAnswer: async () => undefined,
@@ -301,7 +314,8 @@ describe('phone cam screens', () => {
       },
     })
     await vi.waitFor(() => {
-      expect(host.querySelector('.phone-dialog')).toBeTruthy()
+      expect(host.querySelector('svg.phone-qr-svg')).toBeTruthy()
+      expect(host.querySelector('.phone-code')?.textContent).toBe('555555')
     })
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     expect(closed).toBe(true)
