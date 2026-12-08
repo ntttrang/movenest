@@ -328,6 +328,7 @@ export function filterFindings(findings, minConfidence, opts = {}) {
   const kept = []
   const dropped = []
   const related = []
+  const confirmedUngrounded = []
   const seen = new Set()
   const changed = new Set(
     (opts.changedFiles || []).map((f) => String(f).replace(/^\.\//, '')),
@@ -362,7 +363,9 @@ export function filterFindings(findings, minConfidence, opts = {}) {
     if (opts.root) {
       const grounded = groundFinding({ ...f, file }, opts.root, opts.patches)
       if (!grounded.ok) {
-        dropped.push({ ...f, file, dropReason: grounded.reason })
+        const row = { ...f, file, dropReason: grounded.reason, confirmedUngrounded: true }
+        dropped.push(row)
+        confirmedUngrounded.push(row)
         continue
       }
       clearSuggestion = Boolean(grounded.clearSuggestion)
@@ -395,7 +398,7 @@ export function filterFindings(findings, minConfidence, opts = {}) {
 
   const order = { critical: 0, high: 1, medium: 2, low: 3 }
   kept.sort((a, b) => (order[a.severity] ?? 9) - (order[b.severity] ?? 9))
-  return { kept, dropped, related }
+  return { kept, dropped, related, confirmedUngrounded }
 }
 
 export function countBySeverity(findings) {
@@ -580,7 +583,7 @@ export async function runSelfCheck(opts) {
     throw new Error(`Self-check JSON parse failed: ${err.message}: ${raw.slice(0, 300)}`)
   }
 
-  const { kept, dropped, related } = filterFindings(parsed.findings, minConfidence, {
+  const { kept, dropped, related, confirmedUngrounded } = filterFindings(parsed.findings, minConfidence, {
     root,
     changedFiles,
     patches: patchMap,
@@ -601,6 +604,7 @@ export async function runSelfCheck(opts) {
     findings: kept,
     relatedFindings: related,
     droppedFindings: dropped,
+    confirmedUngrounded,
     dropped: dropped.length,
     usage: {
       input_tokens: inputTokens,

@@ -10,7 +10,8 @@ import {
 } from './lib/openai-review/obligations.mjs'
 import { runAgentLoop } from './lib/openai-review/agent.mjs'
 import { createToolRunner } from './lib/openai-review/tools.mjs'
-import { renderHowThisReviewWasDone } from './lib/openai-review/render.mjs'
+import { renderHowThisReviewWasDone, renderSummaryComment } from './lib/openai-review/render.mjs'
+import { filterFindings } from './lib/openai-review/self-check.mjs'
 
 function msg(text) {
   return {
@@ -19,6 +20,48 @@ function msg(text) {
     content: [{ type: 'output_text', text }],
   }
 }
+
+describe('confirmed but ungrounded', () => {
+  it('keeps a verifier-confirmed quote miss visible instead of dropping it silently', () => {
+    const root = mkdtempSync(join(tmpdir(), 'mn-unground-'))
+    try {
+      mkdirSync(join(root, 'src'))
+      writeFileSync(join(root, 'src/a.ts'), 'export const real = 1\n')
+      const { kept, confirmedUngrounded } = filterFindings(
+        [
+          {
+            severity: 'high',
+            confidence: 'high',
+            verdict: 'confirmed',
+            file: 'src/a.ts',
+            line: 1,
+            title: 'invented crash',
+            category: 'crash',
+            evidence: 'this quote is not in the file',
+          },
+        ],
+        'medium',
+        { root, changedFiles: ['src/a.ts'] },
+      )
+      assert.equal(kept.length, 0)
+      assert.equal(confirmedUngrounded.length, 1)
+      assert.match(confirmedUngrounded[0].dropReason, /not found/)
+      const html = renderSummaryComment({
+        model: 'gpt-6.2-sol',
+        headSha: 'abc',
+        summary: 's',
+        findings: [],
+        confirmedUngrounded,
+        droppedFindings: confirmedUngrounded,
+      })
+      assert.match(html, /Confirmed but ungrounded/)
+      assert.match(html, /invented crash/)
+      assert.doesNotMatch(html, /draft finding\(s\) dropped by self-check/)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('obligations ledger', () => {
   it('exempts fixture and eval-case paths and requires callers, tests, and risk checks', () => {

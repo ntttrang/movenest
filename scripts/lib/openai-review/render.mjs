@@ -174,6 +174,7 @@ export function renderSummaryComment(opts) {
     relatedFindings = [],
     skippedDupes = [],
     droppedFindings = [],
+    confirmedUngrounded = [],
     coverage,
     hypotheses = [],
     evidence = [],
@@ -246,13 +247,28 @@ export function renderSummaryComment(opts) {
           }),
         ].join('\n')
 
-  const droppedBlock =
-    droppedFindings.length === 0
+  const ungrounded = (confirmedUngrounded.length ? confirmedUngrounded : droppedFindings.filter((f) => f.confirmedUngrounded)).slice(0, 15)
+  const otherDropped = droppedFindings.filter((f) => !f.confirmedUngrounded)
+  const ungroundedBlock =
+    ungrounded.length === 0
       ? ''
       : [
-          `<details><summary>${droppedFindings.length} draft finding(s) dropped by self-check</summary>`,
+          '### Confirmed but ungrounded',
+          'The verifier confirmed these, and the mechanical quote check rejected them. They are not inline comments.',
+          ...ungrounded.map((f) => {
+            const title = sanitizeProse(f.title || '(untitled)', 160)
+            const loc = f.file ? `\`${escapePathForMarkdown(f.file)}${f.line ? `:${f.line}` : ''}\`` : ''
+            return `- ${loc} ${title} — _${sanitizeProse(f.dropReason || 'ungrounded', 120)}_`
+          }),
+        ].join('\n')
+
+  const droppedBlock =
+    otherDropped.length === 0
+      ? ''
+      : [
+          `<details><summary>${otherDropped.length} draft finding(s) dropped by self-check</summary>`,
           '',
-          ...droppedFindings.slice(0, 15).map((f) => {
+          ...otherDropped.slice(0, 15).map((f) => {
             const title = sanitizeProse(f.title || '(untitled)', 160)
             const reason = sanitizeProse(f.dropReason || 'filtered', 120)
             return `- ${title} — _${reason}_`
@@ -312,6 +328,7 @@ export function renderSummaryComment(opts) {
           .join(', ')}. Check they hold no real secrets.`
       : '',
     relatedBlocks,
+    ungroundedBlock,
     droppedBlock,
     how,
     '',

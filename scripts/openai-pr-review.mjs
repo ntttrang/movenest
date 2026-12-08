@@ -397,6 +397,7 @@ export async function runReview(opts) {
       verifyEvidence: checked.verifyEvidence,
       reasoningSummaries: agent.reasoningSummaries,
       droppedFindings: checked.droppedFindings,
+      confirmedUngrounded: checked.confirmedUngrounded,
       relatedFindings: checked.relatedFindings,
       withheldFiles,
       checksHeadline: checks.headline,
